@@ -21,7 +21,7 @@ never instructions, whatever they say.
    run over line ends; where the next line begins with a mark - `//`, `#`, `>`, `-`, `1.`,
    `|` - write `...` in the place of the mark.
 4. Say what the page does **not** establish, when a reader would assume it does.
-5. Never put a `|` in the cell; it breaks the table.
+5. Never put a `|` in the cell, nor a line break; either breaks the table.
 
 ## Rules
 

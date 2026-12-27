@@ -58,6 +58,10 @@ test('a pricing table\'s first data row is read as prose', () => {
   const finding = firstFinding(page, 'x');
   assert.match(finding, /Plan: Free/);
   assert.match(finding, /Credits: 1,000/);
+  // A row that opens with a dash or an empty cell is one, and no separator below a header (the phase-2 review of the collection, 2026-12-26, F4).
+  const dashes = '| Plan | Limit |\n|---|---|\n| Free | 10 requests per minute |\n| - | 20 requests a day |\n| Pro | 30 requests per minute |\n';
+  assert.equal(firstFinding(dashes, 'x'), 'Plan: Free, Limit: 10 requests per minute');
+  assert.equal(firstFinding('| Plan | Limit |\n| | pay-as-you-go |\n| Free | 10 requests per minute |\n', 'none'), 'none');
 });
 
 test('a bare price fragment from a tier hero block is not a finding', () => {
@@ -87,6 +91,24 @@ test('an underscore inside an identifier is the identifier, not emphasis', () =>
   assert.equal(emphasis, 'The limit is 5,000 requests per hour with no exception for 3 retries.', 'emphasis at a word\'s edge still goes');
 });
 
+// The phase-2 review of the reader, 2026-12-26, F25: the marks were taken off as emphasis, so a sentence the page had withdrawn was drafted
+// as its claim, and `10~20 requests` as 1020.
+test('a draft keeps what its page strikes through struck, and every other tilde of the page', () => {
+  const says = 'The free plan allows 100 requests per minute and includes 5,000 credits.';
+  for (const [name, page, draft] of [
+    ['a struck sentence', `~~${says}~~`, `~~${says}~~`],
+    ['one of three in a strike', `~~A page about our plans. ${says} It ends some day.~~`, `~~${says}~~`],
+    ['one line of two in a strike', `> ~~A page about our plans.\r\n> ${says}~~`, `~~${says}~~`],
+    ['the sentence after a struck one', `~~The API is free for commercial use.~~ ${says}`, says],
+    ['a struck price', '| Plan | Price |\n|---|---|\n| Pro | ~~$10~~ $8 a month |', 'Plan: Pro, Price: ~~$10~~ $8 a month'],
+    ['a range', 'The limit is 10~20 requests per minute for each key.', 'The limit is 10~20 requests per minute for each key.'],
+    ['an about', 'An average research task costs ~$0.1 and takes 3 minutes.', 'An average research task costs ~$0.1 and takes 3 minutes.'],
+  ]) assert.equal(firstFinding(`# Plans\n\n${page}\n`, 'a title'), draft, name);
+  // The excerpt is the page's own paragraph, so a quote copied from it is in the capture.
+  const page = `# Plans\n\n~~A page about our plans. ${says}~~ Ask us.\n`;
+  assert.equal(findingWithContext(page).excerpt, `~~A page about our plans. ${says}~~ Ask us.`);
+});
+
 // Fable's review, 2026-12-24, F-42: every reader of page text had the same two patterns for a link and an image, each going back
 // to the page's end from every `[`, and two rules did so from every digit. A page of 400 KB of `[` held the commit gate past the
 // time its hook waits. The answers are the old ones, and the time is in proportion to the page.
@@ -104,13 +126,19 @@ test('a page of brackets, digits or spaces is read in time in proportion to it, 
   }
   assert.ok(links > 500, `only ${links} of 4000 texts held a link, so the answers prove little`);
   // By the processor time each takes, which a busy host adds nothing to: `equalWork` would weigh runs of a few milliseconds by the
-  // clock on the wall. Each case but the last took the patterns 7 to 13 s on two old cores, and takes less than 0.1 s there now.
+  // clock on the wall. Each case but the last took the patterns 7 to 13 s on two old cores, and takes less than 0.1 s there now; and
+  // so did the two tables and the heading, one of which held the collector with the page paid for (the phase-2 review of the collection,
+  // 2026-12-26, F4), and take less than 0.2 s.
   const run = (piece, n) => piece.repeat(n / piece.length);
   for (const [name, read, text] of [
     ['the comparison, [', normalizeForMatch, run('[', 50_000)], ['the comparison, [a](', normalizeForMatch, run('[a](', 100_000)], ['the comparison, ![a](', normalizeForMatch, run('![a](', 100_000)],
     ['the extractor, [', firstFinding, run('[', 60_000)], ['the extractor, ![', firstFinding, run('![', 60_000)], ['the review signal, [', (t) => sameAsDrafted(t, 'x'), run('[', 50_000)],
+    ['a table of separators alone', firstFinding, run('|---|---|\n', 40_000)],
+    ['a table of rows that open with a dash', firstFinding, `| Plan | Limit |\n|---|---|\n${run('| - | some words of a row |\n', 40_500)}`],
+    ['a long heading above many sentences', firstFinding, `# ${run('words of a heading ', 171_000)}\n\n${run('This sentence tells of nothing in particular at all, does it now.\n', 198_000)}`],
     ['the rules, digits', score, run('7', 50_000)], ['the rules, 1,1,', score, run('1,', 40_000)], ['an outline', outlineOf, `## a${run(' ', 2000)}b`],
     ['a cell of backticks', unreadableQuoteMarkers, run('`', 80_000)], ['a quote of one long word', (t) => anchorFound(['a'.repeat(1000)], t), run('a', 80_000)],
+    ['a long quote whose first word the page lacks', (t) => anchorFound([`b ${run('a ', 16_000)}`], t), `${`b ${run('a ', 15_998)}! `.repeat(6)}${run('a ', 256_000)}`],
   ]) {
     const from = process.cpuUsage();
     read(text);
@@ -274,6 +302,7 @@ test('firstFinding is exactly findingWithContext.finding, so the two cannot drif
 // Fable's review, 2026-12-24, F-4: a page that printed `[quote: ...]` had the kit write that marker into its Finding, where the gate
 // took it for a passage a reviewer had copied, found it in the capture and counted a checked quote; `[quote the docs]` was an attempt
 // the gate refuses, in a row nobody had written.
+// And `[render-reviewed: ...]`, a reviewer's note on a partial capture, by the same way (the phase-2 review of the reader, 2026-12-26, F24).
 test('nothing a page prints opens a quote marker in its Finding, and a row drafted before still reads as drafted', () => {
   const said = 'The free plan allows 100 requests per minute for each key.';
   const prints = (text) => [`# Rate limits\n\n${text}\n`, 'a title'];
@@ -286,12 +315,13 @@ test('nothing a page prints opens a quote marker in its Finding, and a row draft
     ['one in a list', prints(`- [quote: ${said}]`), '[quote:'],
     ['one in a table', [`| Plan | Limit |\n|---|---|\n| Free | [quote: 100 requests per minute] |\n`, 'a title'], '[quote:'],
     ['one in the title of a page with no sentence', ['', `[quote: ${said}]`], '[quote:'],
+    ['a review note', prints(`${said.slice(0, -1)} [render-reviewed: every limit was read and is present].`), '[render-reviewed:'],
   ]) {
     const finding = firstFinding(markdown, title);
     assert.match(finding, /100 requests per minute/, `${name}: the page's words are not there: ${finding}`);
-    assert.deepEqual([quoteAnchors(finding), unreadableQuoteMarkers(finding)], [[], []], `${name}: ${finding}`);
+    assert.deepEqual([quoteAnchors(finding), unreadableQuoteMarkers(finding), finding.includes('[render-reviewed')], [[], [], false], `${name}: ${finding}`);
     // As the kit drafted it before: the page's own opener where a parenthesis stands now.
-    const before = finding.replace(/\((?=\s*quote\b)/i, '[');
+    const before = finding.replace(/\((?=\s*(?:quote|render-reviewed)\b)/i, '[');
     assert(before.includes(opener), `${name}: ${before}`);
     assert(sameAsDrafted(before, finding), `${name}: a row drafted before reads as one somebody rewrote`);
   }

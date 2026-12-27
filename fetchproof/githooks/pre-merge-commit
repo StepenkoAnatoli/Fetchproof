@@ -23,6 +23,8 @@
 # there, and a `git merge` typed at any stop of a rebase - an edit, a break, an exec, a pick or a merge - is judged.
 # GIT_REFLOG_ACTION tells nothing: git rebase does not set it, and the sequencer gives its `git merge` none
 # (builtin/rebase.c and sequencer.c, git 2.55.0).
+lib="${0%/*}/hand-on.sh"
+[ -f "$lib" ] && . "$lib"
 rebase_done=$(git rev-parse --git-path rebase-merge/done 2>/dev/null)
 rebase_doing=
 if [ -n "$rebase_done" ] && [ -f "$rebase_done" ]; then
@@ -36,11 +38,9 @@ fi
 case "$rebase_doing" in
   'merge '*|'m '*) ;;
   *)
-    gate="$(dirname "$0")/pre-commit"
+    gate="${0%/*}/pre-commit"
     [ -f "$gate" ] && . "$gate"
     ;;
 esac
-lib="$(dirname "$0")/hand-on.sh"
 [ -f "$lib" ] || exit 0
-. "$lib"
 hand_on "${0##*/}" "$@"

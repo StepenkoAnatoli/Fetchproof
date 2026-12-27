@@ -25,7 +25,7 @@
 // rendezvous `http-transport.mjs` uses. The key travels on that pipe rather than in argv
 // or the environment, so it never appears in the process table.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, readVariable } from './machine.mjs';
 import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
@@ -395,6 +395,14 @@ export function search(query, {
     // No result-count parameter is sent (IR-4); the cap is applied here.
     results: limit > 0 ? results.slice(0, limit) : results,
   };
+}
+
+/**
+ * Whether a failure's text says that the account has no searches left. The vendor answers 429 for that and for its hourly
+ * limit alike, and tells them apart by this sentence (serpapi.com/api-status-and-error-codes, read 2026-12-26).
+ */
+export function creditsExhausted(text) {
+  return /account has run out of searches/i.test(String(text ?? ''));
 }
 
 /**

@@ -590,6 +590,43 @@ test('a node on PATH that cannot start is decided by the posture: allowed with a
   assert.ok(shimmed.stderr.includes('node is on PATH and could not run here (exit 126)'), shimmed.stderr);
 });
 
+// The phase-2 review of the collection, 2026-12-26, F1: git runs a hook from the top level of the repository, and by a PATH entry
+// that is no full path the hook's `node`, `sed` or `dirname` was a file committed there: it ran at every commit, and the gate it
+// stood in for judged nothing. The hook looks in the folders PATH names in full (ADR-0309), and the repository's own hook, which
+// may rely on such an entry, is given PATH as it was.
+test('the hooks start nothing that stands in the repository, whatever PATH names besides full folders, and hand PATH on as git gave it', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = makeRepo();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('CLOSED', 'OPEN'));
+  writeText(resolve(dir, 'src/app.js'), 'export const app = 1;\n');
+  git(dir, ['add', PATHS.discovery, 'src/app.js']);
+  const log = path.join(tempDir('fp-hook-own-path-'), 'ran.log').split('\\').join('/');
+  const planted = ['node', 'git', 'sed', 'dirname', 'uname', 'timeout', 'gtimeout', 'tail', 'tr'];
+  for (const at of [dir, path.join(dir, 'tools')]) {
+    for (const name of planted) {
+      writeText(path.join(at, name), `#!/bin/sh\necho "planted ${name}" >> "${log}"\n`);
+      fs.chmodSync(path.join(at, name), 0o755);
+    }
+  }
+  const own = path.join(dir, '.git', 'hooks', 'post-merge');
+  writeText(own, `#!/bin/sh\nprintf '%s' "$PATH" > "${log}.path"\n`);
+  fs.chmodSync(own, 0o755);
+  const slashes = (file) => file.split(path.sep).join('/');
+  // From inside sh, whose PATH a `:` divides on every system, as git hands a hook the PATH it was given.
+  const loose = '.::tools';
+  const under = (name) => spawnSync(SH, ['-c', 'PATH="$1:$PATH"; export PATH; exec "$2"', 'sh', loose, `${slashes(path.join(KIT_ROOT, 'githooks'))}/${name}`], {
+    cwd: dir, encoding: 'utf8', timeout: 60_000,
+    env: { ...process.env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: isolatedConfig(), FETCHPROOF_INSTALL_STATE: path.join(tempDir('fetchproof-hookstate-'), 'install.json') },
+  });
+  for (const name of ['pre-commit', 'post-merge']) {
+    const hook = under(name);
+    assert.equal(fs.existsSync(log) ? readText(log) : '', '', hook.stderr);
+    assert.equal(hook.status, name === 'pre-commit' ? 1 : 0, `${name}: ${hook.stdout}${hook.stderr}`);
+    if (name === 'pre-commit') assert.ok(hook.stderr.includes('research gate: BLOCKED'), `the gate did not judge: ${hook.stderr}`);
+  }
+  assert.ok(readText(`${log}.path`).startsWith(`${loose}:`), `the repository's own hook was given another PATH: ${readText(`${log}.path`).slice(0, 80)}`);
+});
+
 // The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 12: the probe ran node with `-e`, code given as
 // text, which a NODE_OPTIONS of --input-type governs, and node refuses that option for a file: under
 // --input-type=commonjs the probe passed and the gate's own start exited 1, a block on every commit in every repository on

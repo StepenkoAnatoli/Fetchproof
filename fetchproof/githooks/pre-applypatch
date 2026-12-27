@@ -9,11 +9,11 @@
 # unjudged here, as the merge backend's are - the one hook it runs for each commit, prepare-commit-msg, is one
 # --no-verify does not skip (githooks(5)). This hook had handed on alone (the phase-2 review of the gates and
 # hooks, round 3, 2026-11-15, finding 1).
+lib="${0%/*}/hand-on.sh"
+[ -f "$lib" ] && . "$lib"
 if [ -f "$(git rev-parse --git-path rebase-apply/applying 2>/dev/null)" ]; then
-  gate="$(dirname "$0")/pre-commit"
+  gate="${0%/*}/pre-commit"
   [ -f "$gate" ] && . "$gate"
 fi
-lib="$(dirname "$0")/hand-on.sh"
 [ -f "$lib" ] || exit 0
-. "$lib"
 hand_on "${0##*/}" "$@"

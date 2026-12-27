@@ -12,7 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from './programs.mjs';
 import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree, emptyOrLink, gitsShellMisreads } from './core.mjs';
 import { AGENTS_MARK, GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
 import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';

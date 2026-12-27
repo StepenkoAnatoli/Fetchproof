@@ -1,7 +1,7 @@
 # ADR-0302 — A document that is not UTF-8 text is refused by name, and never written back
 
 - **Date:** 2026-12-24
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-26, below (a NUL has a step of its own; a prior and a request are held to it)
 - **Area:** `lib/core.mjs` (`readDocumentState`, `readDocument`, `fileUnreadable`), `lib/corpus.mjs` (`readCorpus`, the
   row writers), `lib/checks.mjs` (`corpus-shape/file-encoding`), `lib/brief.mjs`, `lib/decompose.mjs`, `lib/collect.mjs`,
   `lib/research-run.mjs`, `lib/requests.mjs`, `lib/auto-collect.mjs`, `lib/scaffold.mjs`, `lib/handoff.mjs`,
@@ -64,3 +64,22 @@ with its bytes left") and `test/auto-reservation.test.mjs`.
 ## Trigger to revisit
 
 A tool that people use with the kit writes documents only in another encoding.
+
+## Amendment, 2026-12-26 - a NUL has a step of its own, the kit writes none, and a prior and a request are held to the decision
+
+The phase-2 review of the reader, 2026-12-26, findings 2, 4, 8 and 13.
+
+1. **A NUL is no encoding.** A file that holds one is refused as before, as one that "holds a NUL character at line N, which no
+   text has", and the step is to remove it. Saved again as UTF-8, the one step of decision 2, it keeps the NUL. UTF-16 without a
+   mark is known by its first two characters.
+2. **The kit writes none.** A NUL that a page, a title, a search or a request brings is written as U+FFFD, as CommonMark reads it,
+   and in a URL as `%00`. The kit had written it into its own table and then refused the file.
+3. **`prior.mjs --file` refuses a file that is not UTF-8 text.** One written by PowerShell's `Out-File` was registered with a NUL
+   beside every letter, for good, and the brief that quoted it failed the gate with a step that changed nothing. A draft leaves
+   the NULs of such a prior out: once they are removed from the brief, as the gate says, no later draft brings them back.
+4. **A builder's request is refused with the step.** `Set-Content` writes the machine's code page, and each accented letter went
+   into the contract as U+FFFD. A UTF-8 mark is allowed in a request too.
+5. `evidence-context` names a contract that is there and is not read, with the step. It had said that there was none.
+
+The refusals of 3 and 4 are new. The freeze (ADR-0117) is lifted for them by the owner's decision of 2026-12-24 that
+everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).

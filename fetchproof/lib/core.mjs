@@ -677,9 +677,28 @@ export function looksBinary(data) {
 }
 
 /**
+ * Whether `part` stands in `text`, as `text.includes(part)` says, for what `purse.left` pays: one for each character of `text`, and what
+ * is not found by then does not stand there. `includes` skips ahead by the last 250 characters of what it looks for, so over text that
+ * repeats itself a longer part takes the product of the two lengths, and one page held a package's credential check, or the collector
+ * that had fetched it, for hours (the phase-2 review of the collection, 2026-12-26, F5 and F6). So the first 64 are looked for, and from
+ * each place they stand the rest is compared 64 at a time, a step paid as the 256 characters passed over in its time.
+ */
+export function holdsWithin(purse, text, part) {
+  if (part.length > text.length || (purse.left -= text.length) < 0) return false;
+  const step = (at) => part.slice(at, at + 64);
+  for (let from = text.indexOf(step(0)); from >= 0 && purse.left > 0; from = text.indexOf(step(0), from + 1)) {
+    let same = 64;
+    for (; same < part.length && purse.left > 0 && text.startsWith(step(same), from + same); same += 64) purse.left -= 256;
+    if (same >= part.length) return true;
+    purse.left -= 256;
+  }
+  return false;
+}
+
+/**
  * A document of a project - the contract, a table, the map, the brief, the plan - read as `readFileState` reads a file, once
- * its bytes are UTF-8 text: one with a UTF-16 mark, a NUL or bytes that are not UTF-8 is `{ unreadable, encoding, line }`,
- * `line` the first such, 0 for a mark. Decoded as UTF-8 whatever it held, a table saved by PowerShell's `Out-File` was written
+ * its bytes are UTF-8 text: one saved as UTF-16, one with bytes that are not UTF-8 or a NUL (`nul`) is `{ unreadable, encoding, line }`,
+ * `line` the first such, 0 for UTF-16; `notText` words it. Decoded as UTF-8 whatever it held, a table saved by PowerShell's `Out-File` was written
  * back with the next row, every letter past ASCII replaced for good; and a file that was one contract as UTF-8 and another to
  * every editor passed the gate (Fable's review, 2026-12-24, F-20 and F-45; ADR-0302). A UTF-8 mark is read, as before. Not for
  * a log the kit appends to: a power loss leaves NULs at a ledger's end, which `doctor --fix-arity` has to read. `lossy` is such bytes
@@ -694,14 +713,26 @@ export function readDocumentState(p, options = {}) {
   const whole = text(bytes);
   if (whole !== null) return { text: whole, size };
   const lossy = bytes.toString('utf8');
-  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return { unreadable: 'is saved as UTF-16', encoding: true, line: 0, lossy };
+  // UTF-16 by its mark, or by two characters of ASCII at its start, as RFC 4627 (section 3) tells the encodings of JSON apart. A file of
+  // NULs alone, as a power loss leaves one, is not.
+  const ascii16 = (at) => bytes[at] === 0 && bytes[at + 2] === 0 && bytes[at ^ 1] > 0 && bytes[(at ^ 1) + 2] > 0;
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff) || ascii16(0) || ascii16(1)) return { unreadable: 'is saved as UTF-16', encoding: true, line: 0, lossy };
   let line = 1;
   for (let from = 0; ; line += 1) {
     const end = bytes.indexOf(0x0a, from);
-    if (end < 0 || text(bytes.subarray(from, end)) === null) return { unreadable: `is not UTF-8 text at line ${line}`, encoding: true, line, lossy };
+    const part = bytes.subarray(from, end < 0 ? bytes.length : end);
+    if (part.includes(0)) return { unreadable: `holds a NUL character at line ${line}`, encoding: true, nul: true, line, lossy };
+    if (end < 0 || text(part) === null) return { unreadable: `is not UTF-8 text at line ${line}`, encoding: true, line, lossy };
     from = end + 1;
   }
 }
+
+/**
+ * Of a document that is no text the kit reads (`readDocumentState`'s `encoding`): why, and the step that ends it. A NUL is no encoding, and
+ * stays in a file saved again as UTF-8, which was the one step it got (the phase-2 review of the reader, 2026-12-26, F4).
+ */
+export const notText = ({ nul }, does = 'reads') => (nul ? { why: 'which no text has', step: 'remove every NUL from it' }
+  : { why: `and the kit ${does} UTF-8`, step: 'save it as UTF-8' });
 
 /** `readTextOrAbsent` for a document (`readDocumentState`): what every writer of one reads it with. */
 export function readDocument(p, absent = null) {
@@ -1007,9 +1038,10 @@ export function shownPath(p, cwd = process.cwd()) {
 export function fileUnreadable(p, state) {
   const abs = path.resolve(String(p));
   const shown = shownPath(abs);
-  const fix = state.fix ?? (state.encoding ? 'save it as UTF-8, then run again' : '');   // the step, where no wait ends it
+  const { why, step } = state.encoding ? notText(state, 'reads and writes') : {};
+  const fix = state.fix ?? (step ? `${step}, then run again` : '');   // the step, where no wait ends it
   const err = new Error(fix
-    ? `${shown} ${state.unreadable}${state.encoding ? ', and the kit reads and writes UTF-8' : ''}. Nothing was written to it; ${fix}.`
+    ? `${shown} ${state.unreadable}${why ? `, ${why}` : ''}. Nothing was written to it; ${fix}.`
     : state.notFile
     ? `${shown} ${state.unreadable}, where the kit reads and writes a file. Nothing was written to it; move it out of the way - `
       + 'putting back the file it replaced, if it replaced one - then run again.'

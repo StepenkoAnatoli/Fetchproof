@@ -8,7 +8,7 @@
 // `--dry-run` and `--status` still work there, because they spend nothing.
 
 import '../lib/require-node.mjs';
-import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, readDocumentState, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
+import { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, resolve, readText, readDocumentState, notText, parseJson, operatorPath, kitCommand, writeFailure, NAMED_RUN_REFUSALS, isInside, leadsOut, leadsOutRefusal } from '../lib/core.mjs';
 import { collectionPolicy, collectionRefusal, loadConfig } from '../lib/machine.mjs';
 import { findBrowser } from '../lib/browser-transport.mjs';
 import { upstreamRefusal } from '../lib/browser-guard.mjs';
@@ -177,7 +177,7 @@ let planned;
   if (read.text === undefined) {
     await refuseUnspent(read.notFile
       ? `${planPath} ${read.unreadable}, where a plan is a JSON file - nothing was collected.\n`
-      : read.encoding ? `${planPath} ${read.unreadable}, and the kit reads UTF-8 - nothing was collected. Save it as UTF-8, then run this again.\n`
+      : read.encoding ? `${planPath} ${read.unreadable}, ${notText(read).why} - nothing was collected. ${notText(read).step.replace(/^./, (c) => c.toUpperCase())}, then run this again.\n`
       : `${planPath} ${read.unreadable} - another program may be holding it, or this account may not be allowed to read it; nothing was collected. Run this again once it can be read.\n`);
   }
   const planText = read.text;
@@ -261,7 +261,8 @@ if (!chosen.search.sameAsFetch) {
 // start (ADR-0198), and a run asked to finish on a free route failed every page it had left (the phase-2 review of the
 // transports, round 2, 2026-11-14, F14). The keyless route goes through an https:// proxy on Node's fetch.
 const canExhaust = typeof chosen.adapter?.creditsExhausted === 'function';
-const fallbackAdapter = flags.fallback && !flags['no-fallback'] && canExhaust
+const goOn = Boolean(flags.fallback && !flags['no-fallback']);
+const fallbackAdapter = goOn && canExhaust
   ? (findBrowser({ config: loadConfig(process.env) }) && !upstreamRefusal(process.env) ? TRANSPORTS.browser : TRANSPORTS['http-keyless'])
   : null;
 // Who answers the searches the exhausted transport would have, when the fallback does not search (ADR-0295) - said only
@@ -276,6 +277,7 @@ try {
   run = runResearch(root, {
     adapter: chosen.adapter,
     fallbackAdapter,
+    goOn,
     searchAdapter: chosen.search.adapter,
     searchAdapters: chosen.search.adapters ?? null,
     searchExplicit: Boolean(chosen.search.explicit),
@@ -419,9 +421,13 @@ const reword = flags['dry-run'] ? '' : refusedLines(run, { collector });
 // script or an agent that only reads the code.
 if (run.stopped) {
   const free = `${searchesToo && run.rest.queries.length ? 'its searches go to http-keyless and its pages to browser or http-keyless' : 'its pages go to browser or http-keyless'}, free`;
+  const orElse = run.stopped.provider === run.transport
+    ? `- add --fallback: when ${run.stopped.provider} refuses again, ${free}, and the ledger records which transport fetched each page`
+    : `- name another search provider: --search-transport http-keyless is free, or
+  - add --fallback: the run then goes on without the searches ${run.stopped.provider} refuses`;
   process.stdout.write(rest ? `\nDecide before running again:
   - top up ${run.stopped.provider}, or
-  - add --fallback: when ${run.stopped.provider} refuses again, ${free}, and the ledger records which transport fetched each page
+  ${orElse}
 ${rest}` : '\nNothing else of this plan is left to search or fetch.\n');
   if (reword) process.stdout.write(`\n${reword}`);
   process.exit(2);

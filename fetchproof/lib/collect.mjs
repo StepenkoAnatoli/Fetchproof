@@ -22,6 +22,8 @@ import {
 } from './corpus.mjs';
 import { appendFetch, assertAppendable, withLock, LOCK_WAIT_MS } from './provenance.mjs';
 import { firstFinding } from './finding.mjs';
+import { reviewedAsItStands } from './brief.mjs';
+import { comparedCaptures, sameText } from './quotes.mjs';
 
 /**
  * Refuse a capture path that would lead out of the project (found 2026-10-01, break-test).
@@ -324,9 +326,51 @@ function addRow(root, corpus, entry, { text, table, retrieved, type, finding }) 
 /** Whether a table's URL cell holds `url`: as the writers write it (`escapeUrl`), or as given in a row written before they did. */
 const holdsUrl = (cell, url) => cell === url || cell === escapeUrl(url);
 
+/** What the kit itself writes in a source's "Used for", beside a reason or a search of the plan: ids alone, a builder's request, phase 0. */
+const KIT_REASON = /^(?:[A-Z]+-\d+(?:[\s,]+(?:[A-Z]+-\d+|request \S+))*|phase 0: .*)$/;
+
+/**
+ * The cells of a page's row in SOURCES.md once it was fetched. Its title and day are the fetch's; its Type and "Used for" are the
+ * plan's, but not over what somebody wrote there, which every refresh replaced without a word (the phase-2 review of the reader,
+ * 2026-12-26, F14). The ledger holds the type the kit wrote last. Its reasons are in no record, so they are known by what the kit
+ * writes; and a cell that holds every word of the plan's reason stays, with what was added to it.
+ */
+function sourceCells(root, corpus, entry, { ledger, type, title, day, usedFor }) {
+  const held = parseTable(readDocument(ownPath(root, resolve(root, PATHS.sources)), ''), HEADERS.sources).rows.find((row) => holdsUrl(row.URL, entry.url));
+  const [typed, said] = [held?.Type, held?.['Used for']].map((cell) => String(cell ?? '').trim());
+  const last = ledger.findLast((e) => e?.op === 'scrape' && e.url === entry.url)?.type;
+  const words = (text) => String(text ?? '').replaceAll('\\', '').split(/[\s,;]+/).filter(Boolean);
+  const planned = [corpus.plan?.urls, corpus.plan?.queries].flatMap((list) => (Array.isArray(list) ? list : [])).flatMap((one) => [one, one?.why, one?.q]);
+  const kits = KIT_REASON.test(said) || planned.some((one) => typeof one === 'string' && words(one).join(' ') === words(said).join(' '));
+  const stays = said && (!kits || words(usedFor).every((word) => words(said).includes(word)));
+  return [entry.url, typed && typed.toUpperCase() !== String(last ?? '').toUpperCase() ? typed : type, title, day, stays ? said : usedFor];
+}
+
+/**
+ * Why a run writes no row for `entry`, a capture on record that no row cites (`cacheDecision`'s `uncited`), or '' where it writes one.
+ * The evidence file, `text`, names the capture outside the rows read where somebody left the page out - below the table, or in one of
+ * rejected pages - and where no check can read the rows, which a run then wrote a second time. The page's newest row stands for a
+ * refresh that found the same text. And a brief answered over the corpus as it stands was answered without the row: written back by
+ * a run that fetched nothing, a row somebody had deleted took the approval away - but not where a citation rests on an older text of
+ * the page, which the gate fails, naming a run as a way to put the row back (the phase-2 review of the reader, 2026-12-26, F3 and F7;
+ * ADR-0240, amended). The dry run asks here too.
+ */
+export function leftOut(corpus, entry, text = corpus.evidenceFile?.text ?? '') {
+  if (text.includes(path.posix.basename(entry.file))) return `${PATHS.evidence} names it`;
+  const compared = comparedCaptures((file) => { const page = readText(resolve(corpus.root, file)); return page === null ? null : parseCapture(page).body; });
+  const holdsIt = (row) => corpus.captures.byFile.has(row.raw) && sameText(compared, row.raw, entry.file);
+  const rows = corpus.evidence.filter((row) => urlKey(row.url) === urlKey(entry.url));
+  if (rows.length && holdsIt(rows.at(-1))) return `${rows.at(-1).id}'s capture holds the same text`;
+  const cited = new Set(corpus.unknowns.flatMap((unknown) => unknown.cites));
+  return reviewedAsItStands(corpus) && !rows.some((row) => cited.has(row.id) && !holdsIt(row)) ? ANSWERED : '';
+}
+
+const ANSWERED = `${PATHS.brief} was answered without it`;
+const noRow = (why) => `; no evidence row cites it, and ${why}, so none is written${why === ANSWERED ? ' - to take the page in, draft the brief again with --force, then run this again' : ''}`;
+
 /**
  * The evidence row of a capture the ledger records and no row cites (`cacheDecision`'s `uncited`), written from the capture, with
- * its sources row where there is none: `{ id, finding }`, or null where the table holds one after all. A collector stopped
+ * its sources row where there is none: `{ id, finding }`, or `{ left }` where it gets none (`leftOut`), or null where the table holds one after all. A collector stopped
  * between a page's ledger entry and its rows left the page paid for, and every later run said "cached" and wrote nothing
  * (Fable's review, 2026-12-24, F-68; ADR-0240, amended). It is the row the collection was to write: the capture's day, the
  * ledger's source type, and a Finding drafted from the page, for an agent to rewrite.
@@ -341,6 +385,8 @@ function missingRow(root, corpus, entry, { ledger, usedFor }) {
   const text = readDocument(ownPath(root, resolve(root, PATHS.evidence)), '');
   const table = parseTable(text, HEADERS.evidence);
   if (citedCapture(corpus.captures, entry.file, table.rows.map((row) => evidenceRow(row)))) return null;
+  const left = leftOut(corpus, entry, text);
+  if (left) return { left };
   const type = recorded.type || DEFAULT_SOURCE_TYPE;
   const sources = parseTable(readDocument(ownPath(root, resolve(root, PATHS.sources)), ''), HEADERS.sources);
   if (!sources.rows.some((row) => holdsUrl(row.URL, entry.url))) {
@@ -384,8 +430,9 @@ export function collectOne(root, url, {
   if (dryRun) {
     const preview = cacheDecision(corpus.captures, url, { refreshDays, force, now, ledger: corpus.ledger?.entries, rows: corpus.evidence });
     if (preview.hit) {
+      const left = preview.uncited ? leftOut(corpus, preview.entry) : '';
       return { status: 'cached', url, entry: preview.entry, spent: 0,
-        reason: `fresh capture from ${preview.entry.retrieved}${preview.uncited ? '; no evidence row cites it, so a run writes one from it' : ''}` };
+        reason: `fresh capture from ${preview.entry.retrieved}${left ? noRow(left) : preview.uncited ? '; no evidence row cites it, so a run writes one from it' : ''}` };
     }
     return { status: 'skipped', url, entry: null, reason: `would collect (${whyFetched(preview)})`, spent: 0 };
   }
@@ -430,8 +477,9 @@ export function collectOne(root, url, {
     }
     if (decision.hit) {
       const row = decision.uncited ? missingRow(root, corpus, decision.entry, { ledger, usedFor }) : null;
-      return { status: 'cached', url, entry: decision.entry, spent: 0, ...(row ? { row, restored: true } : {}),
-        reason: `fresh capture from ${decision.entry.retrieved}${row ? `; no evidence row cited it, so ${row.id} was written from it` : ''}` };
+      return { status: 'cached', url, entry: decision.entry, spent: 0, ...(row?.id ? { row, restored: true } : {}),
+        reason: `fresh capture from ${decision.entry.retrieved}${row?.id ? `; no evidence row cited it, so ${row.id} was written from it - to `
+          + 'leave the page out, delete the row and name the capture below the table' : row ? noRow(row.left) : ''}` };
     }
     const gone = recentlyGone(root, url, { refreshDays, force, now, transport: transportName, entries: ledger });
     if (gone) return gone;
@@ -571,6 +619,7 @@ export function collectOne(root, url, {
       cacheState: result.cacheState,
       cachedAt: result.cachedAt,
     }, chain));
+    const reused = corpus.captures.byFile.has(entry.file);
     rememberCapture(corpus.captures, entry, { latest: true });   // the fetch that just happened is current, reused file or new
 
     // Ids are allocated from the table ON DISK, under the lock - a caller's in-memory
@@ -583,19 +632,21 @@ export function collectOne(root, url, {
     const kept = (write) => { try { return write(); } catch (err) { throw afterFetch(err, entry.file); } };
     const text = kept(() => readDocument(ownPath(root, resolve(root, PATHS.evidence)), ''));
     const table = parseTable(text, HEADERS.evidence);
-    kept(() => upsertRow(root, PATHS.sources, HEADERS.sources, [entry.url, type, result.title || titleFromUrl(entry.url), day, usedFor]));
+    kept(() => upsertRow(root, PATHS.sources, HEADERS.sources, sourceCells(root, corpus, entry, { ledger, type, title: result.title || titleFromUrl(entry.url), day, usedFor })));
 
     // A forced re-fetch that came back byte-identical reused the capture (writeRaw never
     // overwrites), so a row on disk may already cite this very file for this URL. Then the
     // row stands: the fetch is in the ledger - the attempt is evidence, and it was paid for -
     // but a second row would supersede the first and make every citation of unchanged content
     // move for nothing (found 2026-10-02, break-test pass 3: rows=2, ledger=2, captures=1).
-    // The URL cell is read as `holdsUrl` says (the fresh-eyes re-review of ab08129, F3).
-    const standing = table.rows.find((r) => r.Raw === entry.file && holdsUrl(r.URL, entry.url));
+    // The URL cell is read as `holdsUrl` says (the fresh-eyes re-review of ab08129, F3), and the Raw cell as every reader takes it, a
+    // link, a code span or none: as written alone, such a row got a second one (the phase-2 review of the reader, 2026-12-26, F3).
+    const standing = table.rows.map((r) => evidenceRow(r))
+      .find((r) => holdsUrl(r.url, entry.url) && (r.raw || reused) && citedCapture(corpus.captures, entry.file, [r]));
     if (standing) {
       return {
-        status: 'collected', url: entry.url, entry, row: { id: standing.ID, finding: standing.Finding },
-        reason: `${whyFetched(decision)}; the page is unchanged, so ${standing.ID} stands`, spent: 1, waits,
+        status: 'collected', url: entry.url, entry, row: { id: standing.id, finding: standing.finding },
+        reason: `${whyFetched(decision)}; the page is unchanged, so ${standing.id} stands`, spent: 1, waits,
       };
     }
 

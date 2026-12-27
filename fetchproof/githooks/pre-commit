@@ -29,6 +29,12 @@
 
 set -u
 
+# What this hook starts by name is looked for in the folders PATH names in full: hand-on.sh holds that rule for every hook here.
+# git names this file with a slash; `dirname` is for one run by a Windows path.
+_lib="${0%/*}/hand-on.sh"
+[ "$_lib" != "$0/hand-on.sh" ] || _lib="$(dirname "$0")/hand-on.sh"
+[ -f "$_lib" ] && . "$_lib"
+
 # The home folder lib/core.mjs's homeDir() names - the one kitHome and configPath join `.agents`
 # to when FETCHPROOF_HOME is unset - as node itself answers: os.homedir() when that is absolute,
 # else the account's own folder. Asked where the variable os.homedir() reads holds no home node
@@ -454,9 +460,7 @@ posture_without_kit() {
 # or pre-merge-commit or pre-applypatch where those run this file (ADR-0277). git runs hooks from
 # ONE folder, and the kit's core.hooksPath made it this one (found 2026-10-01, break-test).
 pass_on() {
-  _lib="$(dirname "$0")/hand-on.sh"
   [ -f "$_lib" ] || exit 0
-  . "$_lib"
   hand_on "${0##*/}"
 }
 

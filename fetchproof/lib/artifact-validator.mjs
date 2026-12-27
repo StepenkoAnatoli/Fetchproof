@@ -29,7 +29,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sha256, tempBase, looksBinary, removeTree, HEADERS, PATHS } from './core.mjs';
+import { sha256, tempBase, looksBinary, holdsWithin, removeTree, HEADERS, PATHS } from './core.mjs';
 import { openZip, pathKey, nameKey, foldBound, forbiddenSegment, gitDirectories, namesWritten, ZipError, ZIP_LIMITS, ENCODING_KIND } from './artifact-zip.mjs';
 import { recoveryClaimPrefix } from './provenance.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
@@ -1015,14 +1015,13 @@ export function credentialsIn(files, heldKeys = []) {
   const all = [...files].map(([name, body]) => ({ name, body, holds: heldKeys.filter((held) => body.includes(held.value)) }));
   const unprinted = new Set();
   for (const { name, body } of all) if (fromCaptures(name)) for (const { texts } of shapesIn(body)) for (const text of texts) unprinted.add(shown(text));
-  let compared = 0;
+  const purse = { left: MAX_COMPARED };
   for (const { name, body, holds } of all) {
     // A capture that holds a key of this machine's is in no package, so it speaks for nothing in one.
     if (!unprinted.size || holds.length) continue;
     const page = shown(printed(name, body));
-    compared += page.length * unprinted.size;
-    if (compared > MAX_COMPARED) break;
-    for (const text of unprinted) if (page.includes(text)) unprinted.delete(text);
+    if (page.length * unprinted.size > purse.left) break;
+    for (const text of unprinted) if (holdsWithin(purse, page, text)) unprinted.delete(text);
   }
 
   const found = [];

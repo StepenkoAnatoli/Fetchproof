@@ -671,8 +671,10 @@ Pick one per run with `--transport`, or per machine with `transport` in the conf
 Firecrawl's credits run out mid-run, the run stops and says what is left, and you decide:
 top up, or add `--fallback`, which goes on without credits: pages through `browser` where one is
 installed, else `http-keyless`, and Firecrawl's searches through `http-keyless`, which asks
-DuckDuckGo. The stopped run names the command for what is left, and prints a plan for it where it
-needs one. The GitHub collector passes `--fallback` on its own, since nobody is there to decide. Each
+DuckDuckGo. A search account that runs dry stops a run too, unless another provider answered: name a
+free one, `--search-transport http-keyless`, or go on without those searches by `--fallback`. The
+stopped run names the command for what is left, and prints a plan for it where it needs one. The
+GitHub collector passes `--fallback` on its own, since nobody is there to decide. Each
 capture's ledger entry names the transport that fetched it.
 
 **Search providers**
@@ -844,7 +846,7 @@ every command. Every key is optional, and `doctor` warns of one the kit does not
 | `evidencePolicy` | `pluralist`, `strict` | `pluralist` | whether a keyless or partial capture, or a claim on a single source, passes the gate with a warning or fails it |
 | `serpapiKey` | a key | none | SerpAPI search; the environment variable `SERPAPI_API_KEY` works too |
 | `searxngUrl` | a URL | none | a SearXNG instance for search |
-| `browserPath` | a path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
+| `browserPath` | a full path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
 | `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a node on `PATH` that does not run, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook reads it at commit time, from the file the commands read - `FETCHPROOF_CONFIG` when that is set, else the one beside `FETCHPROOF_HOME`'s folder when that is set, else `~/.agents/fetchproof.config.json` - so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
 | `editGate.approve` | `true`, `false` | `false` | with `true`, Claude Code does not ask you before an edit that the edit-time gate judged and has no objection to, where the file is below the folder the session works in or in a git repository; your home folder, a folder above it, `/` and a whole Windows drive count as neither, nor under WSL does a Windows profile. Your own ask and deny rules still hold, and it still asks about any other file, and about one that decides permissions or the gates, such as `.claude/settings.json`, a git hook or this file. With `false` the gate says nothing of such an edit, and Claude Code asks as it would without the kit. `install-hooks.mjs --approve on` or `off` sets it, and it counts only in the config beside the deployed kit, not in another that `FETCHPROOF_CONFIG` names (ADR-0298) |
@@ -862,7 +864,7 @@ environment:
 | `FETCHPROOF_SEARCH_TRANSPORT` | the search provider, before `searchTransport`; a `--search-transport` flag comes before both |
 | `SERPAPI_API_KEY` | the SerpAPI key, before `serpapiKey` |
 | `SEARXNG_URL` | the SearXNG instance, before `searxngUrl` |
-| `FETCHPROOF_BROWSER` | the browser the `browser` transport runs, when `browserPath` is unset or names no file |
+| `FETCHPROOF_BROWSER` | the full path of the browser the `browser` transport runs, when `browserPath` is unset or names no file |
 | `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS` | `1` lifts the keyless and browser transports' refusal of a redirect into this machine's network, and of a page there that a search found; `0` holds every request to a public page's rule, so a name you asked for that resolves into it is refused too (ADR-0110, ADR-0155, ADR-0299) |
 | `FETCHPROOF_GATE_TIMEOUT` | the commit hook's watchdog, default 120 s (more in the kit's own checkout): a number of seconds, or a number ending in `s`, `m`, `h` or `d`; `0` runs the gate unwatched, and any other value is named and ignored (ADR-0142) |
 | `FETCHPROOF_HOME` | the deployed kit, default `~/.agents/fetchproof`: where `install.mjs` deploys, where `install-hooks.mjs` points the gates, and the kit whose gate the commit hook runs |
@@ -891,7 +893,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 | `preflight` fails with `discovery-contract/build-intent` or `no-unknowns` | the contract does not say yet what is being built, or lists no unknowns | write the intent, or add `U-` rows, in `research/DISCOVERY.md` |
 | `research.mjs` refuses the plan | `research/plan.json` has neither queries nor urls | fill it in; the shape is under [Run it on a real project](#run-it-on-a-real-project) |
 | `preflight` or `handoff` fails with `ledger-missing` | `research/raw/.fetches.jsonl` did not travel; zip and sync tools drop dotfiles | on the collector: `git add -f research/raw/.fetches.jsonl` and push |
-| the run stops with `credits ran out` and exits 2 | the Firecrawl account is empty; `doctor` shows its balance | top up, or add `--fallback` to finish on the free transports, and do the run that the stopped one names |
+| the run stops with `credits ran out` and exits 2 | the account it names is empty; `doctor` shows Firecrawl's balance | top up, or add `--fallback` to finish on the free transports, and do the run that the stopped one names |
 | `research.mjs` or `decompose.mjs` exits 2 with "builder" | this machine is declared a builder | collect on the collector, or `install-hooks.mjs --role collector` |
 | tests print `UNSUP PYTHON-NOT-FOUND` and block | no Python 3.11+ | install it; a green suite without it would claim two languages agree while testing one |
 | Windows: `git clone`, `checkout` or `add` fails with `Filename too long` | `MAX_PATH` (260): the clone's folder plus the repository's longest paths, under `docs/decisions/`, pass it | clone into a short folder, or `git clone -c core.longpaths=true ...`; in an existing clone, `git config core.longpaths true` |

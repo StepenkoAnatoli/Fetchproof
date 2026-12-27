@@ -11,10 +11,11 @@
 // and grades its own completeness honestly: `full` only at >= 1500 characters of
 // markdown, otherwise `partial` with the reason named.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import dns from 'node:dns';
+import { holdsWithin } from './core.mjs';
 import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailureWithin, noAnswerWithin, internalRedirectsSetting, withoutSecrets, childEnded, partialContentReason } from './runtime.mjs';
 import { MAX_RATE_LIMIT_WAIT_MS } from './firecrawl.mjs';
 
@@ -482,7 +483,7 @@ const SEMANTIC_MIN_WORDS = 100;
 
 /**
  * The block the page itself declares as its content: the largest <main> or <article> with
- * at least SEMANTIC_MIN_WORDS words, or null.
+ * at least SEMANTIC_MIN_WORDS words, as `tagPairs` gives it, or null.
  *
  * Searched on its own, not among the div blocks. That search is lazy and non-overlapping,
  * so when <main> sits inside wrapper divs - as it does on GitHub Docs - the outer div's
@@ -494,10 +495,10 @@ function declaredContent(html) {
   // Counted once each: with the best one's words counted again for every candidate, a page of one long <main> and many short ones took
   // time that grew with the square of it (Fable's review, 2026-12-24, F-63).
   const candidates = tagPairs(html, named('main|article'))
-    .map((p) => ({ inner: p.body, words: wordsOf(p.body) }))
+    .map((pair) => ({ pair, words: wordsOf(pair.body) }))
     .filter(({ words }) => words >= SEMANTIC_MIN_WORDS);
   if (!candidates.length) return null;
-  return candidates.reduce((best, one) => (one.words > best.words ? one : best)).inner;
+  return candidates.reduce((best, one) => (one.words > best.words ? one : best)).pair;
 }
 
 /** How many times over a page's length may be read, in all, in search of blocks whose every word the kept part holds (`leftOut`). */
@@ -512,12 +513,13 @@ const SEARCHES_AT_MOST = 64;
  * of short <div>s, about 1.5 hours at the size a page may have, in the collecting process, which has no deadline (Fable's review,
  * 2026-12-24, F-63). A block's place answers first now, then its words: one that the kept part does not hold - so with every
  * block left out on the pages this repository keeps - answers with no search. The rest are searched for, up to
- * SEARCHES_AT_MOST lengths of the page in all; past that a block counts as left out, as what cannot be shown to be kept does.
+ * SEARCHES_AT_MOST lengths of the page in all (`holdsWithin`); past that a block counts as left out, as what cannot be shown to be
+ * kept does. So is the kept part in the blocks that may wrap it, for as much again.
  */
 function leftOut(blocks, best, places, pageLength) {
   const pieces = (text) => text.split(/[\s<>]+/);
   const held = new Set(pieces(best));
-  let budget = SEARCHES_AT_MOST * pageLength;
+  const [purse, wrapping] = [1, 2].map(() => ({ left: SEARCHES_AT_MOST * pageLength }));
   let at = 0;
   const inPlace = ({ from, to }) => {
     while (at + 1 < places.length && places[at + 1].index <= from) at += 1;
@@ -525,13 +527,11 @@ function leftOut(blocks, best, places, pageLength) {
   };
   const inWords = (text) => {
     // The first and last piece may be cut short in the block, so those between them are compared.
-    if (!pieces(text).slice(1, -1).every((piece) => held.has(piece))) return false;
-    budget -= best.length;
-    return budget >= 0 && best.includes(text);
+    return pieces(text).slice(1, -1).every((piece) => held.has(piece)) && holdsWithin(purse, best, text);
   };
   return blocks.filter((block) => !inPlace(block))
     .map(({ body }) => ({ words: wordsOf(body), text: body }))
-    .filter(({ words, text }) => words >= 5 && !inWords(text) && !text.includes(best));
+    .filter(({ words, text }) => words >= 5 && !inWords(text) && !holdsWithin(wrapping, text, best));
 }
 
 export function mainContent(html) {
@@ -543,7 +543,8 @@ export function mainContent(html) {
   // honest about what the capture left out.
   const declared = declaredContent(cleaned);
   if (declared) {
-    const outside = cleaned.replace(declared, ' ');
+    // Cut out where it stands: looked for by its text, a block that repeats itself took the square of the page's length (F6).
+    const outside = `${cleaned.slice(0, declared.from)} ${cleaned.slice(declared.to)}`;
     // Outside the declared content, a block that is mostly link text is navigation -
     // breadcrumbs, sidebars, "skip to content" - not content the capture lost. Counting it
     // graded every keyless docs capture `partial` (20 such blocks on the Docs page above).
@@ -551,7 +552,7 @@ export function mainContent(html) {
     const dropped = tagPairs(outside, BLOCKS)
       .map((p) => ({ words: wordsOf(p.body), text: p.body }))
       .filter((entry) => entry.words >= 5 && linkShare(entry.text) < 0.5);
-    return { html: declared, dropped, chosenWords: wordsOf(declared), totalWords: wordsOf(cleaned), basis: 'declared' };
+    return { html: declared.body, dropped, chosenWords: wordsOf(declared.body), totalWords: wordsOf(cleaned), basis: 'declared' };
   }
 
   const blocks = tagPairs(cleaned, BLOCKS);
@@ -1072,7 +1073,9 @@ export default { name, scrape, search, map, command, status, runScrape };
  * Where a page on the web may not send the collector (ADR-0110): loopback, the private ranges,
  * link-local (the cloud metadata endpoint, 169.254.169.254), carrier-grade NAT, unspecified,
  * multicast and reserved space, their IPv6 counterparts, and IPv4 written as IPv6 - which
- * `isInternal` judges as the IPv4 it carries (`embeddedIPv4`, ADR-0211).
+ * `isInternal` judges as the IPv4 it carries (`embeddedIPv4`, ADR-0211). Of IPv6, site-local
+ * fec0::/10 too: deprecated, given to nobody else, and still used by the networks that have it
+ * (RFC 3879, section 4), QEMU's own for a virtual machine among them.
  */
 const INTERNAL = (() => {
   const list = new net.BlockList();
@@ -1080,7 +1083,7 @@ const INTERNAL = (() => {
     ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) {
     list.addSubnet(address, prefix, 'ipv4');
   }
-  for (const [address, prefix] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) {
+  for (const [address, prefix] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) {
     list.addSubnet(address, prefix, 'ipv6');
   }
   return list;

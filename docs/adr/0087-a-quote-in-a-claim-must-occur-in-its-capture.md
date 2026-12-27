@@ -2,7 +2,8 @@
 
 - **Date:** 2026-09-28
 - **Status:** accepted; amended by ADR-0126 (a quote under three words but at least 40 characters is not short) and
-  2026-12-24, twice, below (a page cannot write a marker; whole words, and words a page took back)
+  2026-12-24, twice, below (a page cannot write a marker; whole words, and words a page took back), and 2026-12-26, below
+  (where a word ends)
 - **Area:** `lib/quotes.mjs`, `lib/checks.mjs` (`citations`: `quote-not-found`, `quote-too-short`)
 - **Evidence:** `docs/decisions/2026-09-28-quote-anchors/` (U-01..U-03)
 
@@ -100,3 +101,29 @@ Rejected:
 - **Edges at spaces alone.** Three of the 558 quotes end where a link of the page's does.
 - **A hyphen ends a word.** The page's "non-commercial use" would carry "commercial use".
 - **Fail a quote whenever a struck copy of it stands in the page.** The page may say it again in its present text.
+
+## Amendment, 2026-12-26 - where a word ends, and what a draft keeps of its page
+
+The phase-2 review of the reader, 2026-12-26, findings 6 and 22 to 25, corrects the two amendments above.
+
+- **A word ends before a capital that a small letter stands against.** A converter writes a term and its definition so, and
+  JSON a line end, the `n` of its `\n` against the next sentence. A sentence copied from there was refused as inside a longer
+  word. The cost: "OS 17" is found in "iOS 17".
+- **A hyphen joins a letter to a digit after it, too.** "2xx responses are not billed" was found in "Non-2xx responses are not
+  billed". Between two digits it joins nothing: "10 requests" is in "5-10 requests".
+- **A symbol read as a digit is no digit of the number beside it.** "$101" was found in `$10¹`.
+- **Nor can a page write the note that a partial capture was reviewed.** `[render-reviewed: ...]` is drafted with a `(`, as a
+  quote marker is.
+- **A draft keeps the page's `~`.** A sentence the page strikes out is drafted struck out, where it had been drafted as its
+  claim, and `10~20` had been drafted as 1020.
+
+All 558 quotes in the repository's 45 corpora keep their verdict. The freeze (ADR-0117) is lifted for the quotes that fail
+now by the owner's decision of 2026-12-24 that everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Not seen: a number that a page parts with `**`. "210" is found in `2**10`, since `20**24**` is 2024 to a reader.
+
+Rejected:
+
+- **A word ends before any capital, or after a digit too.** "uploads of 10" would be found in "10GB".
+- **A hyphen joins two digits.** Honest quotes of "5-10 requests" would fail.

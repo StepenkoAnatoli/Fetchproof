@@ -9,6 +9,18 @@
 #
 # --git-common-dir, not --git-path hooks: with core.hooksPath set, the latter names this
 # folder, and the hook would call itself.
+
+# And what these hooks start by name is looked for in the folders PATH names in full, as the kit looks (ADR-0309,
+# lib/programs.mjs): git runs a hook from the top level of the repository, so by a `.`, an empty or a relative entry `node` or
+# `sed` could be a file somebody committed there. The hook handed on to gets PATH as git gave it.
+_given_path=${_given_path-${PATH-}}
+_rest="$_given_path:" _full=
+while [ -n "$_rest" ]; do
+  case "$_rest" in /*) _full="${_full:+$_full:}${_rest%%:*}" ;; esac
+  _rest="${_rest#*:}"
+done
+PATH="${_full:-/usr/bin:/bin}"
+
 hand_on() {
   _name=$1
   shift
@@ -32,5 +44,6 @@ hand_on() {
   [ -f "$_hook" ] && [ -x "$_hook" ] || exit 0
   # A folder that IS this one has nothing further to hand on to.
   [ "$(cd "$_to" 2>/dev/null && pwd -P)" = "$_here" ] && exit 0
+  PATH="${_given_path:-$PATH}"
   exec "$_hook" "$@"
 }

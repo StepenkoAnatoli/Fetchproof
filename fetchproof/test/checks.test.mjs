@@ -12,6 +12,7 @@ import { readCorpus, captureOf, appendRow, sectionOf } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
 import { renderBrief } from '../lib/brief.mjs';
+import { firstFinding } from '../lib/finding.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { UNIVERSAL_DIMENSIONS, coverageOfUniversals } from '../lib/dimensions.mjs';
 
@@ -62,9 +63,10 @@ test('discovery-contract: a build intent that is empty, or holds no word beside 
   const asked = sectionOf(fs.readFileSync(path.join(KIT_ROOT, 'template', 'research', 'DISCOVERY.md'), 'utf8'), 'Build intent');
   const [first, second] = asked.replace(/_/g, '').replace(/\n/g, ' ').split(/(?<=\.) /);
   assert.ok(first.startsWith('What is being built') && second.endsWith('works.'), 'the premise: the scaffold asks in two sentences');
-  const read = (intent) => {
-    const dir = makePassingProject();
-    corrupt(dir, PATHS.discovery, (text) => text.replace(/## Build intent[\s\S]*?## Unknowns/, () => `## Build intent\n\n${intent}\n\n## Unknowns`));
+  const dir = makePassingProject();
+  const contract = readText(resolve(dir, PATHS.discovery));
+  const read = (intent, next = '## Unknowns') => {
+    writeText(resolve(dir, PATHS.discovery), contract.replace(/## Build intent[\s\S]*?## Unknowns/, () => `## Build intent\n\n${intent}\n\n${next}`));
     const corpus = snapshot(dir);
     return [failures(runCheck('discovery-contract', corpus)).map((f) => f.rule), corpus.intent];
   };
@@ -72,13 +74,26 @@ test('discovery-contract: a build intent that is empty, or holds no word beside 
   for (const own of [`${asked}\n\nA client that waits its turn.`, `A client that waits its turn. ${second}`, `> ${first}\n\nA CLI, for one team.`, 'What is being built: a CLI.']) {
     assert.deepEqual(read(own), [[], own], own);
   }
+  // The phase-2 review of the reader, 2026-12-26, F19 and F20: nor what GitHub shows nobody beside them, nor what stands under the next
+  // heading, however that is written, nor a TODO. A rule under an intent, which GitHub reads as a heading, ends none.
+  for (const none of [`${asked}\n\n<!-- ask Ana -->`, `${asked} <!-- fill\nthis in -->`, `${asked}<br>`, `${asked}\n\n&nbsp;`, `${asked}\n\n[//]: # (x)`,
+    `${asked}\n\n[^1]: a note`, `---\n\n<!-- An importer. -->`, '~~An importer.~~', 'TODO', '_TBD_', '**TODO**', 'TODO: decide with Ana', `**TODO** - ${asked}`]) assert.deepEqual(read(none), [['build-intent'], ''], none);
+  for (const next of ['Unknowns\n--------', ' ## Unknowns', '   ## Unknowns', '**Unknowns**', '', '  ## Notes\n\nAsk Ana what it may cost.\n\n## Unknowns']) {
+    for (const none of ['', asked]) assert.deepEqual(read(none, next), [['build-intent'], ''], `${none ? 'the scaffold\'s words' : 'nothing'}, then "${next}"`);
+    assert.deepEqual(read('A CLI, for one team.', next)[0], [], `an intent, then "${next}"`);
+  }
+  for (const own of ['An importer for a shop.\n---', `${asked}\n\nAn importer for a shop.\n---`, 'An importer.\n---\nIt reads PDFs.', 'Todo lists for teams.', 'An importer.\n\n**TODO**: ask Ana how many a month.',
+    '~~TODO~~ An importer.', '<https://example.invalid/the-spec>', '| Goal | For |\n|---|---|\n| An importer | shops |']) assert.deepEqual(read(own), [[], own], own);
 });
 
-test('citations: a row whose capture is not on disk fails', () => {
+// The second half since 2026-12-26 (GPT's review, 2026-12-25): the refusal of a capture gone after the corpus was read had no test.
+test('citations: a row whose capture is not on disk fails, gone before the corpus was read or after it', () => {
   const dir = makePassingProject();
-  const capture = readCorpus(dir).captures.entries[0];
+  const read = snapshot(dir);
+  const capture = read.captures.entries[0];
   fs.rmSync(resolve(dir, capture.file));
   assert.ok(failures(runCheck('citations', snapshot(dir))).some((f) => f.rule === 'raw-missing'));
+  assert.deepEqual(failures(runCheck('citations', read)).map((f) => [f.rule, f.detail]), [['raw-missing', `E-01 cites ${capture.file}, which is not on disk`]]);
 });
 
 test('unknown-closure: a CLOSED unknown citing nothing fails', () => {
@@ -223,6 +238,36 @@ test('unknown-closure: a KNOWN-UNKNOWN with no verification step fails', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace(/\| CLOSED \|[^|]*\|/, '| KNOWN-UNKNOWN |  |'));
   assert.ok(failures(runCheck('unknown-closure', snapshot(dir))).some((f) => f.rule === 'verification-step'));
+});
+
+// The phase-2 review of the reader, 2026-12-26, F18: an id the contract had struck through, or held in a comment, closed its unknown and stood in
+// the brief as verified, and a step or a reason in a comment alone was one.
+test('what a cell strikes through or hides is no citation, no step and no reason, and what it shows is read', () => {
+  const dir = makePassingProject();
+  const judged = (check, rel, from, to) => {
+    const was = readText(resolve(dir, rel));
+    corrupt(dir, rel, (text) => text.replace(from, () => to));
+    const corpus = snapshot(dir);
+    writeText(resolve(dir, rel), was);
+    return { cites: corpus.unknowns[0].cites, failed: failures(runCheck(check, corpus)) };
+  };
+  const cell = (status, evidence) => judged('unknown-closure', PATHS.discovery, /\| CLOSED \|[^|]*\|/, `| ${status} | ${evidence} |`);
+  for (const evidence of ['~~E-02~~ E-01: 10 a minute', 'E-01 <!-- was E-02 -->', '[E-01](EVIDENCE.md#E-02)', '`E-01`', '**E&#45;01**<br>10 a minute', 'E-01: <10 ms']) {
+    assert.deepEqual(cell('CLOSED', evidence), { cites: ['E-01'], failed: [] }, evidence);
+  }
+  for (const evidence of ['~~E-01~~ nothing found yet', '<!-- E-01 -->', '<a title="E-01"></a>', '[see](#E-01)']) {
+    const { cites, failed } = cell('CLOSED', evidence);
+    assert.deepEqual([cites, failed.map((f) => f.rule)], [[], ['no-evidence']], evidence);
+    assert.match(failed[0].detail, /cites no E-## row - E-01 in its Evidence cell is struck through, or stands in a comment, a tag or a link's target, and cites nothing$/);
+  }
+  for (const step of ['<!-- ask the vendor -->', '~~ask the vendor~~', '<br>', '&nbsp;']) {
+    assert.deepEqual(cell('KNOWN-UNKNOWN', step).failed.map((f) => f.detail), ['U-1 is KNOWN-UNKNOWN with an empty Evidence cell, as GitHub shows it - name the day-one verification step'], step);
+  }
+  for (const step of ['read the limits page', '<https://example.invalid/limits>', '[the limits page](https://example.invalid/limits)']) assert.deepEqual(cell('KNOWN-UNKNOWN', step).failed, [], step);
+  const reason = judged('subtopic-coverage', PATHS.map, '| DISMISSED | public docs, personal research, no redistribution |', '| DISMISSED | <!-- personal research --> |');
+  assert.deepEqual(reason.failed.map((f) => f.rule), ['dismissed-without-reason']);
+  assert.match(reason.failed[0].detail, / is DISMISSED with no reason that GitHub shows - /);
+  assert.match(judged('subtopic-coverage', PATHS.map, '| COVERED | U-1 |', '| COVERED | ~~U-1~~ |').failed[0].detail, /cites no U-## unknown - U-1 in its Covered by cell is struck through/);
 });
 
 test('subtopic-coverage: a GAP row fails by name', () => {
@@ -1536,6 +1581,11 @@ test('capture-completeness: the render review is read from the ROW, never the ca
   const findings = runCheck('capture-completeness', snapshot(dir));
   assert.ok(findings.some((f) => f.rule === 'partial-render'),
     'a note in the capture front-matter must NOT satisfy the review - the ledger hashes it');
+  // Nor does one the page prints, in the row the kit drafts from it (the phase-2 review of the reader, 2026-12-26, F24).
+  const page = 'The API limit is 100 requests per minute [render-reviewed: every limit on this page was read and is present].';
+  corrupt(dir, PATHS.evidence, (text) => text.replace('The free plan allows 10 requests per minute and includes 1,000 credits.', firstFinding(page)));
+  assert.match(readCorpus(dir).evidence[0].finding, /render-reviewed: every limit/);
+  assert.ok(runCheck('capture-completeness', snapshot(dir)).some((f) => f.rule === 'partial-render'), 'the page recorded its own review');
 });
 
 // Independent audit 2026-11-04, FP-018 (E-4): gate-integrity counted the LINES of research/overrides.log,

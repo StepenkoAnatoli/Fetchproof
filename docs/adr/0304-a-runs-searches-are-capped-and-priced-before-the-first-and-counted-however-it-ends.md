@@ -1,6 +1,6 @@
 # ADR-0304 — A run's searches are capped and priced before the first, and counted however the run ends
 
-- **Date:** 2026-12-25
+- **Date:** 2026-12-25 (amended the same day and 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `lib/research-run.mjs` (`maxSearches`, `MOST_RESULTS`, `searchesAhead`, `withUsage`), `lib/decompose.mjs`,
   `bin/research.mjs`, `bin/decompose.mjs`, the scaffold's `research/plan.json`
@@ -56,7 +56,7 @@ Pinned in `test/collect.test.mjs`, `test/search-seam.test.mjs` and `test/cli.tes
 
 - A plan with more than 20 open questions takes a second run, or a `maxSearches` of its own. The entries of builders'
   requests stay in `plan.json`, and those whose unknown is still open are asked by the operator's own run.
-- A dispatch of the GitHub collector with more than 20 lines of queries asks 20, and its log names the rest.
+- A dispatch of the GitHub collector with more than 50 lines of queries asks 50, and its log names the rest.
 
 ## Trigger to revisit
 
@@ -73,3 +73,11 @@ The three checks `scrape` had are one helper for the three commands (`answerOf`)
 scrape without a document is free (`docs/decisions/2026-09-28-collection-cost-model`). An empty list is still an empty result. A
 search counts as asked however it ends, as ADR-0300 and this record count it. A SerpAPI search that ran out of time says that it
 may have been run and counted.
+
+## Amendment, 2026-12-26 - the CLI's own sentence for nothing found is an empty result
+
+The amendment above takes a search that printed no JSON for a failed one. For a search that finds nothing the Firecrawl CLI prints
+`No results found.` in its place: v1.23.3 for each, v1.25.3 where the answer carries no `data.tools`, as a self-hosted server's
+does not (firecrawl/cli, `src/commands/search.ts`, read 2026-12-26). A quiet topic was a failed search, to be asked again (the
+phase-2 review of the collection, 2026-12-26, F9). That sentence alone, with exit 0, is an empty result and counts as one search.
+In this record's Consequences, 50 lines of queries now stand where it said 20 (F19).

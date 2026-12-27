@@ -7,7 +7,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, makePassingProject, requireGit, requireSymlink, fixtureInitArgs } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, KIT_ROOT, makeProject, makePassingProject, requireGit, requireSymlink, fixtureInitArgs, levelWithUpstream } from './harness.mjs';
 import { writeText, readText, readJson, writeJson, HEADERS, today } from '../lib/core.mjs';
 import { parseTable, appendRow } from '../lib/corpus.mjs';
 import { planProblems, contractUnknownIds, runResearch } from '../lib/research-run.mjs';
@@ -39,6 +39,9 @@ test('a malformed request is refused, each reason named', () => {
     [{ ...GOOD, fact: 'x'.repeat(301) }, /name one fact/],
     [{ fact: 'f', blocks: 'b' }, /owner page/],
     [{ ...GOOD, urls: ['ftp://example.com/x'] }, /not http or https/],
+    // As a string it reads as its one address (the phase-2 review of the collection, 2026-12-26, F12).
+    [{ ...GOOD, urls: [[GOOD.urls[0]]] }, /urls\[0\] is not text/],
+    [{ ...GOOD, urls: [{ url: GOOD.urls[0] }] }, /urls\[0\] is not text/],
     [{ ...GOOD, urls: 'https://example.com' }, /must be a list/],
     [{ ...GOOD, queries: [''] }, /queries\[0\]/],
     [{ ...GOOD, prefer: ['not a domain'] }, /prefer\[0\]/],
@@ -293,6 +296,32 @@ test('listRequests skips the collector\'s own files and ignores a name that is n
   assert(listed[0].ignored, 'a bad name was read');
   assert(/does not parse/.test(listed[1].parseError), listed[1].parseError);
   assertEqual(listed[2].request.fact, GOOD.fact);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F13: Windows PowerShell's `Out-File -Encoding utf8` puts a mark first, and the request was refused for an
+// invisible token; `Set-Content` writes the machine's code page, and the letters past ASCII went into the contract as U+FFFD.
+test('a request saved with a UTF-8 mark is read, and one that is no UTF-8 text is refused with the step that ends it, under the hash it had', () => {
+  const project = makeProject(undefined, { content: true });
+  const fact = 'Quelle est la limite de requ\u00eates par cl\u00e9?';
+  const text = JSON.stringify({ ...GOOD, fact });
+  const dir = path.join(project, 'research', 'requests');
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [id, bytes, said] of [
+    ['marked', Buffer.from(`\uFEFF${text}`), ''],
+    ['ansi', Buffer.from(text, 'latin1'), 'is not UTF-8 text at line 1, and the kit reads UTF-8 - save it as UTF-8'],
+    ['utf-16', Buffer.from(`\uFEFF${text}`, 'utf16le'), 'is saved as UTF-16, and the kit reads UTF-8 - save it as UTF-8'],
+    ['a-nul', Buffer.from(`${text}\u0000`), 'holds a NUL character at line 1, which no text has - remove every NUL from it'],
+    // What a power loss leaves of a file is no UTF-16 either.
+    ['all-nul', Buffer.alloc(40), 'holds a NUL character at line 1, which no text has - remove every NUL from it'],
+  ]) {
+    fs.writeFileSync(path.join(dir, `${id}.json`), bytes);
+    const item = listRequests(project).find((one) => one.id === id);
+    assertEqual(item.parseError, said, id);
+    assertEqual(item.request?.fact ?? '', said ? '' : fact, id);
+    // A result recorded before still answers it.
+    writeResult(project, id, { status: 'collected' });
+    assertEqual(resultState(project, id).hashes.requestHash, item.requestHash, id);
+  }
 });
 
 // ---------------------------------------------------------------- writing it into the project
@@ -552,6 +581,53 @@ test('a request applied again reuses the contract row it made and replaces its p
   try { applyRequest(project, 'nores', edited, 2); } catch (err) { threw = err.message; }
   assert(/U-1 is already CLOSED/.test(threw), threw);
   assertEqual(rows().length, 2);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F16: a request for a page the plan had was given no entry of its own, so its row was not found again.
+test('a request for what the plan already has keeps its own row and entries however often it is sent, and the other entries stay', () => {
+  const project = makeProject(undefined, { topic: 'Planned page', content: true });
+  const planPath = path.join(project, 'research', 'plan.json');
+  const planned = { urls: [{ url: GOOD.urls[0], type: 'P', why: 'U-1' }], queries: ['x burst limit', { q: 'x burst limit', why: 'U-1 request first' }] };
+  writeText(planPath, JSON.stringify({ ...readJson(planPath), ...planned }, null, 2));
+  for (const fact of ['The burst limit', 'The burst limit per key', 'The burst limit per key, on the free plan']) {
+    const { unknown } = applyRequest(project, 'burst', { ...GOOD, fact, queries: ['x burst limit'] }, 1);
+    const plan = readJson(planPath);
+    assertEqual(JSON.stringify([unknown, plan.urls, plan.queries]), JSON.stringify(['U-2', [...planned.urls, { url: GOOD.urls[0], why: 'U-2 request burst', type: 'P' }], [...planned.queries, { q: 'x burst limit', why: 'U-2 request burst' }]]));
+  }
+  assertEqual(parseTable(readText(path.join(project, 'research', 'DISCOVERY.md')), HEADERS.unknowns).rows.length, 1);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F17: numbered past the rows the contract still had, a request took the id of a row it had lost.
+test('a request is numbered past every unknown the project names, its captures aside, and refused where the contract\'s rows stand below no header', () => {
+  const head = `| ${HEADERS.unknowns.join(' | ')} |\n|---|---|---|---|---|\n`;
+  const row = (id) => `| ${id} | May we store the numbers? | Legality | OPEN |  |\n`;
+  const project = makeProject(undefined, { topic: 'Lost rows', content: true });
+  const at = (...rel) => path.join(project, 'research', ...rel);
+  for (const [rel, text, unknown] of [
+    [['MAP.md'], '| D-4 | Terms of use | Legality | COVERED | U-3 |', 'U-4'], [['BRIEF.md'], 'Decision: as u-5 says.', 'U-6'], [['requests', 'gone.result.json'], '{ "unknown": "U-7" }', 'U-8'],
+    [['raw', 'page.md'], 'U-90 of the page', 'U-9'], [['notes.md'], 'EU-91 and U-1234567 are no ids of a contract', 'U-10'],
+  ]) {
+    fs.mkdirSync(path.dirname(at(...rel)), { recursive: true });
+    writeText(at(...rel), text);
+    assertEqual(applyRequest(project, `r-${unknown.slice(2)}`, { ...GOOD, urls: [`https://docs.example.com/${unknown}`] }, 1).unknown, unknown, rel.join('/'));
+  }
+  // The columns in another order: the ids are still read from theirs.
+  writeText(at('DISCOVERY.md'), '| Status | ID | Unknown | Why it blocks the build | Evidence |\n|---|---|---|---|---|\n| CLOSED | U-11 | q | w | E-01 |\n');
+  let threw = '';
+  try { applyRequest(project, 'closed', { ...GOOD, unknown: 'U-11' }, 1); } catch (err) { threw = err.message; }
+  assert(/^U-11 is already CLOSED/.test(threw), threw);
+  for (const [lost, line] of [[`${head.split('\n')[1]}\n${row('U-1')}`, 2], [`${head.split('\n')[0]}\n${row('U-1')}`, 2], [head.replace('| ID |', '| No. |') + row('U-1'), 3], [row('**U-1**'), 1], ['U-01 | q | w | OPEN |\n', 1]]) {
+    writeText(at('DISCOVERY.md'), lost);
+    const plan = readText(at('plan.json'));
+    threw = '';
+    try { applyRequest(project, 'headless', GOOD, 1); } catch (err) { threw = err.message; }
+    assert(threw.startsWith(`research/DISCOVERY.md:${line} is a row of unknowns below no header the kit reads`), `${threw}\n${lost}`);
+    assertEqual([readText(at('DISCOVERY.md')) === lost, readText(at('plan.json')) === plan].join(), 'true,true');
+  }
+  // An example in a code block is no row, and a contract with no table yet gets one.
+  writeText(at('DISCOVERY.md'), `# Contract\n\n\`\`\`\n${row('U-1')}\`\`\`\n`);
+  applyRequest(project, 'fenced', GOOD, 1);
+  assertEqual(parseTable(readText(at('DISCOVERY.md')), HEADERS.unknowns).rows.length, 1);
 });
 
 test('a request\'s own plan file cannot choose its row or delete the operator\'s plan entries (#322)', () => {
@@ -814,14 +890,28 @@ function world(extra = {}) {
   return { m, remote, collector, builder, kit: kit.root };
 }
 
-function builderPushes(w, id, request) {
-  writeText(path.join(w.builder, 'research', 'requests', `${id}.json`), typeof request === 'string' ? request : JSON.stringify(request));
-  git(w.builder, w.m.env, 'add', 'research/requests');
-  git(w.builder, w.m.env, '-c', 'core.hooksPath=', 'commit', '-q', '--no-verify', '-m', `request ${id}`);
+function builderSends(w, rel, text, message) {
+  writeText(path.join(w.builder, rel), text);
+  git(w.builder, w.m.env, 'add', rel);
+  git(w.builder, w.m.env, '-c', 'core.hooksPath=', 'commit', '-q', '--no-verify', '-m', message);
   git(w.builder, w.m.env, 'push', '-q');
 }
 
+function builderPushes(w, id, request) {
+  builderSends(w, `research/requests/${id}.json`, typeof request === 'string' ? request : JSON.stringify(request), `request ${id}`);
+}
+
 const loop = (w) => createAutoCollect({ project: () => w.collector, env: w.m.env, kitRoot: w.kit });
+
+/** The loop, with `act` done once, as the first research.mjs it starts has ended. */
+function loopWhile(w, act) {
+  let left = 1;
+  return createAutoCollect({ project: () => w.collector, env: w.m.env, kitRoot: w.kit, exec: async (command, args, options) => {
+    const ended = await execFile(command, args, options);
+    if (path.basename(String(args[0])) === 'research.mjs' && left-- > 0) act();
+    return ended;
+  } });
+}
 const calls = (w) => (readText(path.join(w.m.dir, 'calls.log'), '') ?? '').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
 
 const DIAGNOSTIC_KEY = 'fp-offline-diagnostic-secret-012345';
@@ -1054,8 +1144,7 @@ function allowanceFixture() {
     external();
     if (exact('status', '--porcelain', '--untracked-files=normal', '--', 'research') || exact('config', '--type=bool', '--get', 'core.ignorecase')) return complete();
     if (exact('rev-parse', '--show-toplevel')) return complete(0, `${collector}\n`);
-    if (exact('rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}')) return complete(0, 'origin/main\n');
-    if (exact('rev-list', '--count', '@{u}..HEAD')) return complete(0, '0\n');
+    if (exact('rev-parse', '--symbolic-full-name', '@{u}', '@{push}') || exact('rev-list', '--left-right', '--count', '@{u}...HEAD')) return complete(0, levelWithUpstream(args).output);
     if (exact('pull', '--ff-only') || exact('push') || exact('reset', '--quiet', 'HEAD', '--', 'research')) return complete();
     const excluded = args.at(-1);
     if (['burst-limit', 'second'].some((id) => excluded === `:(exclude)research/requests/${id}.result.json`)
@@ -1069,9 +1158,19 @@ function allowanceFixture() {
 test('auto-collect round trip: the builder pushes a request, the collector collects it and pushes the corpus with its ledger', async () => {
   const w = world();
   saveAutoCollect({ mode: 'auto', perRequestPages: 4, dailyPages: 20 }, w.m.env);
+  // The push also brings a file named as the program the loop starts, to a collector whose PATH names the folder it works in:
+  // the loop's git is the machine's (the phase-2 review of the collection, 2026-12-26, F1). It is put into the builder's index
+  // alone: in the builder's folder it would be this test's git.
+  const planted = process.platform === 'win32' ? 'git.exe' : 'git';
+  writeText(path.join(w.m.dir, 'planted'), '#!/bin/sh\nexit 3\n');
+  const blob = git(w.builder, w.m.env, 'hash-object', '-w', path.join(w.m.dir, 'planted')).trim();
+  git(w.builder, w.m.env, 'update-index', '--add', '--cacheinfo', `100755,${blob},${planted}`);
   builderPushes(w, 'burst-limit', GOOD);
+  const env = { ...Object.fromEntries(Object.entries(w.m.env).filter(([name]) => name.toUpperCase() !== 'PATH')), PATH: `.${path.delimiter}${process.env.PATH}` };
+  const auto = () => createAutoCollect({ project: () => w.collector, env, kitRoot: w.kit });
 
-  const status = await loop(w).cycle();
+  const status = await auto().cycle();
+  assert(fs.existsSync(path.join(w.collector, planted)), 'the pull brought no such file, so this asks nothing');
   const row = status.requests.find((r) => r.id === 'burst-limit');
   assertEqual(row.status, 'collected', JSON.stringify(status));
   assertEqual(calls(w).length, 1);
@@ -1092,7 +1191,7 @@ test('auto-collect round trip: the builder pushes a request, the collector colle
   assert(/\| U-1 \|/.test(readText(path.join(w.builder, 'research', 'DISCOVERY.md'))), 'the contract row did not travel');
 
   // Done is done: a second cycle collects nothing again.
-  await loop(w).cycle();
+  await auto().cycle();
   assertEqual(calls(w).length, 1);
 });
 
@@ -1268,6 +1367,13 @@ test('auto-collect retries a failed push without collecting the request again', 
   assert(/push failed/.test(row.git), row.git);
   assertEqual(calls(w).length, 1);
 
+  // In Off nothing is pushed, and a panel started since read as if it had been (the phase-2 review of the collection, 2026-12-26, F14).
+  saveAutoCollect({ mode: 'off' }, w.m.env);
+  row = (await loop(w).cycle({ force: true })).requests[0];
+  assert(row.status === 'collected' && /^its builder does not have it yet: in Off nothing is committed or pushed/.test(row.git), JSON.stringify(row));
+  assertEqual(git(w.collector, w.m.env, 'rev-list', '--count', '@{u}..HEAD').trim(), '1', 'a check in Off pushed it');
+  saveAutoCollect({ mode: 'auto' }, w.m.env);
+
   status = await auto.cycle();
   row = status.requests.find((r) => r.id === 'burst-limit');
   assertEqual(row.status, 'collected');
@@ -1378,6 +1484,18 @@ test('a request whose search found only pages inside the collector\'s network is
   assert(/the search "x burst limit" found no page to fetch but one of this collector's own network, which it does not fetch: http:\/\/10\.0\.0\.5\/limits/.test(result.detail), result.detail);
   // F-12: a builder who changes the request is told what that costs.
   assert(result.next.endsWith('a changed request is processed again, its searches asked and paid for again'), result.next);
+
+  // One for a new topic has its folder now, so the same id would be refused, or make a second one a day later (the phase-2 review of the
+  // collection, 2026-12-26, F10).
+  saveAutoCollect({ topicsFolder: 'projects' }, w.m.env);
+  git(w.builder, w.m.env, 'pull', '-q', '--ff-only');
+  builderPushes(w, 'apart', { fact: GOOD.fact, blocks: GOOD.blocks, queries: ['x burst limit'], topic: 'A separate topic' });
+  await loop(w).cycle();
+  const apart = readJson(path.join(w.collector, 'research', 'requests', 'apart.result.json'));
+  assertEqual(apart.status, 'failed', JSON.stringify(apart));
+  const [folder] = fs.readdirSync(path.join(w.collector, 'projects'));
+  assert(apart.next.includes(`send it under a new id, as a new topic never goes over an existing project and projects/${folder} is one now`), apart.next);
+  assert(!/push it/.test(apart.next), apart.next);
 });
 
 test('another run\'s failure on a page its own search found is not this request\'s (#321)', async () => {
@@ -1503,41 +1621,98 @@ test('a pending delivery stages only what it names and waits rather than sweep u
   assert(!/operator mid-edit/.test(git(w.collector, w.m.env, 'show', 'origin/main:research/EVIDENCE.md')), 'the operator\'s edit was pushed');
 });
 
-// Three collection cycles, each about as long as a test of its own: it took 29-38 s alone against
-// the one 60 s watchdog every test shared, and timed out at 60 s under load, the one red of the
-// independent audit's baseline run (2026-11-04, FP-042 (C-6)). It is given one period per cycle.
-test('a delivery held back by an earlier request\'s failed push reaches the remote on the next cycle (#325)', async () => {
+// The phase-2 review of the collection, 2026-12-26, F2: its builder pushed while a request was collected - the next request, say. The
+// push of the result was refused, no later pull could fast-forward, and nothing left the collector again; and the request queued
+// behind it was collected over it, paid for, and left uncommitted. A period for each collection.
+test('a push of the builder\'s while a request is collected keeps no result from it, and nothing is collected over one that waits (#325)', async () => {
   const w = world();
   saveAutoCollect({ mode: 'auto' }, w.m.env);
   builderPushes(w, 'a-first', GOOD);
-  builderPushes(w, 'b-second', { ...GOOD, urls: ['https://docs.example.com/other'] });
-  let failPush = 1;
-  const auto = createAutoCollect({
-    project: () => w.collector,
-    env: w.m.env,
-    kitRoot: w.kit,
-    exec: (command, args, options) => {
-      if (command === 'git' && args[0] === 'push' && failPush > 0) {
-        failPush -= 1;
-        return Promise.resolve({ code: 1, output: 'fatal: unable to access remote (simulated outage)\n' });
-      }
-      return execFile(command, args, options);
-    },
-  });
+  builderPushes(w, 'b-second', { ...GOOD, urls: ['https://docs.example.com/second'] });
+  const auto = loopWhile(w, () => builderSends(w, 'app.js', 'export {};\n', 'work of the builder'));
   let status = await auto.cycle();
-  assertEqual(calls(w).length, 2);
-  assert(/unrelated local commit/.test(status.requests.find((r) => r.id === 'b-second').git), JSON.stringify(status.requests));
+  const row = (id) => status.requests.find((r) => r.id === id);
+  assertEqual(calls(w).length, 1, 'the next request was collected over a result that waits');
+  assert(/^committed; push failed: \[rejected\] /.test(row('a-first').git), row('a-first').git);
+  assert(/^a result committed here is not pushed \(push failed: .*\); each check tries again/.test(status.blocked), status.blocked);
+  assertEqual(row('b-second').status, 'queued');
+
   status = await auto.cycle();
-  assertEqual(calls(w).length, 2, 'a delivery retry collected again');
+  assertEqual(status.blocked, '');
+  assertEqual(row('a-first').git, 'pushed');
+  assertEqual(calls(w).length, 2, 'a request was held back, or collected twice');
   const remote = git(w.remote, w.m.env, 'ls-tree', '-r', '--name-only', 'main');
-  assert(remote.includes('research/requests/a-first.result.json'), remote);
-  assert(remote.includes('research/requests/b-second.result.json'), 'the second request never reached the builder');
+  for (const id of ['a-first', 'b-second']) assert(remote.includes(`research/requests/${id}.result.json`), `${id} never reached its builder: ${remote}`);
   assertEqual(git(w.collector, w.m.env, 'status', '--porcelain', '--', 'research').trim(), '');
-  git(w.builder, w.m.env, 'pull', '-q', '--ff-only');
-  builderPushes(w, 'c-third', { ...GOOD, urls: ['https://docs.example.com/third'] });
-  status = await auto.cycle();
-  assertEqual(calls(w).length, 3, 'the next request was held back');
-  assertEqual(status.requests.find((r) => r.id === 'c-third').status, 'collected');
+}, { periods: 3 });
+
+// The same finding, where git does not put the result on top of what its builder pushed: both changed one file, or the operator has an
+// edit in the checkout. The check names the step and leaves the checkout as it was; the step, taken, is no new request.
+test('a result that git cannot put on top of its builder\'s push waits for the operator, whose checkout is left as it was', async () => {
+  const w = world();
+  saveAutoCollect({ mode: 'auto' }, w.m.env);
+  builderPushes(w, 'burst-limit', GOOD);
+  const plan = 'research/plan.json';   // the run adds to it, and its builder writes it on one line
+  const auto = loopWhile(w, () => builderSends(w, plan, JSON.stringify(readJson(path.join(w.builder, plan))), 'the plan, rewritten'));
+  await auto.cycle();
+  const now = () => ['rev-parse HEAD', 'symbolic-ref HEAD', 'status --porcelain'].map((args) => git(w.collector, w.m.env, ...args.split(' '))).join('');
+  const agents = path.join(w.collector, 'AGENTS.md');
+  for (const edit of ['', 'an edit of the operator\n']) {
+    writeText(agents, `${readText(agents)}${edit}`);
+    const before = now();
+    const status = await auto.cycle();
+    assert(/The upstream has moved on, and git did not put the result of burst-limit, committed here, on top of it \(error: .*\)\. By hand: git pull --rebase --autostash, then git push$/.test(status.blocked), status.blocked);
+    assertEqual(status.requests[0].git, status.blocked);
+    assertEqual(now(), before, `the checkout is not as it was ${edit ? 'under an edit' : 'after a conflict'}`);
+  }
+  git(w.collector, w.m.env, 'pull', '-q', '--rebase', '--autostash', '-X', 'theirs');
+  git(w.collector, w.m.env, 'push', '-q');
+  const status = await auto.cycle();
+  assertEqual(JSON.stringify([status.blocked, status.requests[0].status, status.requests[0].git]), '["","collected",""]');
+  assertEqual(calls(w).length, 1, 'a result delivered by hand was collected again');
+  assert(/an edit of the operator\r?\n$/.test(readText(agents)), 'the edit is gone');
+}, { periods: 2 });
+
+// GPT's review, 2026-12-25, 2/F2: the upstream was asked what is ahead of it, and a plain `git push` went where git's settings send it, so
+// each result was "committed and pushed" to a repository its builder does not read. And over a commit of the operator's a request was
+// collected, paid for and left uncommitted. No commit of the operator's is pushed or moved, whatever its subject says and whenever he
+// makes it. Three periods, for five checks of a dozen git commands each.
+test('nothing is collected while its result could not go back to the branch the requests come by', async () => {
+  const w = world();
+  saveAutoCollect({ mode: 'auto' }, w.m.env);
+  const fork = tempDir('fetchproof-auto-fork-');
+  git(fork, w.m.env, ...fixtureInitArgs('--bare', '-b', 'main'));
+  const here = (...args) => git(w.collector, w.m.env, ...args);
+  here('remote', 'add', 'fork', fork);
+  builderPushes(w, 'burst-limit', GOOD);
+  const product = path.join(w.collector, 'product.txt');
+  const auto = loopWhile(w, () => {
+    writeText(product, 'more of the operator\'s');
+    here('commit', '-q', '-m', 'work-of-the-operator-on-his-own-product', '--', 'product.txt');   // it ends as an id does, where a delivery's id stands
+  });
+  here('config', 'branch.main.pushRemote', 'fork');
+  assert(/^git push does not go to origin\/main here, where the requests come from \(.+\), so a result would not reach its builder/.test((await auto.cycle()).blocked), auto.status().blocked);
+  here('config', '--unset', 'branch.main.pushRemote');
+
+  writeText(product, 'the operator\'s');
+  here('add', 'product.txt');
+  here('commit', '-q', '-m', 'research: collect request burst-limit');
+  const head = here('rev-parse', 'HEAD');
+  assertEqual((await auto.cycle()).blocked, 'the pending auto-collect commit contains paths outside this request; push it manually', 'known by its words alone');
+  builderSends(w, 'app.js', 'export {};\n', 'work of the builder');
+  assert(/The upstream has moved on, and commits here that are not auto-collect's are not on it\. By hand: git pull --rebase --autostash, then git push$/.test((await auto.cycle()).blocked), auto.status().blocked);
+  assertEqual(here('rev-parse', 'HEAD'), head, 'a commit of the operator\'s was moved');
+  assertEqual(JSON.stringify([calls(w).length, auto.status().requests[0].status]), '[0,"queued"]');
+
+  // The step taken, and a second address of the same remote, which is no other place. The operator commits while the request is
+  // collected: its result waits beside that commit, and goes once he has pushed it.
+  here('pull', '-q', '--rebase', '--autostash');
+  here('push', '-q');
+  here('config', 'remote.origin.pushurl', pathToFileURL(w.remote).href);
+  assertEqual((await auto.cycle()).blocked, 'an unrelated local commit is ahead of the upstream; push it manually before auto-collect delivery', JSON.stringify(auto.status()));
+  here('push', '-q');
+  assertEqual((await auto.cycle()).requests[0].git, 'committed and pushed', JSON.stringify(auto.status()));
+  assertEqual(calls(w).length, 1, 'a result that waited was collected again');
 }, { periods: 3 });
 
 test('a delivery retry neither pushes nor stages when the upstream moved past HEAD (#325)', async () => {

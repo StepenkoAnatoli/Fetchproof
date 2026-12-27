@@ -161,6 +161,25 @@ test('a brief written below the scaffold\'s marker is kept beside the draft that
   assert.equal(readText(resolve(dir, backup ?? 'no backup')), written);
 });
 
+// The phase-2 review of the reader, 2026-12-26, F1: only words directly under one of the kit's own headings were kept, so a brief under
+// headings of its writer's was drafted over, exit 0, and nothing of it was left.
+test('whatever a brief holds that is not the scaffold\'s own is kept beside the draft that replaces it, and a scaffold nobody wrote in is not', () => {
+  const dir = makePassingProject();
+  const file = resolve(dir, PATHS.brief);
+  const scaffold = readText(file);
+  const kept = (text) => { writeText(file, text); const { written, backup } = renderBrief(dir); assert.equal(written, true, text); return backup ? readText(resolve(dir, backup)) : null; };
+  const parts = [['Intent', 'A counter for support.'], ['Decision', 'Build the counter first; agreed with Anna.']];
+  const brief = (heading) => `# Brief - limits\n\nReviewed by: agent\n\n${parts.map(([name, words], i) => `${heading(name, i + 1)}\n\n${words}\n`).join('\n')}`;
+  for (const own of [
+    brief((name, n) => `## ${n}. ${name}`), brief((name) => `## ${name}:`), brief((name) => `**${name}**`), brief((name) => `${name}\n---`),
+    brief((name) => `## ${{ Intent: 'Ziel', Decision: 'Entscheidung' }[name]}`), 'Build the counter first; agreed with Anna.\n',
+    `${scaffold.split('\n')[0]}\n${brief((name) => `## Our ${name}`)}`, scaffold.replace('## Intent', 'Agreed with Anna: no web page.\n\n## Intent'),
+    `${scaffold}\n## Notes\n\nAgreed with Anna.\n`,
+  ]) assert.equal(kept(own), own);
+  const older = scaffold.replace('fetchproof:brief', 'research-kit:brief');
+  for (const nobody of [scaffold, scaffold.replace(/\n/g, '\r\n'), older, older.replace(/"/g, ''), '', '\n']) assert.equal(kept(nobody), null, nobody);
+});
+
 test('a LEGACY brief - the shape without the marker - refuses loudly rather than guessing', () => {
   const dir = makePassingProject();
   writeText(resolve(dir, PATHS.brief), '# Brief - something\n\n## Intent\n\nSomebody wrote this by hand.\n\n## Decision\n\nBuild it.\n');
@@ -349,6 +368,25 @@ test('a judged section holding nothing the reviewer wrote is empty, and the draf
       assert.equal(section.answered, false, `${name}: ${key}`);
     }
   }
+});
+
+// The phase-2 review of the collection, 2026-12-26, F11: an answer that left a code block or a comment open had the section below it
+// read "empty ... write the answer under its heading", where it stood, and nothing named the line to end the block at.
+test('a judged section that GitHub does not show is hidden, named by the line that hides it, and answered once that ends', () => {
+  const dir = makePassingProject();
+  renderBrief(dir);
+  const drafted = readText(resolve(dir, PATHS.brief));
+  const answered = (first) => drafted.replace(briefSection(drafted, 'contradictions'), first).replace(briefSection(drafted, 'decision'), 'Build the collector first.');
+  const lineOf = (text, opener) => text.split('\n').findIndex((line) => line.startsWith(opener)) + 1;
+  for (const [opener, end] of [['```', '```'], ['~~~', '~~~'], ['<!-- a note', '-->']]) {
+    const open = answered(`They disagree on the limit:\n\n${opener}\n10 a minute`);
+    const { status, answered: read, hiddenFrom } = judgedSection(open, 'decision');
+    assert.deepEqual([status, read, hiddenFrom, briefState(open)], ['hidden', false, lineOf(open, opener), 'draft'], opener);
+    const closed = open.replace('10 a minute', `10 a minute\n${end}`);
+    assert.deepEqual([judgedSection(closed, 'decision').status, briefState(closed)], ['answered', 'authored'], `${opener}, closed`);
+  }
+  const within = drafted.replace(briefSection(drafted, 'decision'), '<!-- Build the collector first. -->');
+  assert.deepEqual([judgedSection(within, 'decision').status, judgedSection(within, 'decision').hiddenFrom], ['hidden', lineOf(within, '<!-- Build')]);
 });
 
 test('a word the reviewer wrote answers a judged section, however short, with the prompt kept beside it or not', () => {

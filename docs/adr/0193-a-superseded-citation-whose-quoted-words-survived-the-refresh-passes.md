@@ -1,6 +1,6 @@
 # ADR-0193 — A superseded citation whose quoted words survived the refresh passes
 
-- **Date:** 2026-10-25 (amended 2026-12-24, below)
+- **Date:** 2026-10-25 (amended 2026-12-24 and 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`evidence-supersession`: the new pass
   `quote-survived-refresh`, the recheck, and the reason and drift attribution in
@@ -280,3 +280,12 @@ Rejected:
 
 - **Fail every capture that no row names.** A page may be collected and not used.
 - **Recheck the old row's quote in the new capture and pass.** Nobody can see which row stands for the page now.
+
+## Amendment, 2026-12-26 - a refresh that found the same text fails nothing once its row is deleted
+
+The amendment above says that "a refresh that kept the same text" is not named, but the check compared the hashes of the two
+files. A capture holds the day it was fetched, so a refresh on another day never matched: once the row it had added was deleted,
+the citation failed over a page that had not changed (the phase-2 review of the reader, 2026-12-26, finding 7).
+
+The text below the front matter is compared now, as quotes are compared (`sameText`). Such a row may be deleted, and no run
+writes it again (ADR-0240, amended). While it stands, the older row is superseded and its quotes are rechecked, as before.

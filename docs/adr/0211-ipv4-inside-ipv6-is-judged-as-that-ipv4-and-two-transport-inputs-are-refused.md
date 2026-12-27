@@ -210,3 +210,10 @@ Tried with the shim npm writes, in 29 folders. Rejected: **running the script th
 to read npm's file and choose its interpreter. **Escaping `&` and `^`.** The line would pass, and the shim's own lines would not.
 The refusal in point 2 is new: the freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24
 (`fetchproof-audit-rest-owner-decisions.md`).
+
+## Amendment, 2026-12-26 - site-local IPv6 is internal
+
+`isInternal` took `fec0::/10` for the public web. The range is deprecated and given to nobody else, and a network that has it may
+go on using it (RFC 3879, section 4); QEMU's own network gives it to a virtual machine, where `fec0::2` is the host. So a found
+page or a redirect to `http://[fec0::2]/` was let through where one to `http://10.0.2.2/` is refused (the phase-2 review of the
+collection, 2026-12-26, F8). It is on the list now: a security gap, as in this record's decision 1.

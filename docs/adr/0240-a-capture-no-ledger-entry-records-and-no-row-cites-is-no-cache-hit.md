@@ -1,7 +1,7 @@
 # ADR-0240 — A capture no ledger entry records and no evidence row cites is no cache hit, and its page is fetched again
 
 - **Date:** 2026-11-09
-- **Status:** accepted; amended 2026-11-10 and 2026-12-25, below
+- **Status:** accepted; amended 2026-11-10, 2026-12-25 and 2026-12-26, below
 - **Area:** `fetchproof/lib/corpus.mjs` (`cacheDecision`), `fetchproof/lib/collect.mjs` (`collectOne`,
   its dry run, `refreshCaptures`), `fetchproof/lib/research-run.mjs` (the budget's and a search's
   question to the cache), `fetchproof/lib/decompose.mjs` (phase 0's)
@@ -207,7 +207,7 @@ named it (Fable's review, 2026-12-24, F-68).
    row names such a run beside git and the hand (ADR-0193).
 
 A row deleted on purpose comes back while its capture is fresh and the plan names or finds its page. One that nobody cites
-does no harm.
+does no harm. *(It did: the amendment of 2026-12-26 says what a run leaves out now.)*
 
 A bug fix under ADR-0117: no command, flag, check, key or format is added.
 
@@ -215,3 +215,29 @@ Rejected:
 
 - **Name it and write nothing.** The operator would copy by hand what the kit holds.
 - **Write the rows of every such capture on any run.** A run touches the pages of its plan.
+
+## Amendment, 2026-12-26 - a page that was left out stays out, and SOURCES.md keeps what somebody wrote
+
+A row nobody cites does harm. The approval and the brief's stamp read every row, so a run that fetched nothing wrote a deleted
+row back and put an approved project in review again. And where no check could read the table's header, a run wrote every row a
+second time (the phase-2 review of the reader, 2026-12-26, finding 3).
+
+1. **A run writes no row for a capture**, and says why, as a dry run does (`leftOut`):
+   - that EVIDENCE.md names anywhere: below the table or in one of rejected pages, or in rows that no check reads;
+   - whose text the page's newest row holds already, a refresh that found the page unchanged (ADR-0193, amended);
+   - that the brief was answered without: an authored brief, over the corpus as it stands. Drafting it again takes the page in,
+     and the run says so. Where a citation rests on an older text of the page the row is written all the same, as the gate fails
+     that project and names a run as a way to put the row back.
+2. **Any other deleted row comes back**, and the run says how to leave the page out: delete the row, and name its capture below
+   the table.
+3. **A fetch that reuses a capture lets its row stand**, however the Raw cell names it: a link, a code span, backslashes or
+   blank. `--force` over an unchanged page had added a second row beside such a one.
+4. **In SOURCES.md a refresh keeps a Type and a "Used for" that somebody wrote** (finding 14); it had put the plan's in their
+   place. A Type is somebody's where it is not the one the ledger holds. A "Used for" is the kit's where it holds ids alone, a
+   request, phase 0, or a reason or a search of the plan as it stands. A reason that the plan has changed since cannot be told
+   from somebody's words, and stays.
+
+Left as it was: a new page collected under a header in bold, or one that is lost, gets an id the table holds already. The gate
+fails such a header.
+
+A bug fix under ADR-0117: no command, flag, check, key or format is added.

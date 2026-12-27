@@ -51,7 +51,8 @@ beside your request. Pull, and read the result:
 - `failed`: its `detail` says why. When no page could be fetched, its `next` says what to
   change - another owner page in `urls`, or a search in `queries`. Edit the request and push
   it: a changed request is processed again, on the contract row it already has, and its
-  searches are asked, and paid for, again.
+  searches are asked, and paid for, again. One with a `topic` goes under a new id instead,
+  as its first try made the topic's folder.
 - no result yet: the request is waiting, either for today's cap on pages or on paid
   searches, for the operator to top up
   the credits, for the operator to approve a folder for new topics (a `topic` request), or

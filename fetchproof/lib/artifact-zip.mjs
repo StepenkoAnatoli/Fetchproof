@@ -1350,7 +1350,12 @@ export function inspectEntries(entries, { limits = ZIP_LIMITS } = {}) {
 
     if (entry.isDirectory) {
       directories.add(entry.name.replace(/\/$/, ''));
-      continue;   // carries no payload and declares no size worth counting
+      // A folder has no content, so bytes its entry carries are named, counted and scanned by nothing here, as those no record names
+      // are (the phase-2 review of the collection, 2026-12-26, F17). A writer may deflate the nothing: two bytes, five unpacked.
+      if (entry.uncompressedSize > 0 || entry.compressedSize > (entry.method === 8 ? 5 : 0)) {
+        problems.push({ code: 'ZIP-SPECIAL-ENTRY', kind: 'a folder entry that carries bytes', detail: `folder entry "${entry.name}" carries ${Math.max(entry.uncompressedSize, entry.compressedSize)} bytes, where a folder has no content`, path: entry.name });
+      }
+      continue;
     }
 
     files.add(entry.name);

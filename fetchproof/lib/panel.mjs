@@ -23,7 +23,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import { KIT_VERSION, readJson, readText, readDocumentState, homeCommand, leadsOut, envWithout, REPOSITORY_NAMES } from './core.mjs';
 import { briefState } from './brief.mjs';

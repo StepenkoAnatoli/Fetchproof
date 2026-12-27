@@ -9,7 +9,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './programs.mjs';
 import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary, ownIndex } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
 import { isGated, gatedState, isProject, inProject, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';

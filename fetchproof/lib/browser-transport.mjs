@@ -12,8 +12,9 @@
 // process (`browser-guard.mjs`): a page on the web cannot send the browser into this machine's
 // network, whether by a redirect, a script, a meta refresh or an image.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mainContent, htmlToMarkdown, titleOf, gradeCompleteness, internalBySpelling, bareHost, serverReason, bodyKind, decodeEntities, asksToWait, unframedReason, BINARY_PROBE } from './http-transport.mjs';
 import httpKeyless from './http-transport.mjs';
@@ -49,10 +50,13 @@ const USUAL = {
 
 const isFile = (p) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 
-/** The browser to run: machine config `browserPath`, then FETCHPROOF_BROWSER, then the usual paths. '' when none. */
+/**
+ * The browser to run: machine config `browserPath`, then FETCHPROOF_BROWSER, then the usual paths. '' when none. Either counts as a
+ * full path alone: `chrome.exe` was a file of the project a run works in (ADR-0309).
+ */
 export function findBrowser({ config = {}, env = process.env, exists = isFile, platform = process.platform } = {}) {
-  for (const candidate of [config?.browserPath, env.FETCHPROOF_BROWSER]) {
-    if (typeof candidate === 'string' && candidate.trim() && exists(candidate.trim())) return candidate.trim();
+  for (const candidate of [config?.browserPath, env.FETCHPROOF_BROWSER].map((given) => (typeof given === 'string' ? given.trim() : ''))) {
+    if (path.isAbsolute(candidate) && exists(candidate)) return candidate;
   }
   return (USUAL[platform] ?? []).find((p) => exists(p)) ?? '';
 }

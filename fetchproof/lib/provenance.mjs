@@ -1148,8 +1148,9 @@ export function verifyLedger(root, { corpus = null } = {}) {
  *
  * Whether the chain still links once the repair is made is the chain's own question - every line
  * parses, and `seq`, `prev` and `entrySha256` link (`chainProblems`), which is what
- * `assertAppendable` asks before an append - and the repair is kept exactly when the answer is yes.
- * When it is no, the ledger is written back as it was and the break is handed back (`problems`).
+ * `assertAppendable` asks before an append - and the repair is written exactly when the answer is yes.
+ * When it is no, nothing is written and the break is handed back (`problems`): written and put back as it was read, a ledger
+ * saved as UTF-16 lost the bytes that saving it as UTF-8 would have mended (the phase-2 review of the reader, 2026-12-26, F12).
  * A capture that no longer matches its hash, or is missing, outside or unreadable, is not the
  * tail's doing, and nothing here mends it: what `verifyLedger` still reports once the repair is
  * made comes back as `remaining`, for the caller to name as not repaired here. The whole verify's `ok`
@@ -1187,17 +1188,14 @@ export function repairLedgerTail(root) {
     // A last line that parses, in a ledger that does not end with a newline, is a whole entry whose
     // newline was never written: it is ended with one, and every byte before it is kept (ADR-0227).
     const head = lines.slice(0, -1).join('\n');
-    // Judged as written, never read back (ADR-0252): a reading another program refused for a moment was no ledger,
+    // Judged as it would be written, never read back (ADR-0252): a reading another program refused for a moment was no ledger,
     // a chain with nothing to break, and a repair that a chain broken before the tail refuses was kept (round 4 of
     // the phase-2 review of the locks, 2026-11-10, F1's class).
     const written = torn ? (head ? `${head}\n` : '') : `${text}\n`;
-    writeText(file, written);
     const ledger = ledgerOf(written);
     const broken = [...ledger.problems.map((p) => ({ rule: 'ledger-unparsed', ...p })), ...chainProblems(ledger.entries)];
-    if (broken.length) {
-      writeText(file, text);
-      return { repaired: false, reason: 'chain-broken-before-tail', problems: broken };
-    }
+    if (broken.length) return { repaired: false, reason: 'chain-broken-before-tail', problems: broken };
+    writeText(file, written);
     return { repaired: true, reason: torn ? 'tail-dropped' : 'newline-added', line: lines.length, remaining: verifyLedger(root, { corpus: { ledger } }).problems };
   }, { outcome: 'The ledger was not changed.' });
 }

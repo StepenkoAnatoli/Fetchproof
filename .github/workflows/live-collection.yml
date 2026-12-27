@@ -68,10 +68,12 @@ on:
 # max_pages bounds one run. It does not bound the meter: two dispatches a second apart
 # spend concurrently, and a reader who sees "1 to 4 pages" reasonably believes that is the
 # ceiling. `cancel-in-progress: false` is deliberate - cancelling a paid collection
-# mid-flight wastes the credits already spent and can leave a scratch ledger torn.
+# mid-flight wastes the credits already spent and can leave a scratch ledger torn. `queue: max`
+# lets each wait its turn, as in collect.yml.
 concurrency:
   group: live-collection
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

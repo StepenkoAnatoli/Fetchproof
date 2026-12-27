@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject, requireSymlink, requireCapability } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, os, KIT_ROOT, makeProject, requireSymlink, requireCapability, levelWithUpstream, emptyAccountCli } from './harness.mjs';
 import { readAutoCollect, saveAutoCollect, reserveCollection, settleCollection, autoCollectPath, recordSpend, setPaused, isTrustedResult, contractUnknownStatus } from '../lib/requests.mjs';
 import { createAutoCollect, execFile } from '../lib/auto-collect.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
@@ -40,10 +40,11 @@ function parentProgram(file) {
     import { createAutoCollect, execFile } from ${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib/auto-collect.mjs')).href)};
     const [dir, marker, held] = process.argv.slice(2);
     const env = process.env;
+    ${levelWithUpstream}
     const exec = (command, args, options) => {
       if (command === 'git') {
         if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: dir });
-        if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+        if (args[0].startsWith('rev-')) return Promise.resolve(levelWithUpstream(args));
         return Promise.resolve({ code: 0, output: '' });
       }
       if (path.basename(args[0]) === 'research.mjs') {
@@ -88,13 +89,14 @@ test('Git failure notes quote the first fatal or error cause instead of the advi
       calls.push(args);
       if (args[0] === 'rev-parse') return { code: 0, output: dir };
       if (args[0] === 'config') return { code: 1, output: '' };
+      if (args[0] === 'rev-list') return levelWithUpstream(args);
       assertEqual(args[0], 'pull');
       return { code: 1, output };
     };
     const collector = createAutoCollect({ project: () => dir, env, kitRoot: KIT_ROOT, exec });
     const status = await collector.cycle();
     assert(status.notes.some((note) => note.includes(`git pull did not run cleanly (${reason}); collection blocked`)), JSON.stringify(status.notes));
-    assertEqual(calls.map(([name]) => name).join(' '), 'rev-parse config pull', 'synchronization failure must block all further commands');
+    assertEqual(calls.map(([name]) => name).join(' '), 'rev-parse config pull rev-list', 'after a failed pull a check asks whether the upstream has moved on, and no more');
   }
 });
 
@@ -306,7 +308,7 @@ function offlineQueue(env, project, research, { preflight = () => {} } = {}) {
   return createAutoCollect({ project: () => project, kitRoot: KIT_ROOT, env, exec(command, args, options) {
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: project });
-      if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+      if (args[0].startsWith('rev-')) return Promise.resolve(levelWithUpstream(args));
       return Promise.resolve({ code: 0, output: '' });
     }
     if (path.basename(args[0]) === 'research.mjs') return research(command, args, options);
@@ -891,7 +893,7 @@ test('a reservation refused by another panel\'s run leaves nothing behind: a new
           if (topic) otherPanel();
           return Promise.resolve({ code: 0, output: path.join(dir, '.git') });
         }
-        if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+        if (args[0].startsWith('rev-')) return Promise.resolve(levelWithUpstream(args));
         if (!topic && args[0] === 'status' && args[1] === '--porcelain') otherPanel();
         return Promise.resolve({ code: 0, output: '' });
       }
@@ -971,6 +973,23 @@ test('a research child that refuses before its first provider call is settled at
   assertEqual(status.requests.find((r) => r.id === 'next')?.status, 'collected', JSON.stringify(status.requests));
   assertEqual(status.requests.find((r) => r.id === 'attempt')?.status, 'failed', JSON.stringify(status.requests));
   assertEqual(status.paused, '');
+});
+
+// The phase-2 review of the collection, 2026-12-26, F3: with the pages on one route and the searches on another account, that account
+// empty, one check asked every queued request's searches of it and failed each request for good; nothing paused. The real child.
+test('a search account that ran dry pauses the queue under its name: the request is partial, and the next one waits', async () => {
+  const { env, projects } = fixture();
+  const dir = projects[0];
+  Object.assign(env, { FETCHPROOF_SEARCH_TRANSPORT: 'firecrawl-cli', PATH: emptyAccountCli(), ...(process.env.ComSpec ? { ComSpec: process.env.ComSpec } : {}) });
+  saveAutoCollect({ dailyPages: 9 }, env);
+  fs.writeFileSync(path.join(dir, 'research/requests/next.json'), JSON.stringify({
+    fact: 'Offline next fact', blocks: 'the queue after an empty account', queries: ['offline synthetic query two'], maxPages: 1,
+  }));
+  let children = 0;
+  const status = await offlineQueue(env, dir, (command, args, options) => { children += 1; return execFile(command, args, { ...options, timeout: 60_000 }); }).cycle();
+  assertEqual(JSON.stringify([children, status.requests.map((r) => `${r.id} ${r.status}`)]), '[1,["attempt partial","next waiting"]]', JSON.stringify(status));
+  assert(/^credits ran out on firecrawl-cli during request attempt\. Top up and press Resume/.test(status.paused), status.paused);
+  assertEqual(JSON.stringify([status.spent.pages, status.spent.searches]), '[0,0]', 'a refused search was charged');
 });
 
 // Round 6 of the phase-2 review of the locks (2026-11-13), F4: a research child stopped by a refusal on a page - a fresh
@@ -1283,7 +1302,7 @@ test('a topic request whose result would lead out of the project waits before an
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: dir });
       if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') return Promise.resolve({ code: 0, output: path.join(dir, '.git') });
-      if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+      if (args[0].startsWith('rev-')) return Promise.resolve(levelWithUpstream(args));
       return Promise.resolve({ code: 0, output: '' });
     }
     const script = path.basename(args[0]);
@@ -1721,13 +1740,24 @@ test('a meter lock a live panel left while another program still holds it is ref
 // provenance.test.mjs and decompose.test.mjs; F2 in research.mjs in cli.test.mjs. A file that is there and cannot be
 // read is no answer about it (ADR-0252).
 
+/** Every rename onto `file` refused, as Windows refuses it while another program holds the file, until `stop`. */
+function refuseWrites(file) {
+  const rename = fs.renameSync;
+  const held = { refused: 0, stop() { fs.renameSync = rename; } };
+  fs.renameSync = (from, to, ...rest) => {
+    if (path.resolve(String(to)) !== path.resolve(file)) return rename(from, to, ...rest);
+    held.refused += 1;
+    throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM', syscall: 'rename', path: from, dest: to });
+  };
+  return held;
+}
+
 /** offlineQueue's collector with an upstream to deliver to: a partial result is committed and pushed, then resumed. */
 function upstreamQueue(env, project, research) {
   return createAutoCollect({ project: () => project, kitRoot: KIT_ROOT, env, exec(command, args, options) {
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: project });
-      if (args[0] === 'rev-parse') return Promise.resolve({ code: 0, output: 'origin/main' });
-      if (args[0] === 'rev-list') return Promise.resolve({ code: 0, output: '0' });
+      if (args[0].startsWith('rev-')) return Promise.resolve(levelWithUpstream(args));
       if (args[0] === 'diff' && args.includes('--cached')) return Promise.resolve({ code: 1, output: '' });
       return Promise.resolve({ code: 0, output: '' });
     }
@@ -1745,21 +1775,24 @@ const CREDITS_OUT = Object.freeze({ code: 2, output: 'stopped credits ran out on
 // named; nothing is written, its reservation is settled at 0, and the next check collects it. A new topic, scaffolded
 // before its files are read, cannot wait - the next check would find its folder and refuse it as already there - so
 // it is refused in words that name the file.
-test('a request whose contract or plan.json another program will not let a check read waits with nothing written, and the next check collects it', async () => {
-  for (const rel of ['research/DISCOVERY.md', 'research/plan.json']) {
+//
+// The phase-2 review of the reader, 2026-12-26, F10: so does one whose write is refused. The contract's row was written before plan.json, and stayed
+// when that was refused: the request was refused for good, and the ones after it waited on the change nobody had committed.
+test('a request whose contract or plan another program will not let a check read or write waits with nothing written, and the next check collects it', async () => {
+  for (const [how, rel] of [['read', 'research/DISCOVERY.md'], ['read', 'research/plan.json'], ['write', 'research/DISCOVERY.md'], ['write', 'research/plan.json'], ['write', 'research/requests/attempt.plan.json']]) {
     const { env, dir } = measuredFixture();
     let runs = 0;
     const queue = offlineQueue(env, dir, () => { runs += 1; return Promise.resolve(ONE_PAGE); });
     const watched = () => ['research/DISCOVERY.md', 'research/plan.json'].map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n----\n');
     const before = watched();
-    const reading = refuseReadings(path.basename(rel));
+    const reading = how === 'read' ? refuseReadings(path.basename(rel)) : refuseWrites(path.join(dir, rel));
     let status;
     try {
       status = await queue.cycle();
     } finally {
       reading.stop();
     }
-    assert(reading.refused >= 1, `${rel}: the premise: no reading was refused`);
+    assert(reading.refused >= 1, `${rel}: the premise: no ${how} was refused`);
     assertEqual(runs, 0, `${rel}: the request was collected over a reading another program refused`);
     assertEqual(watched(), before, `${rel}: the contract or plan.json was written`);
     for (const name of ['attempt.result.json', 'attempt.plan.json']) {
@@ -1767,7 +1800,9 @@ test('a request whose contract or plan.json another program will not let a check
     }
     const row = status.requests[0];
     assertEqual(row.status, 'waiting', `${rel}: ${JSON.stringify(row)}`);
-    assert(row.detail.includes(`${rel} cannot be read (EBUSY)`), `${rel}: the row does not say what could not be read: ${row.detail}`);
+    assert(how === 'read' ? row.detail.includes(`${rel} cannot be read (EBUSY)`)
+      : row.detail === `could not write ${rel}: EPERM (not permitted - the folder or the file is read-only or locked); nothing is collected or written for this request until a check can write it`,
+    `${rel}: the row does not say what could not be ${how === 'read' ? 'read' : 'written'}: ${row.detail}`);
     assertEqual(status.spent.pages, 0, `${rel}: the reservation was not settled at 0`);
     assertEqual(status.paused, '', `${rel}: the reservation's pause stands`);
     // The other program lets go: the next check collects the request.
@@ -1789,7 +1824,7 @@ test('a request whose contract or plan.json another program will not let a check
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return Promise.resolve({ code: 0, output: dir });
       if (args[0] === 'rev-parse' && args[1] === '--absolute-git-dir') return Promise.resolve({ code: 0, output: path.join(dir, '.git') });
-      if (args[0] === 'rev-parse') return Promise.resolve({ code: 1, output: 'offline fixture has no upstream' });
+      if (args[0].startsWith('rev-')) return Promise.resolve(levelWithUpstream(args));
       return Promise.resolve({ code: 0, output: '' });
     }
     const script = path.basename(args[0]);

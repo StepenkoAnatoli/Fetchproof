@@ -1,6 +1,6 @@
 # ADR-0300 — The searches auto-collect pays for have a daily limit of their own
 
-- **Date:** 2026-12-24
+- **Date:** 2026-12-24 (amended 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `lib/requests.mjs` (the meter, `dailySearches`), `lib/auto-collect.mjs`, `lib/search-session.mjs`
   (`searchesAsked`), `lib/runtime.mjs` (`sendAccounting`, `FREE_SEARCH_PROVIDERS`), `lib/transport.mjs`
@@ -74,3 +74,11 @@ Pinned in `test/auto-reservation.test.mjs`, `test/auto-accounting.test.mjs`, `te
 ## Trigger to revisit
 
 An owner whose requests wait at the limit most days. Or a provider that reports the price of each search.
+
+## Amendment, 2026-12-26 - an account that ran dry, and an empty field
+
+- Decision 2 says that a search refused for want of credits does not count. That held for the transport that fetches, in
+  `research.mjs`, and for no other provider, and phase 0 counted each. It holds for every provider now: the one that was asked
+  says so (ADR-0129, amended the same day; the phase-2 review of the collection, 2026-12-26, F15).
+- **An empty number field of the settings form keeps its default**, which the field shows. "Paid searches a day" saved empty was
+  0, so the next check refused every queued request that searches, for good (F13). 0 is typed to mean 0.

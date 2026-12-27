@@ -10,7 +10,9 @@ import { collectOne, writeRaw, writeSource, captureName, bodyHashOf, sourcePathF
 import { rateLimitWaitMs } from '../lib/firecrawl.mjs';
 import { topicMatch } from '../lib/research-run.mjs';
 import { verifyLedger, entryHash, LOCK_WAIT_MS } from '../lib/provenance.mjs';
-import { findingsReviewState } from '../lib/artifact-state.mjs';
+import { deriveState, findingsReviewState } from '../lib/artifact-state.mjs';
+import { briefInputsHash, renderBrief } from '../lib/brief.mjs';
+import { approvedProject } from './artifact-fixtures.mjs';
 import * as checksModule from '../lib/checks.mjs';
 import { supersededRows } from '../lib/checks.mjs';
 import { runResearch, readPlan, rankCandidate, selectCandidates, parsePreference, urlKey, DEPTH_SCRAPES, usageSummary, planProblems, planWarnings, contractUnknownIds, isWebUrl } from '../lib/research-run.mjs';
@@ -157,7 +159,7 @@ test('a fresh capture on record that no row cites gets its rows from the capture
   const again = runResearch(dir, { adapter: counting, plan, log: (line) => lines.push(line) });
   assert.deepEqual([again.cached, again.restored, again.spent, fetched], [2, 2, 0, 0]);
   assert.deepEqual(kept(), rows, 'the rows are not the ones the collection was to write');
-  assert.ok(lines.some((line) => line.endsWith('no evidence row cited it, so E-01 was written from it')), lines.join('\n'));
+  assert.ok(lines.some((line) => line.endsWith('no evidence row cited it, so E-01 was written from it - to leave the page out, delete the row and name the capture below the table')), lines.join('\n'));
   assert.equal(runResearch(dir, { adapter: counting, plan }).restored, 0);
   assert.deepEqual([kept(), fetched], [rows, 0], 'a second row was written');
 
@@ -179,6 +181,54 @@ test('a fresh capture on record that no row cites gets its rows from the capture
   writeText(files[0], before[0]);
   assert.equal(runResearch(dir, { adapter: counting, plan: { ...plan, queries: [], urls: [found, named] } }).restored, 2);
   assert.deepEqual(readCorpus(dir).evidence.map((row) => [row.id, row.url]), [['E-02', found], ['E-03', named]]);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F3: a run that fetched nothing wrote a row for every capture on record that it read no row of. So it
+// brought back a page the reviewer had left out, which took the approval away, and under a header it could not read it wrote every row again.
+test('a run that fetches nothing brings back no page left out by name, or that the brief was answered without, and writes no row twice', () => {
+  const dir = approvedProject();
+  const table = resolve(dir, PATHS.evidence);
+  const urls = [readCorpus(dir).evidence[0].url, 'https://example.invalid/blog'];
+  collectOne(dir, urls[1], { corpus: readCorpus(dir), runScrape: (url) => ({ ...stubAdapter().runScrape(url), markdown: `# Blog\n\n${'Our company met in Lisbon this year. '.repeat(30)}` }) });
+  const [, { raw, finding }] = readCorpus(dir).evidence;
+  const whole = readText(table).replace(finding, 'The company met in Lisbon; the page states no limit.');
+  const without = whole.split('\n').filter((line) => !line.includes(raw)).join('\n');
+  const adapter = { name: 'stub-transport', runScrape: () => { throw new Error('a page was fetched'); }, search: (query) => ({ ok: true, query, cmd: 'stub search', results: [{ url: urls[1], title: 'Blog' }] }) };
+  const plan = { topic: 'Fixture', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 1, maxScrapes: 10, prefer: [], queries: [], urls };
+  const approve = () => { writeText(resolve(dir, PATHS.brief), readText(resolve(dir, PATHS.brief)).replace(/inputs=[0-9a-f]+/, `inputs=${briefInputsHash(readCorpus(dir))}`)); };
+  const run = (asked, dryRun = false) => {
+    const lines = [];
+    runResearch(dir, { adapter, plan: asked, dryRun, log: (line) => lines.push(line) });
+    return lines.find((line) => line.includes(urls[1]))?.replace(/^.*; /, '');
+  };
+  const wrote = (text, asked = plan) => { writeText(table, text); run(asked); return readText(table) !== text; };
+  // The table as given, a dry run and a run over it: whether the run wrote a row, and what each said of the blog.
+  const ran = (text, { approved = false } = {}) => {
+    writeText(table, text);
+    if (approved) {
+      approve();
+      assert.equal(deriveState(dir).state, 'APPROVED_BRIEF', 'the premise');
+    }
+    const [dry, said] = [run(plan, true), run(plan)];
+    return { wrote: readText(table) !== text, dry, said };
+  };
+  const none = (why, step = '') => ({ wrote: false, dry: `no evidence row cites it, and ${why}, so none is written${step}`, said: `no evidence row cites it, and ${why}, so none is written${step}` });
+  assert.deepEqual(ran(without), { wrote: true, dry: 'no evidence row cites it, so a run writes one from it',
+    said: 'no evidence row cited it, so E-02 was written from it - to leave the page out, delete the row and name the capture below the table' });
+  assert.equal(wrote(`${without}\nLeft out: ${raw}, a company outing.\n`, { ...plan, queries: [{ q: 'blog', why: 'U-1' }], urls: [] }), false, 'a page left out by name, found by a search');
+  assert.deepEqual(ran(`${without}\n## Rejected pages\n\n| Page | Capture |\n|---|---|\n| the blog | ${raw} |\n`, { approved: true }), none('research/EVIDENCE.md names it'));
+  assert.deepEqual(ran(without, { approved: true }), none('research/BRIEF.md was answered without it', ' - to take the page in, draft the brief again with --force, then run this again'));
+  assert.equal(deriveState(dir).state, 'APPROVED_BRIEF', 'a run that fetched nothing took the approval away');
+  // As it says: the page is taken in by a run over a new draft.
+  const answered = readText(resolve(dir, PATHS.brief));
+  renderBrief(dir, { force: true, corpus: readCorpus(dir) });
+  assert.equal(wrote(without), true, 'the page was not taken in');
+  writeText(resolve(dir, PATHS.brief), answered);
+
+  const head = `| ${HEADERS.evidence.join(' | ')} |`;
+  assert.ok(whole.includes(head), 'the premise: the header as the kit writes it');
+  assert.equal(ran(whole.replace(head, head.toLowerCase()), { approved: true }).wrote, false, 'a header in small letters is read');
+  assert.equal(wrote(whole.replace(head, head.replace('ID', 'No.'))), false, 'rows below a header no check reads');
 });
 
 // A fixed day, and a moment within the refresh window of it, so a capture planted here and the
@@ -378,6 +428,16 @@ test('--force on an unchanged page records the fetch and lets its row stand; a c
   assert.equal(fresh.ledger.entries.filter((e) => e.op === 'scrape').length, 2, 'two fetches on record');
   assert.equal(fresh.captures.entries.length, 1, 'one capture');
   assert.equal(corpus.evidence.length, 1, 'the in-memory table agrees with the disk');
+  // Its Raw cell in any form a reader takes (the phase-2 review of the reader, 2026-12-26, F3).
+  const table = resolve(dir, PATHS.evidence);
+  const written = readText(table);
+  const { raw } = fresh.evidence[0];
+  for (const form of [`[capture](${raw})`, `\`${raw}\``, raw.replaceAll('/', String.fromCharCode(92)), '']) {
+    writeText(table, written.replace(raw, form));
+    const { row } = collectOne(dir, 'https://x.invalid/limits', { runScrape: stubAdapter().runScrape, corpus: readCorpus(dir), force: true });
+    assert.deepEqual([row.id, readCorpus(dir).evidence.length], ['E-01', 1], form);
+  }
+  writeText(table, written);
 
   // The page changed: a new capture beside the first, a new row, and the first is superseded.
   const changed = collectOne(dir, 'https://x.invalid/limits', {
@@ -391,6 +451,38 @@ test('--force on an unchanged page records the fetch and lets its row stand; a c
   assert.equal(fresh.evidence.length, 2);
   assert.equal(fresh.captures.entries.length, 2);
   assert.equal(supersededRows(fresh).get('E-01')?.id, 'E-02', 'the earlier reading is superseded by the later one');
+  // A row that names no capture stands for the same page alone.
+  writeText(table, written.replace(raw, ''));
+  const third = collectOne(dir, 'https://x.invalid/limits', { corpus: readCorpus(dir), force: true, runScrape: (u) => ({ ...stubAdapter().runScrape(u), markdown: `${PAGE}\n\nNow 30.` }) });
+  assert.equal(third.row.id, 'E-02');
+});
+
+// The phase-2 review of the reader, 2026-12-26, F14: any refresh wrote the plan's Type and reason over what somebody had put there.
+test('a refresh keeps what somebody wrote in the page\'s row of SOURCES.md, and brings the plan\'s own values up to date', () => {
+  const dir = makeProject();
+  const url = 'https://x.invalid/limits';
+  const cells = () => { const [row] = parseTable(readText(resolve(dir, PATHS.sources)), HEADERS.sources).rows; return [row.Type, row.Title, row.Retrieved, row['Used for']]; };
+  const fetchAs = (title, date, type, usedFor) => {
+    collectOne(dir, url, { corpus: readCorpus(dir), force: true, date, type, usedFor, runScrape: (u) => ({ ...stubAdapter().runScrape(u), title }) });
+    return cells();
+  };
+  const write = (from, to) => { const text = readText(resolve(dir, PATHS.sources)); assert.ok(text.includes(from), text); writeText(resolve(dir, PATHS.sources), text.replace(from, to)); };
+  assert.deepEqual(fetchAs('Limits', '2026-10-01', 'S', 'U-1'), ['S', 'Limits', '2026-10-01', 'U-1']);
+  const first = readText(resolve(dir, PATHS.sources));
+  assert.deepEqual(fetchAs('Limits 2', '2026-10-02', 'P', 'U-2'), ['P', 'Limits 2', '2026-10-02', 'U-2'], 'the plan changed, and nobody wrote in the row');
+  const own = 'U-2: the free tier alone; Anna: a \\| b, the <b>paid</b> figures are old';
+  write('| U-2 |', `| ${own} |`);
+  write('| P |', '| L |');
+  const read = cells().at(-1);
+  for (const [date, type, why] of [['2026-10-03', 'P', 'U-2'], ['2026-10-04', 'S', 'U-3'], ['2026-10-05', 'S', '']]) {
+    assert.deepEqual(fetchAs('Limits 3', date, type, why), ['L', 'Limits 3', date, read.replace('<b>', '\\<b>').replace('</b>', '\\</b>')], why);
+  }
+  // Each value the kit writes itself, and an id somebody added to one.
+  for (const [was, why, now] of [['U-1, U-4', 'U-5', 'U-5'], ['U-1, U-4', 'U-1', 'U-1, U-4'], ['U-1 request a-1', 'U-1 request b-2', 'U-1 request b-2'], ['phase 0: rate limits', 'U-1', 'U-1'], ['', 'U-1', 'U-1'], ['quota per key', 'U-1', 'U-1']]) {
+    writeText(resolve(dir, PATHS.sources), first.replace('| U-1 |', `| ${was} |`));
+    writeJson(resolve(dir, PATHS.plan), { topic: 'x', queries: [{ q: 'quota per key' }], urls: [] });
+    assert.equal(fetchAs('Limits 4', '2026-10-06', 'S', why).at(-1), now, was);
+  }
 });
 
 // Found 2026-10-03 (outside audit): the index picked the newest capture of a URL by retrieval
@@ -1526,6 +1618,20 @@ test('without a fallback, exhausted credits stop the run: the rest is uncollecte
   assert.equal(r2.stopped.uncollected, 1);
   assert.deepEqual(r2.results.map((r) => r.status), ['uncollected']);
   assert.ok(r2.discovered.some((d) => d.query === 'quota per minute' && /not run/.test(d.note ?? '')), JSON.stringify(r2.discovered));
+
+  // The empty account can be the search provider's, with the pages on another: it stopped nothing, and each search was asked of it and
+  // failed (the phase-2 review of the collection, 2026-12-26, F3). A run told to go on, or one with another provider that answers, does.
+  const empty = { name: 'serpapi', creditsExhausted: exhaustingAdapter().creditsExhausted, asked: 0, search(query) { this.asked += 1; return { ok: false, query, error: EXHAUSTED, results: [] }; } };
+  const apart = (options) => {
+    const dir = makeProject();
+    writeJson(resolve(dir, PATHS.plan), readPlan(searched));
+    empty.asked = 0;
+    const run = runResearch(dir, { adapter: keylessStub(), searchAdapter: empty, searchExplicit: true, ...options });
+    return [run.stopped?.provider ?? null, run.stopped?.skippedSearches ?? 0, run.results.map((r) => r.status).join(), empty.asked];
+  };
+  assert.deepEqual(apart({}), ['serpapi', 1, 'uncollected', 1]);
+  assert.deepEqual(apart({ goOn: true }), [null, 0, 'collected', 1], 'under --fallback');
+  assert.deepEqual(apart({ searchAdapters: [empty, keylessStub()], searchExplicit: false }), [null, 0, 'collected', 1], 'beside a provider that answers');
 });
 
 // Found 2026-09-28 collecting the browser-transport research: Firecrawl returned Google's

@@ -11,7 +11,7 @@
 // Each entrypoint asks for what it actually uses.
 
 import http from 'node:http';
-import { spawn as spawnChild, spawnSync } from 'node:child_process';
+import { spawn as spawnChild, spawnSync } from './programs.mjs';
 import { checkNode, hostLacks, nodeParts, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-floor.mjs';
 
 export { checkNode, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-floor.mjs';

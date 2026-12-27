@@ -141,6 +141,8 @@ test('a row with more cells than its header is refused where GitHub shows its ID
   // all, the ids it cites, a reviewer's note. `| CLOSED | | E-01 |` passed, cited, over a cell GitHub shows empty (Fable's
   // review, 2026-12-24, F-103).
   for (const [row, shown] of [['| CLOSED | | E-01 |', 'empty on GitHub and ` | E-01`'], ['| CLOSED | E-01 | E-02 |', '`E-01` on GitHub and `E-01 | E-02`'],
+    // An id struck through is none that a check takes (the phase-2 review of the reader, 2026-12-26, F18).
+    ['| CLOSED | ~~E-01 | old~~ |', '`~~E-01` on GitHub and `~~E-01 | old~~`'],
     ['| CLOSED | E-01 | [single-witness: x] |', '`E-01` on GitHub and `E-01 | [single-witness: x]`']]) {
     const [problem, ...rest] = unknowns(`| U-1 | q | why ${row}`).problems;
     assert.deepEqual([problem.kind, rest], ['table-split', []], row);
@@ -1038,7 +1040,7 @@ test('a pipe-bearing line that is not a row ends the table and is named once, wi
   assert.equal(named.length, 1, JSON.stringify(named));
   assert.equal(named[0].line, lineOf(tiers, PATHS.discovery, 'Tiers:'));
   assert.equal(named[0].detail, '`Tiers: P | S | L are the grades.` does not start with |, and splits to 3 cells, not the header\'s 5, '
-    + 'so the table ended there and no check reads the rows below it - add the leading pipe if it is a row, or a blank line above it if it is prose');
+    + 'so the table ended there and no check reads the rows below it - add the leading pipe if it is a row, or a blank line above it if it is prose, or join it to the row above if that row runs on in it');
 
   // A line of prose with no | directly below the rows is a row of the table to GitHub, its text in the first cell, and
   // the row after it is the table's too (the reader gate's batch 4: g3-b4-1122, and pages rendered on 2026-11-10 and
@@ -1058,6 +1060,27 @@ test('a pipe-bearing line that is not a row ends the table and is named once, wi
   assert.equal(ended.length, 1, JSON.stringify(ended));
   assert.equal(ended[0].line, lineOf(marked, PATHS.discovery, 'A note with'));
   assert.match(ended[0].detail, /put a blank line above it if it is prose/, ended[0].detail);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F11: of a row an editor had wrapped, neither step ended the finding: the leading pipe made a malformed
+// row of its second line, and the blank line a row that stands after one.
+test('a row wrapped onto more lines is named with the step that ends it: its lines joined, the project passes', () => {
+  const row = '| U-1 | What does the free tier allow for a team of five people and for its managers? | It sets the budget | CLOSED | E-01: 10 requests per minute |';
+  for (const at of [['team '], ['team ', 'people '], ['five '], ['sets '], ['team ', 'managers? | It '], ['10 ']]) {
+    const dir = makePassingProject();
+    const file = resolve(dir, PATHS.discovery);
+    writeText(file, readText(file).replace(/^\| U-1 .*$/m, at.reduce((text, words) => text.replace(words, `${words.trimEnd()}\n`), row)));
+    for (const words of at) {
+      assert.equal(runPreflight(dir, { env: {} }).pass, false, words);
+      const [named] = readCorpus(dir).problems.filter((p) => p.kind === 'table-split' || p.kind === 'table-arity').filter((p) => p.detail.endsWith(', or join it to the row above if that row runs on in it'));
+      assert.ok(named, JSON.stringify([words, readCorpus(dir).problems]));
+      const lines = readText(file).split('\n');
+      lines.splice(named.line - 2, 2, `${lines[named.line - 2]} ${lines[named.line - 1]}`);
+      writeText(file, lines.join('\n'));
+    }
+    assert.ok(readText(file).includes(`\n${row}\n`), 'the lines were not joined where they were named');
+    assert.deepEqual(runPreflight(dir, { env: {} }).failures, []);
+  }
 });
 
 // Review of #331: a row without its leading pipe BELOW a blank line was not row-shaped to the
@@ -1407,6 +1430,8 @@ test('the reader takes linear time on long delimiter-like lines, rows run on bel
     ['40,000 pipes below a lone |', (k) => `|\n${'|'.repeat(k)}x\n\n${evidence}`, 40_000, 0],
     ['16,000 rows run on below a line that ended the table', (k) => `${evidence}\na | b\n${rows(k)}`, 16_000, 1],
     ['a tag of 50,000 attributes', (k) => `<a${' b'.repeat(k)} !\n\n${evidence}`, 50_000, 0],
+    // Each of its names was read to the end of the line (the phase-2 review of the collection, 2026-12-26, F16).
+    ['16,000 tags left at their names', (k) => `x ${'<a'.repeat(k)}\n\n${evidence}`, 16_000, 0],
   ];
   for (const [name, body, size, problems] of cases) {
     const { superlinear, result: table } = equalWork(body, (text) => parseTable(`# Evidence\n\n${text}\n`, HEADERS.evidence), { size });
@@ -1474,7 +1499,7 @@ test('the line a table ends at is named by what ends the table on GitHub', () =>
   const [head, delimiter] = EVIDENCE_HEAD.split('\n');
   const CR = String.fromCharCode(13);
   const read = `${EVIDENCE_HEAD}\n${eRow('E-01')}`;
-  const prose = 'so GitHub ends the table there and no check reads the rows below it - indent it as the rows above it are if it is a row, or put a blank line above it if it is prose';
+  const prose = 'so GitHub ends the table there and no check reads the rows below it - indent it as the rows above it are if it is a row, or put a blank line above it if it is prose, or join it to the row above if that row runs on in it';
   // [name, body, the table's line, the line named, the words]
   const cases = [
     ['a line of two cells at column 0 below a table in a list item', `- The rows:\n\n  ${head}\n  ${delimiter}\n  ${eRow('E-01')}\na | b\n${eRow('E-02')}`, 5, 8,
@@ -2553,6 +2578,33 @@ test('another table led by ID, with an id the table read lacks, or with a Status
     ['words that hold an id', HEADERS.unknowns, `${live}\n\n${under(['Step', 'What'], 'Settle U-2 first')}`],
     ['a source list', HEADERS.sources, `${under(HEADERS.sources, 'https://a.invalid/')}\n\n${under(['ID', 'Note'], 'U-1')}`],
   ]) assert.deepEqual([splits(parseTable(page(body), header)), tableHidden(page(body), header)], [[], null], shape);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F5 and F21: the ids of the table read were taken from its first column, whatever that was, so
+// notes on its own rows were refused and a second GAP row passed; and a first cell that holds more than its id hid the row.
+test('the ids of the table read are those of its ID column, wherever it stands, and another table\'s the one each first cell begins with', () => {
+  const table = (names, at, id) => [names, names.map(() => '---'), names.map((name) => (name === at ? id : 'x'))]
+    .map((cells) => `| ${cells.join(' | ')} |`).join('\n');
+  const says = (header, first, id, names, other) => {
+    const text = page(`${table([first, ...header.filter((name) => name !== first)], 'ID', id)}\n\n${table(names, names[0], other)}`);
+    const why = splits(parseTable(text, header)).map((p) => / the checks read, (.*), and GitHub shows both/.exec(p.detail)?.[1]);
+    assert.equal(tableHidden(text, header) !== null, why.length > 0, `the writers judge ${other} otherwise than the reader`);
+    return why;
+  };
+  const lacks = (id) => [`with the id ${id} in its first column, which that table lacks`];
+  const again = (id) => [`with the id ${id} in its first column and a Status of its own`];
+  for (const [header, first, id, names, other, why] of [
+    [HEADERS.evidence, 'Retrieved', 'E-01', ['Row', 'Note'], 'E-01', []],
+    [HEADERS.evidence, 'Retrieved', 'E-01', ['Row', 'Note'], 'E-09', lacks('E-09')],
+    [HEADERS.unknowns, 'Status', 'U-1', ['Unknown', 'Decision'], 'U-1', []],
+    [HEADERS.unknowns, 'Status', 'U-1', ['Nr', 'Question', 'Status'], 'U-1', again('U-1')],
+    [HEADERS.subtopics, 'Status', 'D-1', ['Row', 'Note'], 'D-1', []],
+    [HEADERS.subtopics, 'Status', 'D-1', ['Nr', 'Subtopic', 'State'], 'D-10', lacks('D-10')],
+    [HEADERS.subtopics, 'Status', 'D-1', ['Nr', 'Subtopic', 'Status'], 'D-1', again('D-1')],
+    ...['U-2 (new)', 'U-2:', 'U-2[^1]', '<b>U-2</b>', '<a id="u2"></a>U-2', 'U-2<br>', '[U-2][x]'].map((other) => [HEADERS.unknowns, 'ID', 'U-1', ['Ref', 'Question'], other, lacks('U-2')]),
+    [HEADERS.unknowns, 'ID', 'U-1', ['Ref', 'Status'], 'U-1 (first)', again('U-1')],
+    ...['Settle U-2 first', 'U-2a', 'U-2-3', 'U-1 (first)'].map((other) => [HEADERS.unknowns, 'ID', 'U-1', ['Step', 'What'], other, []]),
+  ]) assert.deepEqual(says(header, first, id, names, other), why, `${first} first, ${id}, beside ${names[0]} ${other}`);
 });
 
 // Fable's review, 2026-12-24, F-46: a row's cells are kept by its column's name, so of two columns named Status the last was
@@ -4601,6 +4653,7 @@ test('an end tag of an element open nowhere around a paragraph leaves the svg th
     ['PE2T', ['# x </h1><svg> y', '', '---']],
     ['BQ2', ['> x </blockquote><svg> y', '', '---']],
     ['OD2T', ['x <div> y', '', 'z </div><svg> w', '', '---']],
+    ['OD2T by a name longer than the reader keeps', [`x <${'x'.repeat(70)}> y`, '', `z </${'x'.repeat(70)}><svg> w`, '', '---']],
     ['C2', ['Text </p', '    > then <svg> icon.', '', '---']],
   ]) {
     const text = page([...body, '', T].join(LF));
@@ -4782,7 +4835,7 @@ test('a line with no | straight under a table is a row of it, as GitHub shows it
   const T = liveTable('OPEN');
   const table = parseTable(page([T, 'then x', uRow('U-2', 'OPEN')].join('\n')), HEADERS.unknowns);
   assert.deepEqual([table.rows.map((r) => r.ID), table.problems.map((p) => [p.kind, p.line])], [['U-1', 'then x', 'U-2'], [['table-arity', 8]]]);
-  assert.equal(table.problems[0].detail, `${BT}then x${BT} holds no |, and no blank line ends the table above it, so GitHub shows it as a row of the table, its text in the first cell and the other 4 empty - put a blank line above it if it is prose`);
+  assert.equal(table.problems[0].detail, `${BT}then x${BT} holds no |, and no blank line ends the table above it, so GitHub shows it as a row of the table, its text in the first cell and the other 4 empty - put a blank line above it if it is prose, or join it to the row above if that row runs on in it`);
   // The character is named, by its code point past ASCII: the words said "Markdown or HTML", which `Note:` and a line of
   // Cyrillic are not (the re-review of 4b51608, C60-F5; P8 and P11 rendered in both modes on 2026-11-13, each shown as
   // typed, in a row).
@@ -4791,7 +4844,7 @@ test('a line with no | straight under a table is a row of it, as GitHub shows it
   for (const [line, held] of [['<b>x</b>', `${BT}<${BT}`], ['a *note*', `${BT}*${BT}`], ['Note: reviewed on Monday.', `${BT}:${BT}`], [CYRILLIC, 'U+041F'], [DASH, 'U+2014']]) {
     const named = parseTable(page([T, line, uRow('U-2', 'OPEN')].join('\n')), HEADERS.unknowns);
     assert.deepEqual([named.rows.map((r) => r.ID), splits(named).map((p) => p.line)], [['U-1'], [8]], line);
-    assert.equal(splits(named)[0].detail, `${BT}${line}${BT} holds no |, and no blank line ends the table above it, so GitHub shows it as a row of the table, its text in the first cell, and it holds ${held}, which is not among the ASCII letters, digits, spaces and ${BT}.,;'"?()+=/#@%-${BT} the kit reads as text GitHub shows as typed, so no check reads it or the rows below it - put a blank line above it if it is prose`, line);
+    assert.equal(splits(named)[0].detail, `${BT}${line}${BT} holds no |, and no blank line ends the table above it, so GitHub shows it as a row of the table, its text in the first cell, and it holds ${held}, which is not among the ASCII letters, digits, spaces and ${BT}.,;'"?()+=/#@%-${BT} the kit reads as text GitHub shows as typed, so no check reads it or the rows below it - put a blank line above it if it is prose, or join it to the row above if that row runs on in it`, line);
   }
   // A line JavaScript's trim leaves empty that GitHub reads as a row (K2: a no-break space alone, rendered in both modes on
   // 2026-11-13) is named by its characters, not by an empty code span (the re-review of 4b51608, C60-F7).
@@ -6511,17 +6564,19 @@ test('a document that is not UTF-8 text fails the gate by name, and every writer
     for (const [damage, at] of damages) {
       fs.writeFileSync(file, damage(text));
       const line = at === 'last' ? text.trimEnd().split('\n').length + 1 : at;
-      const what = line ? `is not UTF-8 text at line ${line}` : 'is saved as UTF-16';
+      // A NUL is no encoding, and saving the file as UTF-8, the step it had, keeps it (the phase-2 review of the reader, 2026-12-26, F4).
+      const nul = at === 'last';
+      const what = nul ? `holds a NUL character at line ${line}` : line ? `is not UTF-8 text at line ${line}` : 'is saved as UTF-16';
       const before = tree(dir);
       for (const write of writes) {
-        assert.throws(() => write(dir), (err) => err.code === 'FILE_UNREADABLE' && err.message.endsWith(
-          ` ${what}, and the kit reads and writes UTF-8. Nothing was written to it; save it as UTF-8, then run again.`), `${rel}, ${what}`);
+        assert.throws(() => write(dir), (err) => err.code === 'FILE_UNREADABLE' && err.message.endsWith(` ${what}, ${nul ? 'which no text has' : 'and the kit reads and writes UTF-8'}. `
+          + `Nothing was written to it; ${nul ? 'remove every NUL from it' : 'save it as UTF-8'}, then run again.`), `${rel}, ${what}`);
       }
       assert.deepEqual(tree(dir), before, `${rel}, ${what}: a file was written`);
       if (rel === '.gitignore') continue;
       const shape = runCheck('corpus-shape', readCorpus(dir, { sketches: false }));
       assert.deepEqual(shape.filter((f) => f.severity === 'fail').map((f) => [f.rule, f.detail]),
-        [['file-encoding', `${rel}${line ? `:${line}` : ''} ${what}, and the kit reads UTF-8, so it was not read; save it as UTF-8`]]);
+        [['file-encoding', `${rel}${line ? `:${line}` : ''} ${what}, ${nul ? 'which no text has, so it was not read; remove every NUL from it' : 'and the kit reads UTF-8, so it was not read; save it as UTF-8'}`]]);
       assert.throws(() => readCorpus(dir, { strict: true }), { code: 'FILE_UNREADABLE' });
     }
     writeText(file, text);
@@ -6539,6 +6594,35 @@ test('a document that is not UTF-8 text fails the gate by name, and every writer
   appendRow(dir, PATHS.evidence, HEADERS.evidence, eCells('E-02'));
   assert.equal(readCorpus(dir).evidence.length, 2);
   assert.ok(readText(file).startsWith('\uFEFF') && readText(file).endsWith('caf\u00e9 \uFFFD \u{1F600}\n'));
+});
+
+// The phase-2 review of the reader, 2026-12-26, F4: a NUL in a page's sentence or title, a search result's title or a builder's request was
+// written into the tables as it came, and the kit refused its own files from then on.
+test('a NUL a page, a search or a request brings is written as U+FFFD, and the project is read, written and passed after it', async () => {
+  const [{ applyRequest }, { decompose }, { scaffoldProject }] = await Promise.all(['requests', 'decompose', 'scaffold'].map((name) => import(`../lib/${name}.mjs`)));
+  const NUL = '\u0000';
+  assert.deepEqual([escapeCell, corpusLib.escapeLine, corpusLib.codeSpan, corpusLib.escapeUrl].map((write) => write(`a${NUL}b`)), ['a\uFFFDb', 'a\uFFFDb', '`a\uFFFDb`', 'a%00b']);
+  const dir = makePassingProject();
+  const page = (url, title, markdown) => collectOne(dir, url, { corpus: readCorpus(dir), type: 'P', usedFor: 'U-1', transportName: 'stub', sleep: () => {},
+    runScrape: (u) => ({ ok: true, url: u, title, markdown, statusCode: 200, transport: 'stub', completeness: 'full', omitted: '', cmd: `stub ${u}` }) });
+  const words = 'Other words of the page stand here. '.repeat(20);
+  assert.equal(page('https://example.invalid/files', `Files${NUL}s`, `# Files\n\nThe maximum ${NUL}le size is 100 MB per request on every plan.\n\n${words}`).status, 'collected');
+  assert.equal(applyRequest(dir, 'r-1', { fact: `The maximum ${NUL}le size`, blocks: 'The form', urls: ['https://example.invalid/more'] }, 1).unknown, 'U-2');
+  assert.equal(page('https://example.invalid/more', 'More', `# More\n\nThe limit is 10 uploads per minute for each key.\n\n${words}`).status, 'collected');
+  for (const rel of [PATHS.discovery, PATHS.evidence, PATHS.sources]) {
+    const text = readText(resolve(dir, rel));
+    assert.deepEqual([text.includes(NUL), text.includes('\uFFFD')], [false, true], rel);
+  }
+  corrupt(dir, PATHS.discovery, (text) => text.replace(/\| OPEN \|\s*\|/, '| CLOSED | E-02 |'));
+  assert.deepEqual(runPreflight(dir).failures, []);
+  // The map's words from a search and from the topic.
+  const fresh = tempDir('fp-nul-map-');
+  const topic = `Rate limits of the ${NUL} example service`;
+  scaffoldProject(fresh, { topic });
+  decompose(fresh, { topic, maxScrapes: 0, force: true, log: () => {}, adapter: { name: 'stub', runScrape: () => ({ ok: false, error: 'not asked' }),
+    search: () => ({ ok: true, cmd: 'stub search', results: [{ url: `https://example.invalid/li${NUL}mits`, title: `Rate limits of the example service: ${NUL} quotas`, description: 'Rate limits' }] }) } });
+  assert.deepEqual(readCorpus(fresh).problems.filter((p) => p.kind === 'file-encoding'), []);
+  assert.ok(readText(resolve(fresh, PATHS.map)).includes('https://example.invalid/li%00mits'), 'the premise: the map names the page');
 });
 
 // Round 7 of the phase-2 review of the locks (2026-11-13), F3: a clone's link at the ledger, plan.json, kit.json or a
@@ -6979,10 +7063,11 @@ test('every call that writes or removes a file is pinned, and each that can reac
     'lib/provenance.mjs release unlinkSync': [1, HANDS],
     'lib/provenance.mjs removeLeftover unlinkSync': [1, HANDS],
     'lib/provenance.mjs removeQuietly unlinkSync': [1, HANDS],
-    'lib/provenance.mjs repairLedgerTail writeText': [2, judged('ownPath')],
+    'lib/provenance.mjs repairLedgerTail writeText': [1, judged('ownPath')],
     'lib/provenance.mjs withLock exclusive': [1, judged('ownPath')],
     'lib/provenance.mjs withLockFile exclusive': [1, HANDS],
-    'lib/requests.mjs applyRequest writeJson': [2, judged('refuseRequestLinks')],
+    'lib/requests.mjs applyRequest writeJson': [1, judged('refuseRequestLinks')],
+    'lib/requests.mjs applyRequest writeText': [1, judged('refuseRequestLinks')],
     'lib/requests.mjs changeMeter removeFile': [1, MACHINE],
     'lib/requests.mjs changeMeter withLockFile': [1, MACHINE],
     'lib/requests.mjs recordTrustedResult writeJson': [1, MACHINE],

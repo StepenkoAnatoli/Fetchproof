@@ -40,7 +40,7 @@ with `entrySha256` and `line` left out (`entryHash`), and `prev` is the previous
    newline is kept, so no entry changes, and with it no `entrySha256`, `prev` or `seq`.
 2. Both are held to one rule (FP-017): the repair is kept only when, once it is made, every line
    parses and the chain links (`chainProblems`), which is what `assertAppendable` asks before an
-   append. Otherwise the ledger is written back as it was, and the refusal,
+   append. Otherwise the ledger is written back as it was *(since 2026-12-26 it is not written at all: ADR-0252, amended)*, and the refusal,
    `chain-broken-before-tail`, names the break (`problems`). A kept repair reports what verification
    still finds as `remaining`. So `repaired: true` means the ledger's end and links no longer stand
    between it and the next append.

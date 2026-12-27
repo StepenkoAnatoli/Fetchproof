@@ -11,7 +11,7 @@ import * as firecrawl from './firecrawl.mjs';
 import { readCorpus, cacheDecision, appendJsonLine, parseTable, assertTablesWritable } from './corpus.mjs';
 import { assertAppendable } from './provenance.mjs';
 import { collectOne, recentlyGone, assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
-import { creditsPolicy } from './credits.mjs';
+import { creditsPolicy, ranDry } from './credits.mjs';
 import { searchSession, searchPatiently, mergeByRank } from './search-session.mjs';
 import * as wayback from './witness.mjs';
 import { internalBySpelling } from './http-transport.mjs';
@@ -472,6 +472,8 @@ function runPlan(root, {
   // (`searcherFor`, ADR-0295). Null means no fallback.
   fallbackAdapter = null,
   fallbackSearcher = null,
+  // The run was told to go on when credits run out (`--fallback`), whether or not its own transport can.
+  goOn = Boolean(fallbackAdapter),
   plan = null,
   depth = '',
   refreshDays = null,
@@ -507,6 +509,7 @@ function runPlan(root, {
     adapter,
     fallbackAdapter,
     fallbackSearcher,
+    goOn,
     ask,
     record: (row) => appendJsonLine(root, PATHS.failures, row),
     log,
@@ -622,7 +625,7 @@ ${compatibility.remedy}`);
   // counts the questions left whose search failed for another cause than the credits, and `reasons` says why. `refused` holds
   // the questions that are not left: refused for their text, they would be refused again as written.
   const rest = { urls: [], queries: [], searches: 0, failed: 0, reasons: [], refused: [], apart: 0, answered: 0, asksAgain: 0 };
-  const { exhausted, live, onExhaustion, countUncollected, countSkippedSearch } = credits;
+  const { live, onExhaustion, countUncollected, countSkippedSearch } = credits;
 
   const seen = new Set();
   const targets = [];
@@ -972,7 +975,7 @@ ${compatibility.remedy}`);
     // The refused request cost nothing (a 402 is not charged), so it is not a failed page:
     // the same page is fetched again through the fallback. A failure that is the PAGE's own
     // answer is never exhaustion, whatever its title says (#350).
-    if (outcome.status === 'failed' && !outcome.statusRefused && exhausted(live(adapter), outcome.reason)) {
+    if (outcome.status === 'failed' && !outcome.statusRefused && ranDry(live(adapter), outcome.reason)) {
       onExhaustion(outcome.reason, `fetch ${target.url}`);
       if (credits.stopped) {
         countUncollected();

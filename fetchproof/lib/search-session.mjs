@@ -17,6 +17,7 @@
 import { sleepSync } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { canSearch } from './transport.mjs';
+import { ranDry } from './credits.mjs';
 import { heldKeys } from './machine.mjs';
 import { fallbackCost, FREE_SEARCH_PROVIDERS, keyIn } from './runtime.mjs';
 import { printableLine } from './render.mjs';
@@ -213,7 +214,19 @@ export function searchSession({
   const patient = askOne ?? ((provider, text) => searchPatiently(provider, text, { limit, maxRateLimitRetries, sleep, log, limited }));
   // With a credits policy, the policy decides which provider serves the call and switches
   // once on exhaustion (`askLive`); without one, the provider asked is the provider named.
-  const askProvider = (provider, text) => (credits ? credits.askLive(provider, text) : { r: patient(provider, text), provider });
+  // One that said it ran dry is not asked again in this run: its answer is known (ADR-0129).
+  const dry = new Map();
+  const askProvider = (provider, text) => {
+    if (dry.has(provider)) return { r: { ok: false, query: text, results: [], error: dry.get(provider) }, provider };
+    const asked = credits ? credits.askLive(provider, text) : { r: patient(provider, text), provider };
+    if (!asked.r?.ok && ranDry(asked.provider, asked.r?.error)) dry.set(asked.provider, asked.r.error);
+    return asked;
+  };
+  // A question no provider asked for it answered: where one of them ran dry, what a run does then is the policy's.
+  const unanswered = (text, asked) => {
+    const empty = asked.find((provider) => dry.has(provider));
+    if (empty) credits?.onUnanswered?.(empty, dry.get(empty), text);
+  };
   const liveAdapter = () => (credits ? credits.live(adapter) : adapter);
 
   // The search side keeps its OWN counters, because it is a separate meter and a summary
@@ -245,7 +258,7 @@ export function searchSession({
   const count = (from, r) => {
     const provider = from?.name ?? 'this transport';
     if (r?.ok) searchesAnswered[provider] = (searchesAnswered[provider] ?? 0) + 1;
-    if (!FREE_SEARCH_PROVIDERS.includes(provider) && !r?.textRefused && (r?.ok || !credits?.exhausted?.(from, r?.error))) searchesAsked += 1;
+    if (!FREE_SEARCH_PROVIDERS.includes(provider) && !r?.textRefused && (r?.ok || !ranDry(from, r?.error))) searchesAsked += 1;
     const used = r?.searchesUsed;
     if (Number.isFinite(used)) {
       searchesUsed += used;
@@ -307,6 +320,7 @@ export function searchSession({
     if (lists.length) for (const miss of misses) miss.covered = true;
     const names = providers.map((one) => one.name);
     if (!lists.length) {
+      unanswered(text, providers);
       log(`  search failed on every provider: ${text}`);
       return { ok: false, query: text, results: [], provider: names.join('+'), providers: names, error: misses.map((m) => `${m.provider}: ${m.error}`).join('; '), ...refusedText(text, answers) };
     }
@@ -358,6 +372,7 @@ export function searchSession({
     if (!found?.ok) {
       // A failed search is kept, not just printed: a map or a run written after every
       // search failed looks exactly like one on a quiet topic.
+      unanswered(text, fellBack ? [searcher, target] : [searcher]);
       fail(ranker, text, found?.error);
       log(`  search failed: ${text} - ${found?.error}`);
       return { ok: false, query: text, results: [], provider: ranker, providers: [ranker], error: found?.error, ...refusedText(text, answers) };

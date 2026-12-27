@@ -1,7 +1,7 @@
 # ADR-0252 — A file that is there and cannot be read is no answer: a writer refuses it, and the collector waits on it
 
 - **Date:** 2026-11-10
-- **Status:** accepted; amended, the last time 2026-12-24 (a path that runs through a file is not there); superseded in part by ADR-0303 (a
+- **Status:** accepted; amended, the last time 2026-12-26 (a refused write is waited on too); superseded in part by ADR-0303 (a
   save over a config that does not parse is refused, whatever the snapshot holds)
 - **Area:** `fetchproof/lib/core.mjs` (`readFileState`, `readTextOrAbsent`, `fileUnreadable`, `FILE_UNREADABLE` in
   `NAMED_RUN_REFUSALS`), `fetchproof/lib/corpus.mjs` (`appendRow`, `upsertRow`, `assertTablesWritable`, `readLedger`'s
@@ -857,3 +857,19 @@ was a meter another program held. No refusal is added.
 
 Rejected alternative: **an answer of its own for "a file is in the way".** Each caller would have to say it, and the write that
 follows says it once.
+
+## Amendment, 2026-12-26 - a refused write is waited on too, and nothing is written or paid for in vain
+
+The phase-2 review of the reader, 2026-12-26, findings 10, 12 and 15.
+
+1. **A builder's request waits where another program will not let its contract or its plan be written**, as where it will not let
+   them be read. `applyRequest` puts back what it had written, so nothing of the request is left, and the next check collects it;
+   where that is refused as well, the row of the panel names the file that keeps it. The contract's row had stayed uncommitted:
+   the request was refused for good, and every later one waited on that row. EPERM, EBUSY and EACCES are waited on. A request
+   with a new topic is refused as before, as its project is there already.
+2. **The ledger's repair is judged before it is written** (`repairLedgerTail`). One refused had been written and put back as the
+   text it was read as, and a ledger saved as UTF-16 lost the bytes that saving it as UTF-8 would have mended.
+3. **decompose refuses a map this account may not write before its searches** (`assertWritable`): it had paid for them on every
+   run. A dry run that keeps the map still previews.
+
+Bug fixes under ADR-0117: no command, flag, check, key or format is added.

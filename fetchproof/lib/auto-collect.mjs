@@ -12,6 +12,7 @@
 //   - spend past the day's pages or paid searches, or the per-request cap;
 //   - commit over somebody's unfinished work: research/ must be clean before a run, because
 //     the commit takes everything under it;
+//   - push or move a commit that is not its own delivery, or stash anybody's work;
 //   - write a new topic over an existing project (ADR-0056): a topic request gets a new
 //     folder under the one the operator approved, and waits while none is (ADR-0173).
 // Every command it runs is a fixed argument list; nothing from a request reaches one except
@@ -21,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn } from './programs.mjs';
 import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, ownIndex, notInFull, isInside, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 import { collectionPolicy, ANY_CASE, tracksQuestion } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
@@ -30,9 +31,10 @@ import { paidSearchers } from './transport.mjs';
 import { topicQueries } from './decompose.mjs';
 import { ACCOUNTS_SEARCHES } from './runtime.mjs';
 import {
-  REQUESTS_DIR, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, refuseResultLink, writeResult,
+  REQUESTS_DIR, REQUEST_ID, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, refuseResultLink, writeResult,
   readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultState, resultTrust,
 } from './requests.mjs';
+import { writeFailure } from './core.mjs';
 
 export const RUN_OUTPUT_BYTES = 64 * 1024;
 const LEDGER = 'research/raw/.fetches.jsonl';
@@ -40,6 +42,23 @@ const USAGE = 'research/raw/.usage.jsonl';
 const NO_TOPICS_FOLDER = 'this collector has no folder approved for new topics; the operator sets one in the panel';
 const NAMED_REPOSITORY = (names) => `git finds this project's repository only by ${names.join(' and ')}, which the shell the panel was started from sets, and a new topic's project is not committed on a shell's word alone`;
 const DIRTY = 'research/ has uncommitted changes; auto-collect waits until they are committed, because its commit takes everything under research/';
+const IN_OFF = 'its builder does not have it yet: in Off nothing is committed or pushed. Automatic does both at its next check, or do them by hand';
+const notPushed = (why) => `a result committed here is not pushed (${why}); each check tries again, and collects nothing until it is`;
+/** The subject of a delivery's commit, by what became of the request; `deliveredBy` reads the request's id back from it. */
+const SUBJECT = {
+  collected: (id) => `research: collect request ${id}`,
+  refused: (id) => `research: refuse request ${id}`,
+  failed: (id) => `research: request ${id} failed`,
+  partial: (id) => `research: request ${id} partly collected`,
+};
+function deliveredBy(subject) {
+  for (const subjectOf of Object.values(SUBJECT)) {
+    const [before, after] = subjectOf('\0').split('\0');
+    const id = subject.slice(before.length, subject.length - after.length);
+    if (REQUEST_ID.test(id) && subjectOf(id) === subject) return id;
+  }
+  return null;
+}
 
 // The fixed research child sends this private packet, not a line a query/URL can print.
 // Keep the packet's type, sizes and admitted page allowance checked at the parent boundary. Its `searches`, those asked of a
@@ -161,6 +180,8 @@ const gitReason = (output) => {
   const cause = String(output ?? '').split(/\r?\n/).find((line) => /^(fatal|error):/.test(line));
   return cause === undefined ? lastLine(output) : tail(cause, 1000);
 };
+// Of a push the remote refused, git's line on the branch says why; its error only that one was.
+const pushReason = (output) => /^ ! (\[.*\S)\s*$/m.exec(String(output ?? ''))?.[1].replace(/ +/g, ' ') ?? gitReason(output);
 const posix = (p) => p.split(path.sep).join('/');
 const byteSize = (file) => { try { return fs.statSync(file).size; } catch { return 0; } };
 /**
@@ -214,6 +235,8 @@ export function createAutoCollect({
   const notes = [];
   const runs = new Map();
   const delivered = new Set();
+  // By project, why its last check stopped short of its requests: shown as BLOCKED until the next check.
+  const stuck = new Map();
   // What the daily page meter refused after a research child had run (the phase-2 review of the
   // locks, 2026-11-09, F1; ADR-0237's amendment): settlements, kept as ADR-0152's in-memory token is,
   // and results whose record could not be written even beside the meter, each with the hashes its
@@ -254,6 +277,8 @@ export function createAutoCollect({
     ? `${unreadableOf(top, err)} - ${String(err.fix).replace(/, then run again$/, '')}` : unreadableOf(top, err));
   const untilOf = (err) => (err?.fix ? 'until then' : undefined);
   const waits = (err) => err?.code === 'FILE_UNREADABLE' || err?.code === 'LINK_OUT';
+  // A write that a hold or a permission refused, in the words of a waiting row.
+  const writeHeld = (top, err) => (['EPERM', 'EBUSY', 'EACCES'].includes(err?.code) ? String(writeFailure(err, top)).replaceAll(path.sep, '/').replace(/\.$/, '') : '');
   const firstLine = (err) => String(err?.message ?? err).split('\n')[0];
   // What the cycle under way gives its git and the kit's commands (`repositoryOf`).
   let cycleEnv = env;
@@ -395,41 +420,14 @@ export function createAutoCollect({
   }
 
   /**
-   * Stage only this run's paths in a private index, leaving every existing staged file alone.
-   * `pushOnly` pushes a delivery commit already made and never stages: a retry for a result
-   * that is committed must not fall through to staging when the commit is not where it looked.
+   * Commit this run's paths by a private index, leaving every existing staged file alone, and push. Nothing is committed on top
+   * of a commit the upstream lacks: `makeWay` has pushed a delivery that waited, so one ahead here was made during the run.
    */
-  async function commitAndPush(top, paths, report, { pushOnly = false } = {}) {
-    const upstreamBefore = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], top);
-    if (upstreamBefore.truncated) return 'could not inspect upstream: Git output was truncated; deliver manually';
-    if (pushOnly && upstreamBefore.code !== 0) return 'no upstream to push to';
-    if (upstreamBefore.code === 0) {
-      const ahead = await git(['rev-list', '--count', '@{u}..HEAD'], top);
-      if (ahead.truncated) return 'could not inspect local commits: Git output was truncated; deliver manually';
-      const count = Number(ahead.stdout.trim());
-      if (ahead.code !== 0) return `could not inspect local commits: ${gitReason(ahead.output)}`;
-      if (!/^\d+$/.test(ahead.stdout.trim()) || !Number.isSafeInteger(count)) {
-        return 'could not inspect local commits: invalid Git ahead count; deliver manually';
-      }
-      if (count > 0) {
-        if (count !== 1) return 'local commits are ahead of the upstream; push them manually before auto-collect delivery';
-        const subject = await git(['log', '-1', '--format=%s'], top);
-        if (subject.truncated) return 'could not inspect pending commit subject: Git output was truncated; deliver manually';
-        if (subject.code !== 0 || subject.stdout.trim() !== report.subject) {
-          return 'an unrelated local commit is ahead of the upstream; push it manually before auto-collect delivery';
-        }
-        const changed = await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD'], top);
-        if (changed.truncated) return 'could not inspect pending commit paths: Git output was truncated; deliver manually';
-        if (changed.code !== 0) return `could not inspect pending delivery commit: ${gitReason(changed.output)}`;
-        const spelled = (name) => (anyCase ? name.toLowerCase() : name);
-        const allowed = changed.stdout.split('\0').filter(Boolean).map(spelled).every((file) => paths.map(spelled).some((base) => (
-          file === base || file.startsWith(`${base.replace(/\/$/, '')}/`)
-        )));
-        if (!allowed) return 'the pending auto-collect commit contains paths outside this request; push it manually';
-        const pushed = await git(['push'], top);
-        return pushed.code === 0 ? 'pushed' : `push failed: ${gitReason(pushed.output)}`;
-      }
-      if (pushOnly) return 'delivery blocked: no delivery commit is ahead of the upstream; inspect it manually';
+  async function commitAndPush(top, dir, paths, report) {
+    const at = await standing(top, dir);
+    if (at.problem || at.ahead) {
+      stuck.set(dir, at.problem ?? at.said);
+      return stuck.get(dir);
     }
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fetchproof-autocollect-index-'));
     const isolatedGit = (args) => exec('git', args, { cwd: top, env: { ...gitEnv(cycleEnv, args), GIT_INDEX_FILE: path.join(scratch, 'index') } });
@@ -457,12 +455,11 @@ export function createAutoCollect({
         const reset = await git(['reset', '--quiet', 'HEAD', '--', ...paths], top);
         if (reset.code !== 0) return `committed; could not refresh staged paths: ${gitReason(reset.output)}`;
       }
-      const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], top);
-      if (upstream.truncated) return `${hasChanges ? 'committed; ' : ''}could not inspect upstream: Git output was truncated; deliver manually`;
-      if (upstream.code !== 0) return hasChanges ? 'committed; no upstream to push to' : 'no upstream to push to';
       const pushed = await git(['push'], top);
-      if (pushed.code !== 0) return hasChanges ? `committed; push failed: ${gitReason(pushed.output)}` : `push failed: ${gitReason(pushed.output)}`;
-      return hasChanges ? 'committed and pushed' : 'pushed';
+      if (pushed.code === 0) return hasChanges ? 'committed and pushed' : 'pushed';
+      const failed = `push failed: ${pushReason(pushed.output)}`;
+      stuck.set(dir, notPushed(failed));
+      return hasChanges ? `committed; ${failed}` : failed;
     } finally {
       // One that will not go is left: thrown from here, the removal's error took the place of what the delivery came to.
       try { removeTree(scratch); } catch { /* the system's temp folder keeps it */ }
@@ -579,42 +576,131 @@ export function createAutoCollect({
 
   /**
    * Where a trusted result stands against git: `uncommitted` (it never reached a commit),
-   * `unpushed` (committed, not on the upstream yet), `delivered` (on the upstream, or committed
-   * with no upstream to push to), or `{ problem }` when git's answer cannot be trusted.
+   * `unpushed` (committed, not on the upstream yet), `delivered` (on the upstream), or
+   * `{ problem }` when git's answer cannot be trusted.
    */
   async function pendingDelivery(top, resultRelative) {
     const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--', resultRelative], top);
     if (status.truncated) return { problem: 'delivery blocked: Git output was truncated while inspecting the result; deliver manually' };
     if (status.code !== 0) return { problem: `could not inspect pending delivery: ${gitReason(status.output)}` };
     if (status.stdout) return { state: 'uncommitted' };
-    const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], top);
-    if (upstream.truncated) return { problem: 'could not inspect upstream: Git output was truncated; deliver manually' };
-    if (upstream.code !== 0) return { state: 'delivered' };
     const diff = await git(['diff', '--quiet', '@{u}', 'HEAD', '--', resultRelative], top);
+    if (diff.truncated) return { problem: 'could not inspect upstream: Git output was truncated; deliver manually' };
     if (diff.code === 0) return { state: 'delivered' };
     if (diff.code !== 1) return { problem: `could not compare the result with the upstream: ${gitReason(diff.output)}` };
     // A difference is a delivery to push only while HEAD is ahead of the upstream. A fetch
     // since the pull (an editor's autofetch) can move the upstream past HEAD with the
     // builder's own change to the result, and that is not this collector's to push over.
-    const behind = await upstreamNotBehind(top);
-    if (behind.notPulled) return { problem: `the upstream changed ${resultRelative} since the last pull; delivery waits for the next pull` };
-    if (behind.problem) return behind;
-    return behind.ahead > 0 ? { state: 'unpushed' } : { problem: `could not tell whether ${resultRelative} still has to be pushed; deliver manually` };
+    const at = await apart(top);
+    if (at.problem) return at;
+    return at.ahead ? { state: 'unpushed' } : { problem: `the upstream changed ${resultRelative} since the last pull; delivery waits for the next pull` };
   }
 
-  /** `{ ahead }` when the upstream is an ancestor of HEAD, else `{ problem }`. */
-  async function upstreamNotBehind(top) {
-    const ancestor = await git(['merge-base', '--is-ancestor', '@{u}', 'HEAD'], top);
-    if (ancestor.code === 1) return { problem: 'the upstream has commits this checkout has not pulled; delivery waits for the next pull', notPulled: true };
-    if (ancestor.code !== 0) return { problem: `could not compare HEAD with the upstream: ${gitReason(ancestor.output)}` };
-    const count = await git(['rev-list', '--count', '@{u}..HEAD'], top);
-    if (count.truncated) return { problem: 'could not inspect local commits: Git output was truncated; deliver manually' };
-    const ahead = Number(count.stdout.trim());
-    if (count.code !== 0) return { problem: `could not inspect local commits: ${gitReason(count.output)}` };
-    if (!/^\d+$/.test(count.stdout.trim()) || !Number.isSafeInteger(ahead)) {
-      return { problem: 'could not inspect local commits: invalid Git ahead count; deliver manually' };
+  /**
+   * How many commits HEAD and its upstream, `@{u}`, each have that the other lacks, or `{ problem }` where git does not say. The
+   * upstream is where the requests come from, so it is where their results go.
+   */
+  async function apart(top) {
+    const r = await git(['rev-list', '--left-right', '--count', '@{u}...HEAD'], top);
+    if (r.truncated) return { problem: 'could not inspect local commits: Git output was truncated; deliver manually' };
+    if (r.code !== 0) return { problem: `could not inspect local commits: ${gitReason(r.output)}` };
+    const counted = /^(\d{1,9})\t(\d{1,9})$/.exec(r.stdout.trim());
+    return counted ? { behind: Number(counted[1]), ahead: Number(counted[2]) }
+      : { problem: 'could not inspect local commits: invalid Git ahead count; deliver manually' };
+  }
+
+  /**
+   * `apart`, and whose the commits ahead are: `own` is the request the one commit ahead delivers - by its subject, and by holding
+   * nothing but files of this project's research/ or of that request's new topic - and `said` what is said of that commit, or of any
+   * other. More than one is never this collector's, which commits nothing while one waits (`makeWay`).
+   */
+  async function standing(top, dir) {
+    const at = await apart(top);
+    if (!at.ahead) return at;
+    if (at.ahead > 1) return { ...at, said: 'local commits are ahead of the upstream; push them manually before auto-collect delivery' };
+    const subject = await git(['log', '-1', '--format=%s'], top);
+    if (subject.truncated) return { problem: 'could not inspect pending commit subject: Git output was truncated; deliver manually' };
+    const id = subject.code === 0 ? deliveredBy(subject.stdout.trim()) : null;
+    if (!id) return { ...at, said: 'an unrelated local commit is ahead of the upstream; push it manually before auto-collect delivery' };
+    const changed = await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', 'HEAD'], top);
+    if (changed.truncated) return { problem: 'could not inspect pending commit paths: Git output was truncated; deliver manually' };
+    if (changed.code !== 0) return { problem: `could not inspect pending delivery commit: ${gitReason(changed.output)}` };
+    const spelled = (name) => (anyCase ? name.toLowerCase() : name);
+    const files = changed.stdout.split('\0').filter(Boolean).map(spelled);
+    const research = spelled(path.posix.join(relTo(top, dir), 'research/'));
+    const { topicsFolder } = readAutoCollect(env).settings;
+    const topics = topicsFolder ? spelled(path.posix.join(topicsFolder, '/')) : null;
+    const ofTopic = (file) => topics !== null && file.startsWith(topics) && /^\d{4}-\d{2}-\d{2}-([^/]+)\//.exec(file.slice(topics.length))?.[1] === id;
+    if (!files.every((file) => file.startsWith(research) || ofTopic(file))) {
+      return { ...at, said: 'the pending auto-collect commit contains paths outside this request; push it manually' };
     }
-    return { ahead };
+    return { ...at, own: { id, topic: files.some(ofTopic) }, said: `the result of ${id} is committed here and not pushed` };
+  }
+
+  /**
+   * What is said of a pull that failed, `failed`, or '' where nothing is left to say. The upstream may have moved on since a result
+   * was committed here: its builder pushed while it was collected, or before the push got through. No later pull could
+   * fast-forward, so the result never left and nothing was collected again, the request reading "collected" (the phase-2 review of
+   * the collection, 2026-12-26, F2). That one commit is put on top of the upstream, and pushed. No other is moved, and nothing is
+   * stashed: git does not begin over uncommitted changes, and giving back a stash can end in a conflict in them.
+   */
+  async function onTop(top, dir, failed, heldTopic) {
+    const at = await standing(top, dir);
+    if (!at.ahead || !at.behind) return failed;
+    const rebase = at.own ? await git(['rebase', '--no-autostash', '@{u}'], top) : null;
+    if (rebase?.code === 0) return makeWay(top, dir, heldTopic);
+    if (rebase) await git(['rebase', '--abort'], top);   // where git did not begin, there is none to end
+    return `${failed}. The upstream has moved on, and ${rebase ? `git did not put the result of ${at.own.id}, committed here, on top of it (${gitReason(rebase.output)})`
+      : "commits here that are not auto-collect's are not on it"}. By hand: git pull --rebase --autostash, then git push`;
+  }
+
+  /**
+   * '' where a result can go to its builder, else why not, asked before a check writes or pays for anything: a plain `git push` goes
+   * to the upstream, and no commit is ahead of it. A delivery that waits there from an earlier check is pushed.
+   *
+   * Git pushes elsewhere where it is told to: with `branch.<name>.pushRemote` or `remote.pushDefault` set, each result went to a
+   * repository its builder does not read, as "committed and pushed", and the next check found it waiting (GPT's review, 2026-12-25,
+   * 2/F2). A second address of one remote (`pushurl`) is that remote.
+   */
+  async function makeWay(top, dir, heldTopic) {
+    const goes = await git(['rev-parse', '--symbolic-full-name', '@{u}', '@{push}'], top);
+    if (goes.truncated) return 'could not inspect upstream: Git output was truncated; deliver manually';
+    const [upstream, push] = goes.stdout.split('\n').map((ref) => /^refs\/(?:remotes\/|heads\/)?(.+)$/.exec(ref.trim())?.[1]);
+    if (!upstream) return `git names no upstream of this branch, so a result could not be pushed: ${gitReason(goes.output)}`;
+    if (goes.code !== 0 || push !== upstream) {
+      return `git push does not go to ${upstream} here, where the requests come from (${goes.code === 0 ? `it goes to ${push}` : gitReason(goes.output)}), so a result would not reach its builder. `
+        + 'git config --get-regexp push lists what sends it elsewhere; a branch named other than its upstream needs push.default=upstream';
+    }
+    const at = await standing(top, dir);
+    if (at.problem) return at.problem;
+    if (!at.own) return at.said ?? '';
+    if (heldTopic && at.own.topic) return `delivery waits: ${heldTopic}`;
+    const pushed = await git(['push'], top);
+    if (pushed.code !== 0) return notPushed(`push failed: ${pushReason(pushed.output)}`);
+    const key = cacheKey(dir, at.own.id);
+    delivered.add(key);
+    runs.set(key, { ...runs.get(key), git: 'pushed' });
+    return '';
+  }
+
+  /**
+   * Where a check delivers nothing, say `why` in the row of each result of this collector's that its builder lacks: after a restart it
+   * read as a delivered one (the phase-2 review of the collection, 2026-12-26, F14).
+   */
+  async function sayUndelivered(top, dir, why) {
+    for (const item of listRequests(dir)) {
+      const key = cacheKey(dir, item.id);
+      if (item.ignored || item.unreadable || !item.result || delivered.has(key) || !resultTrust(dir, item.id, env).trusted) continue;
+      const pending = await pendingDelivery(top, path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`));
+      if (pending.state === 'delivered') arrived(key);
+      else runs.set(key, { ...runs.get(key), git: pending.problem ?? why });
+    }
+  }
+
+  /** The upstream has the result at `key`: what an earlier check said of its delivery is over, as after a push by hand. */
+  function arrived(key) {
+    delivered.add(key);
+    if (runs.get(key)?.git) runs.set(key, { ...runs.get(key), git: '' });
   }
 
   function relTo(top, abs) {
@@ -698,6 +784,7 @@ export function createAutoCollect({
   function trust(dir, item, written) {
     const key = cacheKey(dir, item.id);
     unrecorded.delete(key);
+    delivered.delete(key);   // that was the result before this one, of a request processed again
     const hashes = { requestHash: item.requestHash, resultHash: written.resultHash };
     let why = 'the meter refused a write a moment ago';
     try {
@@ -781,8 +868,8 @@ export function createAutoCollect({
   async function refuse(top, dir, item, problems) {
     problems = problems.map((problem) => redact(String(problem)));
     trust(dir, item, writeResult(dir, item.id, { status: 'refused', problems }));
-    const committed = await commitAndPush(top, [path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`)],
-      report(`research: refuse request ${item.id}`, `recorded request ${item.id} as refused`,
+    const committed = await commitAndPush(top, dir, [path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`)],
+      report(SUBJECT.refused(item.id), `recorded request ${item.id} as refused`,
         'the request failed collector validation', `request validation named ${problems.length} problem(s)`));
     if (committed === 'committed and pushed' || committed === 'pushed') delivered.add(cacheKey(dir, item.id));
     runs.set(cacheKey(dir, item.id), { status: 'refused', detail: problems.join('; '), git: committed });
@@ -883,6 +970,10 @@ export function createAutoCollect({
         const held = err.code === 'LINK_OUT' ? '' : ' - another program may have been holding it';
         return refuse(top, dir, item, [`${unreadableOf(top, err)} just after this request's new topic was scaffolded, so nothing was collected for it${held}`]);
       }
+      // A write waits as a reading does: `applyRequest` left nothing of the request behind, and refused for good it was never collected (the
+      // phase-2 review of the reader, 2026-12-26, F10).
+      const held = topic ? '' : writeHeld(top, err);
+      if (held) return waitOn(dir, item, held, 'until a check can write it');
       return refuse(top, dir, item, [err.message]);
     }
     runs.set(cacheKey(dir, item.id), { status: 'collecting', detail: `${pages} page(s) for ${applied.unknown}` });
@@ -970,8 +1061,8 @@ export function createAutoCollect({
         resume: { target: relTo(top, target), unknown: applied.unknown, remainingPages, pagesSpent: totalSpent },
         deliveryFingerprint: fingerprint,
       }));
-      const committed = await commitAndPush(top, paths, report(
-        `research: request ${item.id} partly collected`,
+      const committed = await commitAndPush(top, dir, paths, report(
+        SUBJECT.partial(item.id),
         `recorded partial collection for ${item.id} (${spent} page(s))`,
         'the provider stopped because its credits ran out',
         `research.mjs reported ${spent} page(s) spent and ${remainingPages} page(s) remaining`,
@@ -1008,7 +1099,11 @@ export function createAutoCollect({
         run.output, paths, spent, 'measured', {
           pages: 0,
           failed: outcome.failed,
-          next: 'the page could not be fetched (detail names why). Change the request - another owner page in "urls", or a search in "queries" - and push it; a changed request is processed again, its searches asked and paid for again',
+          // A topic's folder is there from the first try on, so the same id is refused the same day and scaffolds a second one after it
+          // (the phase-2 review of the collection, 2026-12-26, F10).
+          next: `the page could not be fetched (detail names why). Change the request - another owner page in "urls", or a search in "queries" - and ${request.topic
+            ? `send it under a new id, as a new topic never goes over an existing project and ${relTo(top, target)} is one now; its searches are asked and paid for again`
+            : 'push it; a changed request is processed again, its searches asked and paid for again'}`,
         });
     }
 
@@ -1024,8 +1119,8 @@ export function createAutoCollect({
       ...(outcome.failed ? { failed: outcome.failed } : {}), ...(outcome.cached ? { cached: outcome.cached } : {}), preflight,
       next: `${held}pull and read the captures; report review-only gaps to the collector in prose. The collector records Findings, unknown closures, classified MAP and the current authored BRIEF. Run handoff, preflight and brief --state; build only after complete/current review. Request another fetch only for a missing external fact (ADR-0150)`,
     }, paths);
-    const committed = await commitAndPush(top, paths, report(
-      `research: collect request ${item.id}`,
+    const committed = await commitAndPush(top, dir, paths, report(
+      SUBJECT.collected(item.id),
       `collected ${item.id} for ${applied.unknown} (${outcome.collected} page(s)${outcome.failed ? `, ${outcome.failed} failed` : ''})`,
       'the builder requested a verified fact and the collector gathered its evidence',
       `research.mjs exited 0 and preflight exited ${gate.code}`,
@@ -1122,8 +1217,8 @@ export function createAutoCollect({
     detail = redact(String(detail));
     await recordResult(top, dir, item, { status: 'failed', detail, project: relTo(top, target), pages: spent, ...fields },
       collectionPaths(top, dir, target));
-    const committed = await commitAndPush(top, paths ?? [path.posix.join(relTo(top, dir), REQUESTS_DIR)], report(
-      `research: request ${item.id} failed`,
+    const committed = await commitAndPush(top, dir, paths ?? [path.posix.join(relTo(top, dir), REQUESTS_DIR)], report(
+      SUBJECT.failed(item.id),
       `recorded request ${item.id} as failed with ${spent} page(s) ${measurement === 'reserved' ? 'used or reserved' : 'accounted'}`,
       detail,
       measurement === 'reserved' ? 'no valid accounting measurement was received; the remaining admitted allowance was reserved, not measured'
@@ -1167,6 +1262,7 @@ export function createAutoCollect({
       lastCheck = new Date().toISOString();
       catchUp();
       const dir = canonical(project());
+      stuck.delete(dir);
       const repository = await repositoryOf(dir);
       if (!repository) return status();
       const { top } = repository;
@@ -1176,12 +1272,27 @@ export function createAutoCollect({
       // folder and its captures would be committed on the shell's word alone (ADR-0296).
       const heldTopic = repository.names.length ? NAMED_REPOSITORY(repository.names) : '';
       const pulled = await git(['pull', '--ff-only'], top);
-      if (pulled.code !== 0) note(`git pull did not run cleanly (${gitReason(pulled.output)}); collection blocked until synchronization succeeds`);
-      if (off) return status();
-      const requests = pulled.code === 0 ? listRequests(dir) : [];
+      if (pulled.code !== 0) {
+        const failed = `git pull did not run cleanly (${gitReason(pulled.output)}); collection blocked until synchronization succeeds`;
+        const why = off ? failed : await onTop(top, dir, failed, heldTopic);
+        if (why) { stuck.set(dir, why); note(why); }
+      }
+      if (off || stuck.has(dir)) {
+        await sayUndelivered(top, dir, off ? IN_OFF : stuck.get(dir));
+        return status();
+      }
+      const requests = listRequests(dir);
       const searchers = paidSearchers(cycleEnv);
+      // Whether a result can go out (`makeWay`): asked once a check, by the first request the check would write or pay for.
+      let way = null;
+      const clear = async () => {
+        way ??= await makeWay(top, dir, heldTopic);
+        if (way) { stuck.set(dir, way); note(way); await sayUndelivered(top, dir, way); }
+        return !way;
+      };
 
       for (const item of requests) {
+        if (stuck.has(dir)) break;
         if (item.ignored) continue;
         const current = readAutoCollect(env);
         if (current.problem) { note(current.problem); break; }
@@ -1214,9 +1325,8 @@ export function createAutoCollect({
           if (!delivered.has(key)) {
             const resultRelative = path.posix.join(relTo(top, dir), REQUESTS_DIR, `${item.id}.result.json`);
             // `delivered` is a cache that a restart empties; git says whether the result
-            // still has to travel (#325). One already upstream - or committed, with no
-            // upstream to push to - has nothing to deliver, and staging for it would only
-            // find the operator's work in progress.
+            // still has to travel (#325). One already upstream has nothing to deliver, and
+            // staging for it would only find the operator's work in progress.
             const pending = await pendingDelivery(top, resultRelative);
             if (pending.problem) {
               runs.set(key, { git: pending.problem });
@@ -1224,12 +1334,10 @@ export function createAutoCollect({
               continue;
             }
             const heldDelivery = heldTopic && item.request?.topic && typeof item.result.project === 'string' ? `delivery waits: ${heldTopic}` : '';
-            if (pending.state === 'delivered') {
-              delivered.add(key);
-              if (heldDelivery && runs.get(key)?.git === heldDelivery) runs.delete(key);   // held by an earlier check, and pushed by hand since
-              continue;
-            }
+            if (pending.state === 'delivered') { arrived(key); continue; }
             if (heldDelivery) { runs.set(key, { git: heldDelivery }); continue; }
+            if (!await clear()) break;
+            if (pending.state === 'unpushed') continue;   // the commit that waited, which `makeWay` has pushed
             let pendingPaths = [resultRelative];
             if (typeof item.result.project === 'string' && ['collected', 'failed', 'refused'].includes(item.result.status)) {
               const written = path.resolve(top, item.result.project);
@@ -1244,47 +1352,39 @@ export function createAutoCollect({
                 pendingPaths = collectionPaths(top, dir, target);
               }
             }
-            if (pending.state === 'uncommitted') {
-              // The result never reached a commit. If it stands alone, it is staged alone. If its
-              // run's corpus is beside it, the fingerprint written with the result says whether
-              // that is still exactly what the run left: then it is staged; if anything was written
-              // since - the operator's work - nothing is staged and the operator commits it.
-              const others = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
-                ...pendingPaths, `:(exclude)${resultRelative}`], top);
-              let blocked = others.truncated ? 'delivery blocked: Git output was truncated while inspecting research/; deliver manually'
-                : others.code !== 0 ? `could not inspect pending delivery: ${gitReason(others.output)}` : '';
-              if (!blocked && others.stdout) {
-                let now = '';
-                try { now = await deliveryFingerprint(top, pendingPaths, resultRelative); } catch (err) { blocked = `delivery blocked: ${err.message}`; }
-                if (!blocked && (typeof item.result.deliveryFingerprint !== 'string' || now !== item.result.deliveryFingerprint)) {
-                  blocked = `delivery waiting: ${resultRelative} and the corpus its run wrote are uncommitted, and something else under research/ changed after that run (another request's pending result, or an edit); nothing was staged. Once the other change is committed or delivered this delivery is retried, or commit it with git`;
-                }
-              } else if (!blocked) {
-                pendingPaths = [resultRelative];
+            // The result never reached a commit. If it stands alone, it is staged alone. If its
+            // run's corpus is beside it, the fingerprint written with the result says whether
+            // that is still exactly what the run left: then it is staged; if anything was written
+            // since - the operator's work - nothing is staged and the operator commits it.
+            const others = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--',
+              ...pendingPaths, `:(exclude)${resultRelative}`], top);
+            let blocked = others.truncated ? 'delivery blocked: Git output was truncated while inspecting research/; deliver manually'
+              : others.code !== 0 ? `could not inspect pending delivery: ${gitReason(others.output)}` : '';
+            if (!blocked && others.stdout) {
+              let now = '';
+              try { now = await deliveryFingerprint(top, pendingPaths, resultRelative); } catch (err) { blocked = `delivery blocked: ${err.message}`; }
+              if (!blocked && (typeof item.result.deliveryFingerprint !== 'string' || now !== item.result.deliveryFingerprint)) {
+                blocked = `delivery waiting: ${resultRelative} and the corpus its run wrote are uncommitted, and something else under research/ changed after that run (another request's pending result, or an edit); nothing was staged. Once the other change is committed or delivered this delivery is retried, or commit it with git`;
               }
-              if (!blocked) {
-                // Never commit on top of an upstream this checkout has not pulled.
-                const upstream = await git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], top);
-                if (upstream.truncated) blocked = 'could not inspect upstream: Git output was truncated; deliver manually';
-                else if (upstream.code === 0) blocked = (await upstreamNotBehind(top)).problem ?? '';
-              }
-              if (blocked) {
-                runs.set(key, { git: blocked });
-                note(`delivery for ${item.id} was not staged: ${blocked}`);
-                continue;
-              }
+            } else if (!blocked) {
+              pendingPaths = [resultRelative];
             }
-            const resultSubject = {
-              collected: `research: collect request ${item.id}`,
-              refused: `research: refuse request ${item.id}`,
-              failed: `research: request ${item.id} failed`,
-            }[item.result.status] ?? `research: deliver request ${item.id}`;
-            const delivery = await commitAndPush(top, pendingPaths, report(
-              resultSubject,
+            if (!blocked) {
+              // Never commit on top of an upstream this checkout has not pulled.
+              const at = await apart(top);
+              blocked = at.problem ?? (at.behind ? 'the upstream has commits this checkout has not pulled; delivery waits for the next pull' : '');
+            }
+            if (blocked) {
+              runs.set(key, { git: blocked });
+              note(`delivery for ${item.id} was not staged: ${blocked}`);
+              continue;
+            }
+            const delivery = await commitAndPush(top, dir, pendingPaths, report(
+              SUBJECT[item.result.status](item.id),
               `delivered the result and any pending corpus changes for ${item.id}`,
               'a previous collection, failure, or refusal recorded a result that still needs to reach the builder',
-              'the result and associated corpus paths were staged in an isolated index and pushed when an upstream was available',
-            ), { pushOnly: pending.state === 'unpushed' });
+              'the result and associated corpus paths were staged in an isolated index and pushed',
+            ));
             if (delivery === 'committed and pushed' || delivery === 'pushed') delivered.add(key);
             runs.set(key, { git: delivery });
           }
@@ -1300,6 +1400,7 @@ export function createAutoCollect({
           waitOn(dir, item, waitingOn(top, err), untilOf(err));
           continue;
         }
+        if (!await clear()) break;
         if (item.parseError) { await refuse(top, dir, item, [item.parseError]); continue; }
         const problems = await requestProblemsResolved(item.request, current.settings);
         if (problems.length) { await refuse(top, dir, item, problems); continue; }
@@ -1359,8 +1460,8 @@ export function createAutoCollect({
             note(`partial delivery for ${item.id} was not staged because research/ changed after the failed attempt`);
             continue;
           }
-          const delivery = await commitAndPush(top, pendingPaths, report(
-            `research: request ${item.id} partly collected`,
+          const delivery = await commitAndPush(top, dir, pendingPaths, report(
+            SUBJECT.partial(item.id),
             `committed or pushed the existing partial state for ${item.id}`,
             'the previous credit-limited run must reach the builder before resuming',
             'delivery was retried before pause, dirty-tree, and spend checks; no pages were fetched',
@@ -1438,7 +1539,7 @@ export function createAutoCollect({
       spent: state.spent,
       paused: redact(state.paused),
       // A meter the kit cannot read is named here, where the panel shows BLOCKED (F2, as `cycle`).
-      blocked: redact([blocked(), state.problem].filter(Boolean).join('; ')),
+      blocked: redact([blocked(), state.problem, stuck.get(dir)].filter(Boolean).join('; ')),
       busy,
       lastCheck,
       folder: posix(path.join(dir, REQUESTS_DIR)),

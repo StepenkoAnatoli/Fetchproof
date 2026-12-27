@@ -7,6 +7,9 @@
 import { test, describe, assert, fs, path, KIT_ROOT } from './harness.mjs';
 import { searchSession, searchPatiently, mergeByRank } from '../lib/search-session.mjs';
 import { mergeByRank as viaResearchRun, searchPatiently as patientlyViaResearchRun } from '../lib/research-run.mjs';
+import { creditsPolicy } from '../lib/credits.mjs';
+import * as firecrawl from '../lib/firecrawl.mjs';
+import * as serpapi from '../lib/serpapi.mjs';
 
 describe('search-session');
 
@@ -368,8 +371,19 @@ test('a search is counted as one that may be paid for unless its provider is fre
     assert.equal(asked(provider({ name, fail: ['the request timed out'] })), 1, `${name}: a search that timed out may have been charged`);
   }
   assert.equal(asked({ name: 'firecrawl-cli', search: (query) => ({ ok: false, query, results: [], error: 'leave out the marks', textRefused: true }) }), 0, 'a text its provider refused was counted');
-  const empty = { askLive: (p, text) => ({ r: p.search(text, { limit: 5 }), provider: p }), live: (p) => p, exhausted: (from, error) => /insufficient credits/i.test(String(error ?? '')) };
-  assert.equal(asked(provider({ name: 'firecrawl-cli', fail: ['Insufficient credits to perform this request'] }), empty), 0, 'a search refused for want of credits was counted');
+  // Each vendor in its own words, in a run that has a credits policy and in phase 0, which has none: the policy was asked, and knew the
+  // transport that fetches alone (the phase-2 review of the collection, 2026-12-26, F15). It is not asked again either.
+  for (const [one, says] of [[firecrawl, 'Insufficient credits to perform this request'], [serpapi, 'Your account has run out of searches.']]) {
+    for (const policy of [false, true]) {
+      const empty = { ...provider({ name: one.name, fail: [says] }), creditsExhausted: one.creditsExhausted };
+      const adapter = provider({ name: 'http-keyless', searchable: false });
+      const credits = policy ? creditsPolicy({ adapter, ask: (p, text) => p.search(text, { limit: 5 }) }) : null;
+      const { s } = session({ adapter, searchAdapter: empty, searchExplicit: true, credits });
+      assert.deepEqual([s.ask('q').ok, s.ask('r').ok, s.meters().searchesAsked, empty.calls.length, credits?.stopped?.provider ?? null],
+        [false, false, 0, 1, policy ? one.name : null], `${one.name}, ${policy ? 'with a policy' : 'in phase 0'}`);
+    }
+    assert.equal(one.creditsExhausted('Too many requests'), false, 'a rate limit is no empty account');
+  }
   // A merge asks each of its providers: the one that charges counts, the free one beside it does not.
   const both = [provider({ name: 'serpapi' }), provider({ name: 'http-keyless' })];
   const { s } = session({ adapter: both[1], searchAdapter: both[0], searchAdapters: both });

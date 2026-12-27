@@ -288,6 +288,18 @@ test('a torn tail is repairable; a chain broken in the middle is not', () => {
   const refused = repairLedgerTail(dir);
   assert.equal(refused.repaired, false);
   assert.equal(refused.reason, 'chain-broken-before-tail');
+
+  // And it leaves the bytes of a ledger an editor or a shell saved otherwise, which saving it as UTF-8 again mends (the phase-2 review of
+  // the reader, 2026-12-26, F12).
+  const saved = makePassingProject();
+  appendFetch(saved, { op: 'fail', url: 'https://example.invalid/tarif', error: 'Caf\u00e9 ferm\u00e9', transport: 'http-keyless' });
+  const file = resolve(saved, PATHS.ledger);
+  const text = fs.readFileSync(file, 'utf8');
+  for (const bytes of [Buffer.from(`\uFEFF${text}`, 'utf16le'), Buffer.from(text.trimEnd(), 'latin1')]) {
+    fs.writeFileSync(file, bytes);
+    assert.equal(repairLedgerTail(saved).reason, 'chain-broken-before-tail');
+    assert.ok(fs.readFileSync(file).equals(bytes), 'a refused repair wrote the ledger');
+  }
 });
 
 // Independent audit 2026-11-04, FP-017 (E-3): the repair kept the drop only when the whole verify

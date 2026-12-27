@@ -38,7 +38,7 @@
 // characters of nothing"`, and it is not meant to.
 
 import fs from 'node:fs';
-import { resolve, exists, readText, writeText, sha256, removeFile, PATHS, HEADERS, ownPath, leadsOut } from './core.mjs';
+import { resolve, exists, readText, readDocumentState, notText, writeText, sha256, removeFile, PATHS, HEADERS, ownPath, leadsOut } from './core.mjs';
 import { readLedger, readCaptures, parseTable, CAPTURE_MAX_BYTES } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
 import { printableLine } from './render.mjs';
@@ -197,8 +197,10 @@ export function readPriorSource(abs, label = abs) {
     return { text: null, refusal: `${label} is ${(size / 1024 / 1024).toFixed(1)} MB, over the `
       + `${CAPTURE_MAX_BYTES / 1024 / 1024} MB a prior may be - not read. A prediction is a paragraph, and the brief quotes it whole` };
   }
-  const text = readText(abs, null);
-  return text === null ? { text: null, refusal: `cannot read ${label}` } : { text, refusal: null };
+  // A document (`readDocumentState`): one saved as UTF-16 was registered with a NUL beside every letter, and no second time.
+  const read = readDocumentState(abs);
+  if (read.text !== undefined) return { text: read.text, refusal: null };
+  return { text: null, refusal: read.encoding ? `${label} ${read.unreadable}, ${notText(read).why} - no prior was registered; ${notText(read).step}, then run this again` : `cannot read ${label}` };
 }
 
 /** Why `registerPrior` refused, or null if it would proceed. Exported so the CLI and the tests agree. */

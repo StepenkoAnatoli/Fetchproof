@@ -304,12 +304,17 @@ test("a project whose own repository only the shell names is collected by it, an
   git(older.project, older.env, 'add', '-A');
   git(older.project, older.env, 'commit', '-q', '-m', 'research: collect request limit');
   keptApart(older);
+  // A second request, which the check has to answer: what waits is not pushed to make way for its result either.
+  const second = path.join(older.project, 'research', 'requests', 'second.json');
+  writeText(second, '{ not json');
   const auto = loop(older);
   const waits = (await auto.cycle()).requests[0].git;
   assert(/^delivery waits: /.test(waits) && names.test(waits), waits);
+  assert(/^delivery waits: /.test(auto.status().blocked), `the second request: ${auto.status().blocked}`);
   assertEqual(git(older.remote, clean, 'rev-parse', 'main'), before, "a topic's project was pushed on the shell's word");
   // Pushed by the operator since, it waits for nothing, and the row said at every check that it did: the hold was asked
   // before whether the result had arrived (round 8, 2026-12-24, finding 13).
+  fs.rmSync(second);
   git(older.project, older.env, 'push', '-q');
   for (const [panel, which] of [[auto, 'the panel that held it'], [loop(older), 'a panel started since']]) {
     assertEqual((await panel.cycle()).requests[0].git ?? '', '', `${which} says of a result that has arrived`);

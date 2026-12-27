@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import { PATHS, exists, presence, readText, readFileState, readMachineFile, jsonProblem, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 

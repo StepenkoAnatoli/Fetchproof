@@ -13,6 +13,7 @@ import { parseFlags, listFiles, readText, refuseUnknownFlags, checkFlagValues, e
 import { runPending, testUnderWay, TEST_TIMEOUT, importTestFiles, describe, test, dominantFailureCause, tempDir, scratchBase, systemName, createTempFolder, folderWindowsReadsAsAnother, gitsShellMisreads, gitRefusesScratch, repositoryOverScratch, findPython } from '../test/harness.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { checkNode, REQUIRED_NODE_MAJOR } from '../lib/runtime.mjs';
+import { programEnv } from '../lib/programs.mjs';
 
 // Before the first write: a reader that quits early (`| head -1`) must not turn this run
 // into an EPIPE crash, because that reads exactly like a red suite (2026-09-28).
@@ -197,6 +198,9 @@ for (const name of Object.keys(process.env)) {
   const asRead = name.toUpperCase();
   if ((asRead.startsWith('FETCHPROOF_') && !describesTheRun(asRead)) || VENDOR_KEYS.has(asRead) || givesGitAConfig(asRead) || PATHSPEC_SWITCHES.includes(asRead) || asRead.startsWith('GIT_REDIRECT_') || asRead === 'CLAUDE_CONFIG_DIR') delete process.env[name];
 }
+// The tests start git, node, a shell and Python by name, in this checkout, and a commit to it runs them: none of them is looked
+// for in the folder a test works in, nor by a PATH entry that is no full path (ADR-0309).
+Object.assign(process.env, programEnv());
 // Python is found before the home moves, once, and the tests are given the interpreter's own path (`findPython`).
 // python.org's install manager, what its download page gives Windows, finds the Pythons it installed under
 // %LocalAppData%\Python, and a version manager's shim its own under the home, so under the scratch home a host with

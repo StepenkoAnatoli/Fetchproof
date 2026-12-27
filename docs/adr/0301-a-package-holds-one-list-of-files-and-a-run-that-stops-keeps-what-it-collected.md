@@ -1,6 +1,6 @@
 # ADR-0301 — A package holds one list of files, a page that prints a key's shape does not fail it, and a run that stops keeps what it collected
 
-- **Date:** 2026-12-25
+- **Date:** 2026-12-25 (amended 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/artifact-validator.mjs` (`PACKAGE_HOLDS`, `credentialsIn`), `fetchproof/lib/artifact.mjs`
   (`writePartial`, `packedFolder`), `fetchproof/bin/artifact.mjs` (`partial`), `fetchproof/lib/machine.mjs` (`heldKeys`),
@@ -123,3 +123,11 @@ Pinned in `artifact-validator.test.mjs`, `artifact-producer.test.mjs`, `artifact
 The kit writes a file outside the list: add it there. A real package is refused by it. Or a page's text still fails a
 package in a file the kit writes: that file is not on the list of decision 2, or the comparison misses a way it is written.
 Or runs often end with the partial artifact alone, for an address a search found.
+
+## Amendment, 2026-12-26 - what the comparison with the captures may cost
+
+Decision 2 looks in every capture for each match. The cost was bounded by the length of the pages times the number of texts, and a
+long text over a page that repeats itself takes the page times the text: a package of 24 KB, or one page with a long `?token=` in
+its title, held `validate`, `create`, `partial` and the MCP server by the minute (the phase-2 review of the collection,
+2026-12-26, F5). Each look is paid from one purse now (`holdsWithin` in `lib/core.mjs`). A text not found by the time it is empty
+counts as one no page prints, and fails the package, as it did past the old bound.

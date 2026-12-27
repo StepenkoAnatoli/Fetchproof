@@ -17,7 +17,7 @@
 import '../lib/require-node.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync } from '../lib/programs.mjs';
 import { evaluate, isGated, gatedState, unreadableMarker, projectBelowTopState, isPhaseOneEdit, stdinIsReadable } from '../lib/gate.mjs';
 import { loadConfig, editApproval, approvalCovers, landsAt } from '../lib/machine.mjs';
 import { PATHS, REPOSITORY_NAMES, askingGit, parseJson, jsonFault } from '../lib/core.mjs';

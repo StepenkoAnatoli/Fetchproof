@@ -888,6 +888,14 @@ test('an archive holding bytes its directory does not list is refused, wherever 
     assert.deepEqual(opened.problems, [], `a descriptor of ${descriptor} bytes`);
     assert.deepEqual(opened.names.map((name) => opened.read(name).toString('utf8')), ['a body, a body, a body', 'stored', 'the last'], `${descriptor}`);
   }
+  // A folder entry that carries bytes, by either of its sizes, and one a writer deflated the nothing of (the phase-2 review of the
+  // collection, 2026-12-26, F17).
+  const folder = (shape) => openZip(rawZip([{ name: 'project/docs/', ...shape }, { name: 'project/a.md', data: 'a body' }])).problems.map((p) => `${p.code} ${p.detail}`);
+  const carries = (n) => [`ZIP-SPECIAL-ENTRY folder entry "project/docs/" carries ${n} bytes, where a folder has no content`];
+  assert.deepEqual(folder({ data: 'hidden' }), carries(6));
+  assert.deepEqual(folder({ data: 'x', deflated: zlib.deflateRawSync('x') }), carries(3), 'no more bytes than a deflated nothing may take');
+  assert.deepEqual(folder({ data: '', deflated: Buffer.concat([zlib.deflateRawSync(''), local]) }), carries(2 + local.length));
+  for (const level of [0, 9]) assert.deepEqual(folder({ data: '', deflated: zlib.deflateRawSync('', { level }), descriptor: true }), [], `an empty body deflated at level ${level}`);
   const comment = Buffer.from('a comment');
   const commented = Buffer.concat([sealed, comment]);
   commented.writeUInt16LE(comment.length, sealed.length - 2);
@@ -1079,6 +1087,16 @@ test('in the files the kit writes from its captures, text a captured page prints
     if (drafts) assert.ok(firstFinding(raw).includes(cell), `${what}: the extractor drafts ${firstFinding(raw)}`);
     assert.deepEqual([said(evidence, `| E-01 | ${cell} |\n`, raw), said(evidence, `| E-01 | ${cell} |\n`)], [['warns 1'], cell === page ? ['warns 1'] : ['fails 1']], what);
   }
+
+  // Looked for in time in proportion to the page, whatever repeats itself: the near matches use up V8's first, simple search, and the one
+  // after it compared nearly the whole text at each place of the run, for 8 s of processor time (the phase-2 review of the collection,
+  // 2026-12-26, F5).
+  const letters = `?token=${'a'.repeat(16 * 1024)}`;
+  const from = process.cpuUsage();
+  assert.deepEqual(said(evidence, `${letters}\n`, `${`${letters.slice(0, -1)}!\n`.repeat(6)}${'a'.repeat(256 * 1024)}\n`), ['fails 1']);
+  const { user, system } = process.cpuUsage(from);
+  assert.ok(user + system < 1_000_000, `${Math.round((user + system) / 1000)} ms of processor time for a text of one letter`);
+  assert.deepEqual(said(evidence, `${letters}\n`, `${'words '.repeat(1000)}${letters}\n`), ['warns 1'], 'a long text that a page prints');
 
   // A PEM header marks a key and is none: what follows it, up to its last line, has to stand in a capture as well.
   const line = (kind) => `-----${kind} PRIVATE KEY-----`;

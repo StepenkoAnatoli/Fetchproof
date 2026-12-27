@@ -13,7 +13,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, corrupt, Unsupported, requireCapability, requireSymlink, gitsOwnShell } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makePassingProject, corrupt, Unsupported, requireCapability, requireSymlink, gitsOwnShell, emptyAccountCli } from './harness.mjs';
 import { rawZip, basePackage, collectedProject, approvedProject, capturePage, seal, IDENTITY } from './artifact-fixtures.mjs';
 import { resolveProgramPath } from '../lib/firecrawl.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -440,16 +440,9 @@ test('--fallback names http-keyless, not the browser, behind a proxy the browser
 // run says where the switch sends its searches and its pages. The stub CLI refuses as an empty account does, so nothing is
 // searched or fetched.
 function emptyAccount() {
-  const bin = tempDir('fp-empty-account-');
-  const refusal = 'Insufficient credits to perform this request.';
-  if (process.platform === 'win32') {
-    fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), ['@echo off', 'if "%1"=="--version" (echo 1.25.3& exit /b 0)', `echo ${refusal} 1>&2`, 'exit /b 1', ''].join('\r\n'));
-  } else {
-    fs.writeFileSync(path.join(bin, 'firecrawl'), ['#!/bin/sh', 'if [ "$1" = --version ]; then echo 1.25.3; exit 0; fi', `echo '${refusal}' >&2`, 'exit 1', ''].join('\n'), { mode: 0o755 });
-  }
   const browserFile = path.join(tempDir('fp-fallback-browser-'), 'chrome');
   fs.writeFileSync(browserFile, '');
-  return { PATH: bin, ComSpec: process.env.ComSpec, FETCHPROOF_BROWSER: browserFile };
+  return { PATH: emptyAccountCli(), ComSpec: process.env.ComSpec, FETCHPROOF_BROWSER: browserFile };
 }
 
 test('research says who searches under --fallback, and a stopped run says where the switch sends its searches and pages', () => {
@@ -469,6 +462,12 @@ test('research says who searches under --fallback, and a stopped run says where 
   assert.match(remedy, /its searches go to http-keyless and its pages to browser or http-keyless, free/, stopped.all);
   // Nothing was searched or fetched, so the same command repeats nothing (round 3, 2026-12-23, finding 3).
   assert.match(stopped.out, /^To fetch the 1 page\(s\) left and ask the 1 search\(es\) left, run the same command again\.$/m, stopped.all);
+  // The account of the search provider alone: no fallback of the transport that fetches helps it (the phase-2 review of the collection, 2026-12-26, F3).
+  const apart = run('research.mjs', ['--transport', 'http-keyless', '--search-transport', 'firecrawl-cli'], { root, env });
+  assert.equal(apart.status, 2, apart.all);
+  assert.match(apart.out, /^stopped +credits ran out on firecrawl-cli during search "a planned query"; 1 page\(s\) and 0 search\(es\) were not attempted$/m, apart.all);
+  assert.match(apart.out, /^ +- name another search provider: --search-transport http-keyless is free, or$/m, apart.all);
+  assert.match(apart.out, /^ +- add --fallback: the run then goes on without the searches firecrawl-cli refuses$/m, apart.all);
 });
 
 // The same review, round 3 (2026-12-23), finding 9: the CLI hands the run no `fallbackSearcher`, so a shipped run rests on
@@ -483,6 +482,11 @@ test('a run that finishes with --fallback on an empty account has its searches a
   const log = path.join(root, 'research', 'raw', '.failures.jsonl');
   const asked = fs.readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.op === 'search');
   assert.deepEqual(asked.map((row) => row.provider), ['http-keyless'], 'the refused search was asked of the keyless route');
+  // Where the account is the search provider's alone, the run goes on without its searches: it stops there without --fallback (above).
+  const apart = run('research.mjs', ['--transport', 'http-keyless', '--search-transport', 'firecrawl-cli', '--fallback'], { root, env });
+  assert.notEqual(apart.status, 2, apart.all);
+  assert.doesNotMatch(apart.out, /^stopped/m, apart.all);
+  assert.match(apart.out, /search failed: a planned query - .*Insufficient credits/, apart.all);
 });
 
 // The same review, finding 2's class, and round 3 (2026-12-23), findings 2 and 3, in what the run prints of the pages it left.
@@ -2982,6 +2986,18 @@ test('brief --state prints the gate verdict beside the brief state, and a sectio
   assert.equal(authored.status, 0, authored.all);
   assert.match(authored.out, /^research\/BRIEF\.md: authored \(gate PASS\)$/m, authored.out);
   assert.match(authored.out, /^ {2}decision {2,}answered$/m, authored.out);
+
+  // An answer that leaves a code block open hides the section below it (the phase-2 review of the collection, 2026-12-26, F11).
+  const written = fs.readFileSync(file, 'utf8');
+  const cut = written.replace('nothing to compare it with.', 'nothing to compare it with.\n\n```\nleft open');
+  fs.writeFileSync(file, cut);
+  const line = cut.split('\n').indexOf('```') + 1;
+  const hidden = run('brief.mjs', ['--state'], { root, env });
+  assert.match(hidden.out, new RegExp(`^ {2}decision {2,}hidden from line ${line} on$`, 'm'), hidden.out);
+  assert.match(hidden.out, /GitHub shows none of it/);
+  assert.doesNotMatch(hidden.out, /write the answer under its heading/);
+  assert.match(run('handoff.mjs', [], { root, env }).out, new RegExp(`BRIEF\\.md is a draft - .*decision hidden by what its line ${line} opens\\. It is not`));
+  fs.writeFileSync(file, written);
 
   const discovery = path.join(root, 'research', 'DISCOVERY.md');
   fs.writeFileSync(discovery, fs.readFileSync(discovery, 'utf8').replace('| CLOSED |', '| OPEN |'));

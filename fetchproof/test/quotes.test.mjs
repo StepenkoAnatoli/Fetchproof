@@ -7,6 +7,7 @@ import { PATHS, readText, resolve } from '../lib/core.mjs';
 import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck } from '../lib/checks.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
+import * as quotes from '../lib/quotes.mjs';
 import { quoteAnchors, normalizeForMatch, anchorFound, quoteTooShort, unreadableQuoteMarkers, MIN_QUOTE_CHARS } from '../lib/quotes.mjs';
 // As a namespace: on code without `unescapePrinted` the file still loads, and its test fails for its reason.
 import * as render from '../lib/render.mjs';
@@ -72,6 +73,31 @@ test('a quote is found in whole words and numbers only, and beside whatever ends
   assert.equal(found('supported on Windows 11', 'unsupported on Windows 10, and supported on Windows 11'), true, 'the occurrence in a whole word was not tried');
   // The second search, for a chain the first one leaves past the bound, takes no part of a word either.
   assert.equal(anchorFound(['free plan', 'ten requests'], `free plan ${'x '.repeat(200)} unfree plan ten requests`), false);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F6, F22 and F23: a sentence copied word for word was refused where a converter, or JSON,
+// left nothing before it; one a page had reversed with "Non-2xx" was found; and so was a number made of a page's and its footnote's.
+test('a quote copied from where the page has no space is found, and what stands after a letter and a hyphen, or at a symbol, is no word or number of its own', () => {
+  const found = (quote, body) => anchorFound(quoteAnchors(`[quote: ${quote}]`)[0].fragments, body);
+  const n = String.raw`\n`;
+  const [one, two, circled, joiner, below] = [0xb9, 0xb2, 0x2460, 0x2060, 0x2082].map((code) => String.fromCodePoint(code));
+  for (const [body, quote] of [
+    [`{"readme":"# SDK${n}${n}The Protocol allows applications to provide context.${n}It is free for all."}`, 'The Protocol allows applications to provide context.'],
+    [`{"readme":"# SDK${n}${n}The Protocol allows applications to provide context.${n}It is free for all."}`, 'It is free for all.'],
+    ['/searchYour team gets this many requests a minute for each endpoint.', 'Your team gets this many requests a minute for each endpoint.'],
+    ['resultThis member is REQUIRED on success.', 'This member is REQUIRED on success.'],
+    ['The limit is 5-10 requests per minute.', '10 requests per minute'], ['A 30-day money back period applies.', 'day money back period applies'],
+    ['Use GPT-4 for the long pages.', 'GPT-4 for the long pages'],
+    [`The Pro plan costs $10${one} per user a month.`, `The Pro plan costs $10${one} per user`], [`The Pro plan costs $10${one} per user a month.`, 'The Pro plan costs $10'],
+    [`A flat of 500 m${two} and its CO${below} meter.`, 'A flat of 500 m2 and its CO2 meter'], [`The grid is x${one}${two} wide at most.`, 'The grid is x12 wide'],
+    ['Since 20**24** the price is the same.', 'Since 2024 the price is the same'], [`It takes 1${joiner}000 credits a call.`, 'It takes 1000 credits a call'],
+  ]) assert.equal(found(quote, body), true, `"${quote}", which the page holds, was not found in "${body}"`);
+  for (const [body, quote] of [
+    ['Non-2xx responses are not billed on any plan.', '2xx responses are not billed on any plan'], ['Pre-2024 accounts keep the old price.', '2024 accounts keep the old price'],
+    ['It runs on GPT-4 at present.', 'It runs on GPT'], ['The isUnsupported on Windows flag is set.', 'supported on Windows flag'],
+    [`The Pro plan costs $10${one} per user a month.`, 'The Pro plan costs $101 per user'], [`Up to 10${two} requests a day.`, 'Up to 102 requests a day'],
+    [`Up to 10${joiner}${two} requests a day.`, 'Up to 102 requests a day'], [`${circled}5 requests a day at most.`, '15 requests a day at most'],
+  ]) assert.equal(found(quote, body), false, `"${quote}" was found in "${body}", which says otherwise`);
 });
 
 function quoted(finding) {
@@ -365,6 +391,38 @@ test('a quote of a thousand fragments over a 200 KB page is judged in time in pr
   assert.deepEqual([reached, unreached], [true, false], 'the last fragment 252 compared characters on, then 402: the chain must slide');
   assert.equal(found.superlinear, null, `found: ${found.superlinear}`);
   assert.equal(missing.superlinear, null, `not found: ${missing.superlinear}`);
+});
+
+// `indexOf` takes a fragment of more than 250 characters over a page that repeats itself the product of their lengths, so such a one is
+// placed by a search of the kit's own (ADR-0217, amended 2026-12-26). finding.test holds the time it takes.
+test('a fragment of any length is placed wherever a plain search finds it, in whole words, and nowhere else', () => {
+  let many = 0;
+  for (const unit of ['a', 'ab', 'aab', 'aba', 'abaab', 'aabaaab']) {
+    for (const text of [unit.repeat(60), `b${unit.repeat(9)}c${unit.repeat(30)}`, `${unit.repeat(20)}${unit.slice(1)}${unit.repeat(20)}`]) {
+      for (const from of [0, 1, 2, 5, unit.length * 9]) {
+        for (const length of [1, 2, 3, 7, 20, 41, 100]) {
+          const part = text.slice(from, from + length);
+          const want = [];
+          for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) want.push(at);
+          assert.deepEqual([...quotes.placesOf(text, part)], want, JSON.stringify([text, part]));
+          if (want.length > 1) many += 1;
+        }
+      }
+    }
+  }
+  assert.ok(many > 300, `only ${many} parts stood in a text more than once`);
+
+  const row = 'ten requests a minute for each key ';
+  const long = row.repeat(9).trim();
+  const page = `${row.repeat(30)}and then no more, ${long}s`;
+  const placed = (fragments, body, options) => anchorFound(fragments, body, options);
+  assert.ok(long.length > 250, 'the premise: a fragment V8 would search for by its last 250 characters alone');
+  assert.equal(placed([long], page), true);
+  assert.equal(placed([long.replace('ten', 'six')], page), false, 'a first word the page lacks');
+  assert.equal(placed([`${long} and then`, 'no more', long], page), false, 'its last place there ends inside a word');
+  assert.equal(placed([`${long} and then`, 'no more', long], page, { whole: false }), true);
+  assert.equal(placed([`${long} and then`, long], `${page} ${'x '.repeat(200)}${long}`), false, 'the next place in whole words is a page away');
+  assert.equal(placed([long, 'and then no more'], page), true, 'the first place is too far off, and a later one is not');
 });
 
 // Review of #442, finding 2 - ADR-0202's trigger, taken by ADR-0217: the search can cost one read of

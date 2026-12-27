@@ -21,7 +21,7 @@
 // Pure Node ESM, no dependencies. As in serpapi.mjs, `fetch` is async and the adapter shape
 // is synchronous, so this module re-execs ITSELF with a JSON job on stdin.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, readVariable } from './machine.mjs';
 import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';

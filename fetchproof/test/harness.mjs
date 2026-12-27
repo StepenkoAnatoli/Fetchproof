@@ -835,6 +835,25 @@ export function fixtureInitArgs(...extra) {
   return ['-c', 'init.templateDir=', 'init', '-q', ...extra];
 }
 
+/** What git answers the collector, where a test stands in for it, of a branch level with the upstream it pushes to; nothing else is answered. */
+export function levelWithUpstream(args) {
+  if (args[0] === 'rev-list') return { code: 0, output: '0\t0\n' };
+  if (args.includes('@{push}')) return { code: 0, output: 'refs/remotes/origin/main\nrefs/remotes/origin/main\n' };
+  return { code: 1, output: 'not answered by the offline fixture' };
+}
+
+/** A folder with a stand-in for the Firecrawl CLI, logged in to an account with no credits left: it refuses all but its version and status. */
+export function emptyAccountCli() {
+  const bin = tempDir('fp-empty-account-');
+  const refusal = 'Insufficient credits to perform this request.';
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), ['@echo off', 'if "%1"=="--version" (echo 1.25.3& exit /b 0)', 'if "%1"=="--status" (echo Authenticated& exit /b 0)', `echo ${refusal} 1>&2`, 'exit /b 1', ''].join('\r\n'));
+  } else {
+    fs.writeFileSync(path.join(bin, 'firecrawl'), ['#!/bin/sh', 'case "$1" in --version) echo 1.25.3; exit 0;; --status) echo Authenticated; exit 0;; esac', `echo '${refusal}' >&2`, 'exit 1', ''].join('\n'), { mode: 0o755 });
+  }
+  return bin;
+}
+
 /** A project that passes the gate: one unknown, one row, one capture, one ledger entry. */
 export function makePassingProject(dir = tempDir(), { date = today() } = {}) {
   makeProject(dir, { content: true });

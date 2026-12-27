@@ -6,10 +6,10 @@ import http from 'node:http';
 import vm from 'node:vm';
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, assertEqual, tempDir, fs, path, makeProject, requireGit, requireSymlink, fixtureInitArgs, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path, makeProject, requireGit, requireSymlink, fixtureInitArgs, levelWithUpstream, KIT_ROOT } from './harness.mjs';
 import { writeText, readText } from '../lib/core.mjs';
 import { createPanel, PANEL_COMMANDS, PANEL_HOST, MAX_BODY_BYTES, keyProblem, projectTopic, builderInstructions } from '../lib/panel.mjs';
-import { writeResult, recordTrustedResult, setPaused, readAutoCollect, saveAutoCollect } from '../lib/requests.mjs';
+import { writeResult, recordTrustedResult, setPaused, readAutoCollect, saveAutoCollect, AUTO_COLLECT_DEFAULTS } from '../lib/requests.mjs';
 
 describe('panel');
 
@@ -239,7 +239,8 @@ test('the page never writes server text as HTML', () => {
 // updated serves the new page, and refuses a setting it does not know with the whole Save.
 test('the page shows and saves the paid searches a day, and leaves them out for a panel that knows no such setting', async () => {
   const source = readText(new URL('../panel/panel.js', import.meta.url), '');
-  assert(/<label for="auto-searches">paid searches a day<\/label>\s*<input id="auto-searches" type="number"/.test(readText(new URL('../panel/index.html', import.meta.url), '')), 'the page has no field for them');
+  const page = readText(new URL('../panel/index.html', import.meta.url), '');
+  assert(/<label for="auto-searches">paid searches a day<\/label>\s*<input id="auto-searches" type="number"/.test(page), 'the page has no field for them');
   const known = { mode: 'auto', perRequestPages: 4, dailyPages: 20, intervalMinutes: 5, topicsFolder: '' };
   for (const [settings, spent, shown, sent] of [
     [{ ...known, dailySearches: 30 }, { day: 'd', pages: 2, searches: 7 }, '2 of 20 page(s) used or reserved today - 7 of 30 paid search(es)', { ...known, dailySearches: 12 }],
@@ -265,6 +266,14 @@ test('the page shows and saves the paid searches a day, and leaves them out for 
     byId('auto-searches').value = '12';
     await byId('auto-form').on.submit({ preventDefault() {} });
     assert.deepEqual(posted, [{ settings: sent }]);
+    // Each number field left empty is its default, which the page shows in it (the phase-2 review of the collection, 2026-12-26, F13).
+    const { perRequestPages, dailyPages, dailySearches, intervalMinutes } = AUTO_COLLECT_DEFAULTS;
+    const defaults = { perRequestPages, dailyPages, ...('dailySearches' in settings ? { dailySearches } : {}), intervalMinutes };
+    for (const id of ['auto-per', 'auto-daily', 'auto-searches', 'auto-every']) {
+      Object.assign(byId(id), { value: '', placeholder: new RegExp(`<input id="${id}" type="number"[^>]* placeholder="(\\d+)"`).exec(page)?.[1] ?? '' });
+    }
+    await byId('auto-form').on.submit({ preventDefault() {} });
+    assert.deepEqual(posted[1], { settings: { ...sent, ...defaults } });
   }
 });
 
@@ -610,7 +619,7 @@ function meterCycle(research) {
   const autoExec = async (command, args) => {
     if (command === 'git') {
       if (args[0] === 'rev-parse' && args[1] === '--show-toplevel') return { code: 0, output: project };
-      if (args[0] === 'rev-parse') return { code: 1, output: 'offline fixture has no upstream' };
+      if (args[0].startsWith('rev-')) return levelWithUpstream(args);
       return { code: 0, output: '' };
     }
     if (path.basename(String(args[0])) === 'research.mjs') return research();

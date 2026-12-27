@@ -176,10 +176,13 @@ run-name: collect ${{ inputs.client_ref != '' && inputs.client_ref || github.run
 # Paid runs are SERIALISED PER CALLER, not globally: two people researching different
 # things should not queue behind each other, and the same caller retrying should not run
 # twice concurrently. `cancel-in-progress: false` is deliberate - cancelling a paid
-# collection wastes the credits already spent and can tear a scratch ledger.
+# collection wastes the credits already spent and can tear a scratch ledger. `queue: max`
+# lets each wait its turn: by default one waits, and the next cancels it before it starts
+# (docs.github.com, workflow syntax, `concurrency`, read 2026-12-26).
 concurrency:
   group: collect-${{ inputs.client_ref != '' && inputs.client_ref || github.run_id }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

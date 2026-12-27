@@ -10,7 +10,7 @@
 
 import { UNSPACED_CHARACTER, CHARS_PER_WORD } from './similarity.mjs';
 import { unescapePrinted } from './render.mjs';
-import { unlink } from './finding.mjs';
+import { mapStruck, unlink } from './finding.mjs';
 
 /** A quote shorter than this proves almost nothing: "free plan" occurs on every pricing page. */
 export const MIN_QUOTE_WORDS = 3;
@@ -146,8 +146,10 @@ export function normalizeForMatch(text) {
 
 // Where a word may end and the next begin with nothing between them in the compared text (`ComparedText`): at a zero-width
 // space of the page's, a mark the comparison drops - a link's or an image's syntax, emphasis, a backtick, a backslash - a long
-// dash it folds to a hyphen, and a symbol it spells out, a footnote's superscript or a trademark sign. Each holds a U+200B until
-// every step is done; a format character changes none of them, the lower case of a final sigma included.
+// dash it folds to a hyphen, a symbol it spells out, a footnote's superscript or a trademark sign, and before a capital that a small
+// letter stands against: a converter writes a term and its definition so, and JSON a line end, the n of its `\n` against the next
+// sentence, whose copy was refused as inside a longer word (the phase-2 review of the reader, 2026-12-26, F6). Each holds a U+200B
+// until every step is done; a format character changes none of them, the lower case of a final sigma included.
 const SEAM = String.fromCharCode(0x200b);
 
 /** `normalizeForMatch`'s text, its seams in it. */
@@ -175,6 +177,8 @@ function seamed(text) {
     // excerpt cut inside a pair is found as before (the re-review of 74647cc's A3), and no half meets
     // another. A well-formed pair is one character here (the `u` flag), so none is cut.
     .replace(/\p{Cs}/gu, '')
+    // A symbol's digit is no digit of the number beside it: "$101" was found in `$10¹` (that review, F23).
+    .replace(/(?=\p{No})(?<=\p{Nd}\p{Cf}*)|(?<=\p{No})(?=\p{Cf}*\p{Nd})/gu, ' ')
     .replace(/[\p{No}\p{So}](?!\p{M})/gu, (c) => SEAM + c + SEAM)
     .normalize('NFKC')
     // Unicode's format characters (General_Category=Cf): the soft hyphen a PDF extractor
@@ -192,6 +196,7 @@ function seamed(text) {
     // Dropping them can only shorten what is searched for, on BOTH sides, so it cannot make
     // an invented passage match: an invention differs in characters somebody can see.
     .replace(/\p{Cf}/gu, (c) => (c === SEAM ? c : '')), (label) => SEAM + label + SEAM)
+    .replace(/(?<=\p{Ll})(?=\p{Lu})/gu, SEAM)
     .replace(/[‘’‚‛′]/g, "'")
     .replace(/[“”„‟″]/g, '"')
     .replace(/[‐‑]/g, '-')
@@ -254,19 +259,20 @@ export function quoteTooManyFragments(anchor) {
  * A capture's text as `anchorFound` compares it, normalized once, with the places a quote cannot begin or end at:
  * `inside[p]` is 1 where a cut before the character at `p` parts a word or a number. A plain search of the text found
  * "supported on Windows 11" in "unsupported on Windows 11" and "$10" in "$100", so a quote could say the opposite of its page
- * and pass as checked (Fable's review, 2026-12-24, F-33). A word is a run of letters, marks and digits, with the hyphens
- * inside it - "commercial use" is not in "non-commercial use" - and its apostrophe, but not for a quote that begins after one
+ * and pass as checked (Fable's review, 2026-12-24, F-33). A word is a run of letters, marks and digits, with a hyphen between a
+ * letter and what follows it - "commercial use" is not in "non-commercial use", nor "2xx" in "Non-2xx" (the phase-2 review of the
+ * reader, 2026-12-26, F22), while "10 requests" is in "5-10 requests" - and its apostrophe, but not for a quote that begins after one
  * (`l'offre`); a number holds the points and commas between its digits. Nothing is inside a word at a seam (`SEAM`), nor
- * beside a character of a script that puts no space between its words. `unstruck` is the same for the text without what it
- * strikes through, or null where it strikes nothing.
+ * beside a character of a script that puts no space between its words. `unstruck` is the same for the text with a space for each
+ * span it strikes through (`mapStruck`), or null where it strikes nothing.
  */
 class ComparedText {
-  constructor(body, left = withoutStruck(body)) {
+  constructor(body, left = mapStruck(body, () => ' ')) {
     const cut = seamed(body);
     const text = cut.replaceAll(SEAM, '');
     const inside = new Uint8Array(text.length + 1);
     for (const { 0: run, index: at } of text.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) inside.fill(1, at + 1, at + run.length);
-    for (const { 0: joint, index: at } of text.matchAll(/(?<=[\p{L}\p{M}])[-'](?=\p{L})|(?<=\p{Nd})[.,](?=\p{Nd})/gu)) {
+    for (const { 0: joint, index: at } of text.matchAll(/(?<=[\p{L}\p{M}])(?:-(?=[\p{L}\p{N}])|'(?=\p{L}))|(?<=\p{Nd})[.,](?=\p{Nd})/gu)) {
       inside.fill(1, at, at + (joint === "'" ? 1 : 2));
     }
     for (const { 0: sign, index: at } of text.matchAll(UNSPACED_CHARACTER)) inside[at] = inside[at + sign.length] = 0;
@@ -275,29 +281,6 @@ class ComparedText {
     this.inside = inside;
     this.unstruck = left === null ? null : new ComparedText(left, null);
   }
-}
-
-/**
- * `body` with each span it strikes through, `~~like this~~` as the converters write a page's struck-through text, read as a
- * space; null when it holds none. A `~~` that no space comes before ends the span the nearest open one began, and one that no
- * space follows begins one; none crosses a blank line. A single `~` is a page's "about" or its range (`10~20`), not a mark.
- */
-function withoutStruck(body) {
-  const s = String(body ?? '');
-  const spans = [];
-  let open = [];
-  for (const { 0: mark, index: at } of s.matchAll(/(?<!~)~~(?!~)|\n[ \t\r]*\n/g)) {
-    if (mark !== '~~') open = [];
-    else if (open.length && /\S/.test(s[at - 1])) {
-      const start = open.pop();
-      while (spans.length && spans[spans.length - 1].start > start) spans.pop();   // spans inside this one
-      spans.push({ start, end: at + 2 });
-    } else if (/\S/.test(s[at + 2] ?? ' ')) open.push(at);
-  }
-  if (!spans.length) return null;
-  let from = 0;
-  const kept = spans.map(({ start, end }) => { const text = s.slice(from, start); from = end; return text; });
-  return [...kept, s.slice(from)].join(' ');
 }
 
 /**
@@ -335,6 +318,9 @@ export function comparedCaptures(read) {
   };
 }
 
+/** Whether two captures (`comparedCaptures`) hold the same text as quotes are compared with it, whatever day each was fetched. */
+export const sameText = (compared, a, b) => compared.readable(a) && compared.readable(b) && compared.of(a).text === compared.of(b).text;
+
 /**
  * How a quote stands in a capture (`comparedCaptures(...).of(file)`): `found`; `struck`, found in text the page strikes
  * through and nowhere else, so in words the page took back (Fable's review, 2026-12-24, F-60); `cut`, its words there only
@@ -344,6 +330,41 @@ export function quotePlace({ fragments }, capture) {
   if (!anchorFound(fragments, capture)) return anchorFound(fragments, capture, { whole: false }) ? 'cut' : 'missing';
   if (!capture.unstruck || fragments.some((f) => f.includes('~~'))) return 'found';
   return anchorFound(fragments, capture.unstruck) ? 'found' : 'struck';
+}
+
+/** How long a text V8 looks for in time in proportion to the other: it skips ahead by the last 250 characters of what it looks for. */
+const SKIPS_BY = 250;
+
+/**
+ * Every place `part` stands in `text`, in order, in time in proportion to the two whatever repeats itself (Knuth, Morris and
+ * Pratt's). `indexOf` takes the product of the two lengths over such text where `part` is longer than `SKIPS_BY`: 18 s for a
+ * quote of 32 KB over a capture of 512, so a package of a few KB held the gate and the validator (found beside the phase-2 review
+ * of the collection, 2026-12-26, F5; ADR-0217, amended). Shorter, it is far faster than this.
+ */
+export function* placesOf(text, part) {
+  const back = new Int32Array(part.length + 1);
+  back[0] = -1;
+  for (let i = 0, k = -1; i < part.length;) {
+    while (k >= 0 && part.charCodeAt(i) !== part.charCodeAt(k)) k = back[k];
+    i += 1;
+    k += 1;
+    back[i] = k;
+  }
+  for (let i = 0, k = 0; i < text.length; i += 1) {
+    while (k >= 0 && (k === part.length || text.charCodeAt(i) !== part.charCodeAt(k))) k = back[k];
+    k += 1;
+    if (k === part.length) yield i + 1 - k;
+  }
+}
+
+/** The first index of `list`, in ascending order, whose number is not below `from`; its length where every one is. */
+function firstNotBelow(list, from) {
+  let lo = 0;
+  for (let hi = list.length; lo < hi;) {
+    const mid = (lo + hi) >>> 1;
+    if (list[mid] < from) lo = mid + 1; else hi = mid;
+  }
+  return lo;
 }
 
 /**
@@ -386,14 +407,32 @@ export function anchorFound(fragments, body, { maxGap = MAX_QUOTE_GAP, maxFragme
   if (!(fragments.length <= maxFragments)) return false;
   // A capture the call has compared already (`comparedCaptures`) is not normalized again.
   const { text: haystack, inside } = body instanceof ComparedText ? body : new ComparedText(body);
+  const cuts = (at, needle) => whole && (inside[at] || inside[at + needle.length]);
+  // Each fragment's occurrences, as the set pass needs them, and as one longer than `SKIPS_BY` is found at all.
+  const listed = new Map();
   // The next occurrence that begins and ends at a word's edge. From one that begins inside a word the search goes on at that
   // word's end, so a long run is passed over once and not searched from each of its characters.
   const next = (needle, from) => {
+    if (needle.length > SKIPS_BY) {
+      const at = occurrences(needle);
+      return at[firstNotBelow(at, from)] ?? -1;
+    }
     let at = haystack.indexOf(needle, from);
-    while (whole && at >= 0 && (inside[at] || inside[at + needle.length])) {
+    while (at >= 0 && cuts(at, needle)) {
       at += 1;
       while (inside[at]) at += 1;
       at = haystack.indexOf(needle, at);
+    }
+    return at;
+  };
+  const occurrences = (needle) => {
+    let at = listed.get(needle);
+    if (!at) {
+      const found = [];
+      if (needle.length > SKIPS_BY) for (const k of placesOf(haystack, needle)) { if (!cuts(k, needle)) found.push(k); }
+      else for (let k = next(needle, 0); k >= 0; k = next(needle, k + 1)) found.push(k);
+      at = Int32Array.from(found);
+      listed.set(needle, at);
     }
     return at;
   };
@@ -411,28 +450,13 @@ export function anchorFound(fragments, body, { maxGap = MAX_QUOTE_GAP, maxFragme
   }
   if (leftmost) return true;
   // Ascending, because occurrences are: the nearest end before an occurrence only moves forward.
-  const listed = new Map();
-  const occurrences = (needle) => {
-    let at = listed.get(needle);
-    if (!at) {
-      const found = [];
-      for (let k = next(needle, 0); k >= 0; k = next(needle, k + 1)) found.push(k);
-      at = Int32Array.from(found);
-      listed.set(needle, at);
-    }
-    return at;
-  };
   let ends = occurrences(parts[0]).map((at) => at + parts[0].length);
   for (let i = 1; i < parts.length && ends.length; i += 1) {
     const at = occurrences(parts[i]);
     const length = parts[i].length;
     const reach = ends[ends.length - 1] + maxGap;
     // From the first occurrence at or after the first end: none before it follows an end.
-    let k = 0;
-    for (let hi = at.length; k < hi;) {
-      const mid = (k + hi) >>> 1;
-      if (at[mid] < ends[0]) k = mid + 1; else hi = mid;
-    }
+    let k = firstNotBelow(at, ends[0]);
     const reached = new Int32Array(at.length - k);
     let n = 0;
     let e = 0;

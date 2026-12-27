@@ -22,7 +22,7 @@ if (flags.help) {
   node fetchproof/bin/brief.mjs [--force] [--state]
 
   --state   report the brief's state (template | legacy | draft | authored) beside the
-            gate's verdict, and each judged section (answered | still TODO | empty), and exit
+            gate's verdict, and each judged section (answered | still TODO | empty | hidden), and exit
   --force   overwrite a draft or authored brief (the old one is kept as BRIEF.md.bak-<date>)
 
 Writing the brief is part of phase 1 and is not optional: a passing gate with no handoff
@@ -52,7 +52,7 @@ function gateReading() {
 }
 
 /** How `--state` names a judged section's `status` (ADR-0208). */
-const SECTION_WORDS = { answered: 'answered', todo: 'still TODO', empty: 'empty' };
+const SECTION_WORDS = { answered: 'answered', todo: 'still TODO', empty: 'empty', hidden: 'hidden' };
 
 if (flags.state) {
   const gate = gateReading();
@@ -60,7 +60,11 @@ if (flags.state) {
   const state = briefState(text);
   process.stdout.write(`${PATHS.brief}: ${state} (${gate.label})\n`);
   const sections = JUDGED_SECTIONS.map((key) => judgedSection(text, key));
-  for (const section of sections) process.stdout.write(`  ${section.key.padEnd(16)}${SECTION_WORDS[section.status]}\n`);
+  for (const section of sections) process.stdout.write(`  ${section.key.padEnd(16)}${SECTION_WORDS[section.status]}${section.hiddenFrom ? ` from line ${section.hiddenFrom} on` : ''}\n`);
+  if (sections.some((section) => section.hiddenFrom)) {
+    process.stdout.write('\nA hidden section is in the file, and GitHub shows none of it: it stands in the code block, the comment or the tag that\n'
+      + 'the line named opens. End that above the section\'s heading, or take the text out of it.\n');
+  }
   if (state === 'draft' && sections.some((section) => section.status === 'empty')) {
     process.stdout.write('\nAn empty section holds nothing the reviewer wrote - only the drafter\'s prompt, or nothing at all.\n'
       + 'Deleting the TODO marker does not answer it: write the answer under its heading.\n');

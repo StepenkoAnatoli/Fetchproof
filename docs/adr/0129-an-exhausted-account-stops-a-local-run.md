@@ -2,8 +2,8 @@
 
 Date: 2026-10-02
 Status: accepted. Supersedes the default of ADR-0086; its detection, switch and reporting stand.
-Amended 2026-12-23 and 2026-12-24, below (what a second run pays for again; the run that does what is
-left; what is left; a question refused for its text), by ADR-0295 (who searches after the switch) and by ADR-0299
+Amended 2026-12-23, 2026-12-24 and 2026-12-26, below (what a second run pays for again; the run that does what is
+left; what is left; a question refused for its text; the provider that was asked says that it ran dry), by ADR-0295 (who searches after the switch) and by ADR-0299
 (the printed plan marks a page a search found).
 
 ## Context
@@ -162,3 +162,25 @@ Rejected:
   a shim cannot take depends on the machine: one plan would run on Linux and be refused on Windows.
 - **Rewriting the question.** Without its quotes or its dash it asks something else; that is for whoever wrote
   the plan.
+
+## Amendment, 2026-12-26 - the provider that was asked says that it ran dry
+
+Detection asked the transport that fetches alone. With the searches on another account, SerpAPI's or the Firecrawl CLI's beside a
+free fetch route, an empty account stopped nothing: a run asked it every question and exited 0, and auto-collect failed every
+request in the queue for good (the phase-2 review of the collection, 2026-12-26, F3).
+
+One rule serves a local run, auto-collect and phase 0 now (`ranDry` in `lib/credits.mjs`, over each adapter's own
+`creditsExhausted`):
+
+- A provider that said it ran dry is not asked again in that run.
+- Where another provider answers the question, as in a merge of two, the run goes on.
+- Where none does, the run stops as decided above, under the name of the account that ran dry; auto-collect pauses, and Resume
+  goes on with the same request. Phase 0 drafts its map from what it has, and names the failure.
+- Under `--fallback` the run goes on without those searches: the fallback stands in for the transport that fetches, not for
+  another search provider. What a stopped run prints says which of the two it is, and names a free search provider.
+
+SerpAPI answers 429 for an empty account and for its hourly limit alike, and tells them apart by a sentence
+(serpapi.com/api-status-and-error-codes, read 2026-12-26).
+
+Rejected: **asking `http-keyless` in the place of an empty search account.** Which provider searches is the operator's choice, as
+the transport is.

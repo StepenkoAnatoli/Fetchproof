@@ -274,6 +274,24 @@ test('the CLI is read-only and its exit codes distinguish the cases', () => {
   } finally { cleanup(root); }
 });
 
+// The phase-2 review of the reader, 2026-12-26, F8: a contract that is there and was not read "was not here", and the step was to cd into
+// the folder the command stood in.
+test('a contract that is there and is not read is named with what ends it, and one that is not there as before', () => {
+  const root = fixture();
+  const contract = path.join(root, 'research', 'DISCOVERY.md');
+  const text = fs.readFileSync(contract, 'utf8');
+  const says = (args) => { const r = spawnSync(process.execPath, [CLI, ...args], { cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true }); return [r.status, r.stderr]; };
+  for (const [damage, words] of [
+    [(file) => fs.writeFileSync(file, Buffer.from(`\uFEFF${text}`, 'utf16le')), 'is saved as UTF-16, and the kit reads UTF-8, so it was not read; save it as UTF-8\n'],
+    [(file) => { fs.rmSync(file); fs.mkdirSync(file); }, 'is a directory, where the kit reads and writes a file. Nothing was written to it; move it out of the way - putting back the file it replaced, if it replaced one - then run again.\n'],
+  ]) {
+    damage(contract);
+    assert.deepEqual(says(words.startsWith('is saved') ? ['--unknown', 'U-1'] : ['--all']), [2, `research/DISCOVERY.md ${words}`]);
+  }
+  fs.rmSync(contract, { recursive: true });
+  assert.match(says(['--all'])[1], /^no research\/DISCOVERY\.md here\. cwd: /);
+});
+
 // Found 2026-09-29 (break-test report, F3): on a contract with no unknowns yet, --all exited
 // 2 with "name an unknown: --unknown U-5, or --all" - asking for the flag it was given.
 test('--all on a contract with no unknowns says so, and is not a usage error', () => {

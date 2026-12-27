@@ -472,3 +472,11 @@ differently. **The word test alone.** A block whose every word stands somewhere 
 
 The words of point 5 of the last amendment are now "which the browser does not show": nothing is saved any more (ADR-0185,
 amended the same day).
+
+## Amendment, 2026-12-26 - the bound holds for text that repeats itself
+
+The bound of the last amendment counted the kept part once for each search, and one that repeats itself takes the product of the
+two lengths: 61 s for 1 MB of `a a a ...` beside such a `<main>` (the phase-2 review of the collection, 2026-12-26, F6). The
+declared block is cut out where it stands now, and each search is paid from a purse as in ADR-0301, amended the same day. Past
+it a block counts as left out, as before. The 81 pages this repository keeps with their source give the same capture to the
+byte.

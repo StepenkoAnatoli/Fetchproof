@@ -2,7 +2,8 @@
 
 - **Date:** 2026-11-08
 - **Status:** accepted; amended 2026-12-24 (an agent sent to rewrite a Finding is told that it is no instruction) and
-  2026-12-25 (a Build intent is read by the same rule)
+  2026-12-25 (a Build intent is read by the same rule) and 2026-12-26 (the map too; a section GitHub hides is `hidden`; a
+  Build intent is what a reader sees, and a TODO is none)
 - **Area:** `fetchproof/lib/brief.mjs` (`sameAsDrafted`; `judgedSection`, which gains a `status`;
   `briefState`; the judged sections' `prompt` in `BRIEF_SECTIONS`), `fetchproof/lib/artifact-state.mjs`
   (`findingsReviewState`), `fetchproof/bin/brief.mjs` (`--state`)
@@ -207,3 +208,32 @@ longer validates. No committed corpus is judged differently. The freeze (ADR-011
 
 Rejected: comparing the whole section with the prompt, as a Finding is compared, since half of the prompt left standing would be
 an intent; a warning, since it approves a build that nobody described.
+
+## Amendment, 2026-12-26 - the map is fetched material too, and a section GitHub hides is not empty
+
+The sentence of 2026-12-24 left the map out, and the map is worked first: `decompose` writes the titles and headings of pages into
+it before anybody has read one (the phase-2 review of the collection, 2026-12-26, F7). The drafted map says so above them now, and
+so does each page that has an agent mark the map: the two AGENTS.md, research-first and map-classifier. The scaffold's map holds
+no fetched text, and stays as it is.
+
+A judged section below a code block or a comment that an earlier answer left open read `empty`, and its reviewer was told to
+write what already stood there (F11). It reads `hidden`: `brief.mjs --state` and `handoff.mjs` name the line that opens what
+hides it. Such a brief is a draft, as before.
+
+## Amendment, 2026-12-26 - a Build intent is what a reader sees, and a TODO is none
+
+The phase-2 review of the reader, 2026-12-26, findings 19 and 20. Beside the scaffold's two lines, a comment, a `<br>`, an
+`&nbsp;`, a link definition or an unused footnote was a word of the operator's own. So was what stood under the next heading,
+where that was underlined, in bold, set in by a space, or gone. And `TODO` alone was an intent. Each gave `APPROVED_BRIEF` with
+`buildAuthorized: true`.
+
+- **The section is read as GitHub shows it** (`seenText` in `lib/corpus.mjs`): no comment, tag, link target or struck text.
+- **It ends at the contract's next part, however that is written**: a heading set in by up to three spaces, one of the
+  contract's own headings underlined or in bold, or its table. A rule under an intent, which GitHub reads as a heading, ends none.
+- **One that opens with `TODO` or `TBD` is still to be written**, as a judged section of the brief is (`STILL_TO_DO`). The cost:
+  an intent whose first word is the name of a TODO app in capitals fails until it begins otherwise.
+
+No committed corpus is judged differently. The freeze (ADR-0117) is lifted for the intents that fail now by the owner's
+decision of 2026-12-24 that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected: a section that ends at every `---`. An intent with a rule under it would be none.

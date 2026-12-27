@@ -156,12 +156,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('auto-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    // An empty field is its default, which it shows: read as the number it holds, it was 0, and 0 paid searches a day refused every
+    // queued request that has one (the phase-2 review of the collection, 2026-12-26, F13).
+    const number = (id) => Number($(id).value || $(id).placeholder);
     const settings = {
       mode: $('auto-mode').value,
-      perRequestPages: Number($('auto-per').value),
-      dailyPages: Number($('auto-daily').value),
-      ...($('auto-searches').disabled ? {} : { dailySearches: Number($('auto-searches').value) }),
-      intervalMinutes: Number($('auto-every').value),
+      perRequestPages: number('auto-per'),
+      dailyPages: number('auto-daily'),
+      ...($('auto-searches').disabled ? {} : { dailySearches: number('auto-searches') }),
+      intervalMinutes: number('auto-every'),
       topicsFolder: $('auto-topics').value,
     };
     try { renderRequests(await call('/api/autocollect', { settings })); banner(''); } catch (err) { banner(err.message); }

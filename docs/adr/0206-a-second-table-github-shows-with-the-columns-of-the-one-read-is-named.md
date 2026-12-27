@@ -1,6 +1,6 @@
 # ADR-0206 — A second table GitHub shows with the columns of the one read is named, and no row is written beside it
 
-- **Date:** 2026-11-08 (amended 2026-11-10 and 2026-12-24, below)
+- **Date:** 2026-11-08 (amended 2026-11-10, 2026-12-24 and 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`readTable` behind `parseTable`, the `rows` of `hiddenLines`'
   `tables`, `writeCheck` behind `tableHidden`, `tableHiddenError`, the stray-row scan)
@@ -193,3 +193,18 @@ Rejected:
 - **Any table that holds such an id anywhere.** A table of notes that cites U-1 is not a contract.
 - **Any table with such an id in its first column.** Decisions keyed by U-1 are an ordinary thing to write in the contract's
   file, and would have failed a healthy project.
+
+## Amendment, 2026-12-26 - an id stands in the ID column, and at the start of a cell
+
+The phase-2 review of the reader, 2026-12-26, findings 3, 5 and 21, on how the amendment above reads the two tables.
+
+- **The ids of the table read are those of its ID column**, wherever that stands. They were taken from its first column. In an
+  evidence table that begins with Retrieved, a table of notes on its own rows was refused as holding ids it lacks; in a map that
+  begins with Status, a GAP row in a second table passed.
+- **The first cell of another table holds the id it begins with**, past tags and marks. `U-02 (new)`, `U-02:` and `<b>U-02</b>`
+  are U-02 to a reader, and hid an OPEN row. A cell that names an id further on still holds none.
+- **A header is read in any letter case.** Under `| id | retrieved | ...` the table was found and none of its rows was read, so
+  the gate failed it, and a collection wrote each row a second time.
+
+No verdict of the 45 corpora moves. The freeze (ADR-0117) is lifted for the rows that are named now by the owner's decision
+of 2026-12-24 that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).

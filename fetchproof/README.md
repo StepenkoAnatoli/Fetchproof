@@ -208,6 +208,10 @@ panel then:
 4. runs the same `research.mjs`, then preflight;
 5. commits the corpus with its ledger, plus `<id>.result.json` beside the request, and pushes.
 
+Results go to the branch the requests come by. While one could not get there - commits of yours wait
+to be pushed, a result conflicts with the builder's push, `git push` goes elsewhere - the panel says
+BLOCKED with the step, and collects nothing.
+
 In Off, **Check now** pulls and lists the requests, and collects nothing. The machine keeps the mode you
 save, for whatever project a panel shows, and a panel that starts in Automatic says so (ADR-0148).
 
@@ -524,7 +528,8 @@ When Firecrawl's credits run out mid-run, a local run stops, reports what is lef
 fetches the rest through `browser` when a browser is installed, else `http-keyless`, each
 capture's ledger entry naming the transport that fetched it
 (ADR-0086). The searches Firecrawl would have answered go to `http-keyless`, since `browser` does
-not search (ADR-0295); SerpAPI and SearXNG are asked as before. Either way it names the command for
+not search (ADR-0295); SerpAPI and SearXNG are asked as before. A search account that runs dry stops
+the run too, unless another provider answered (ADR-0129). Either way it names the command for
 what is left. The unattended collectors pass `--fallback`. Tavily is not a fallback: its terms
 reserve training on what is sent (C-6, re-checked 2026-09-28). A Firecrawl scrape is a live fetch: the adapter passes `--max-age 0`, because the vendor otherwise answers from a copy up to two days old; a cached answer, if one is sent anyway, is recorded in the capture's front matter and the ledger entry as `cacheState` and `cachedAt` (ADR-0139). Beside each capture the collector keeps the text it was converted from, `<capture>.source.html`, named and hashed in the same ledger entry (ADR-0140), so a conversion can be checked or redone later; it is never cited or graded itself.
 
@@ -641,7 +646,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3471 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3499 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole
@@ -659,8 +664,8 @@ reported as `UNSUP` too (`NO-LIVE-KEY`): the runner removes the vendor keys - by
 Windows reads it, in any letter case - and gives the run a scratch home (ADR-0123), so that test
 cannot run under it (ADR-0247).
 
-A full pass therefore needs a Chromium or Chrome at its usual install path, or named by
-`FETCHPROOF_BROWSER` (`PATH` is not searched); the hosted CI images carry one, and a
+A full pass therefore needs a Chromium or Chrome at its usual install path, or named in
+full by `FETCHPROOF_BROWSER` (`PATH` is not searched); the hosted CI images carry one, and a
 runner image that dropped it would block CI rather than pass without those tests. For a
 local run on a machine without one of them - most often Python, or Chromium - set
 `FETCHPROOF_ALLOW_UNSUP=1`: a run whose only blockers are unsupported tests then exits 0,

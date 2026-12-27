@@ -5,6 +5,59 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: a run that fetched nothing no longer brings back a page you left out, nor ends an approval; a brief under headings of
+  your own is kept when it is drafted over; the kit writes no character that it then refuses; and a quote, an id and a Build
+  intent are read as GitHub shows them** (the phase-2 review of the reader, 2026-12-26; ADR-0026, ADR-0087, ADR-0148, ADR-0186,
+  ADR-0193, ADR-0206, ADR-0208, ADR-0240, ADR-0244, ADR-0252 and ADR-0302 amended).
+  - **What passed and can fail now:** a Build intent that opens with `TODO` or `TBD`, or that shows nothing on GitHub beside the
+    scaffold's words; an id, a step or a reason that is struck through or stands in a comment; an OPEN row in a second table whose
+    first cell holds more than its id, `U-02 (new)`; and a quote whose first word is only the end of a longer one, the `2xx` of
+    "Non-2xx", or whose number is one the page does not hold, "$101" for `$10¹`.
+  - **What failed and passes now:** a sentence copied from a place where the page has no space before it; a table whose header is in
+    small letters, and one whose ID column is not the first, beside notes on its rows; an old citation that you struck out beside
+    the new one; and a refresh that found the page unchanged, once you delete the row it added.
+  - To leave a page out, delete its row and name its capture below the table. No run writes the row again, and none where the
+    brief was answered without the page. A run that fetched nothing had put an approved project in review again, and where no check
+    could read the table's header it had written every row twice.
+  - A refresh keeps the Type and the words that you wrote in a page's row of `SOURCES.md`.
+  - `brief.mjs` keeps every brief that is not the scaffold's own as `BRIEF.md.bak-<date>`. One written under other headings, or in
+    bold lines, had been drafted over without a copy.
+  - A file that holds a NUL character is named so, with the step that ends it: saving it as UTF-8 changes nothing. The kit no
+    longer writes one that a page, a search or a request brings. `prior.mjs --file` refuses a file that PowerShell saved as
+    UTF-16; it had been registered damaged for good. If your brief quotes such a prior, remove the NULs from the brief: drafting
+    it again no longer brings them back.
+  - A builder's request may begin with a UTF-8 mark, and one that is not UTF-8 text is refused with the step. One whose contract or
+    plan another program holds waits, with nothing of it written. One for a page that is planned already keeps its row however
+    often it is sent. A new row takes no id that the project names, and none is written into a contract whose rows stand below no
+    header: the gate had passed over an OPEN one.
+  - A draft keeps what the page strikes through struck, and its `~`: `10~20` had been drafted as 1020.
+  - `doctor --fix-arity` writes nothing to a ledger it does not repair, and `decompose.mjs` refuses a read-only map before it pays
+    for a search. The findings for a row that an editor wrapped, for a citation of a page that changed, and `evidence-context` over a
+    contract it cannot read, name a step that ends them. Eighteen tests more, offline.
+- **Fixed: the kit runs no program that stands in a project; a collected result reaches its builder, or the collector stops and
+  says why; an empty search account pauses the queue; and no page or package holds the kit up by repeating itself** (the
+  phase-2 review of the collection, 2026-12-26, F1 to F19, and GPT's review, 2026-12-25, 2/F2; ADR-0309 is new; ADR-0129,
+  ADR-0148, ADR-0173, ADR-0208, ADR-0211, ADR-0217, ADR-0274, ADR-0289, ADR-0300, ADR-0301 and ADR-0304 amended). **On Windows a
+  `git.exe` or a `node.cmd` committed to a project ran in place of the real one there, with your keys in its environment:
+  update every machine the kit runs on.**
+  - The kit looks for git, node, the Firecrawl CLI and a shell in the folders PATH names in full, and nowhere else. Name a browser
+    by its full path, in `browserPath` or `FETCHPROOF_BROWSER`.
+  - A push of the builder's while his request was collected kept that result, and every later one, from leaving. It is put on
+    top of his push now. Where git cannot do that, where commits of your own wait to be pushed, or where `git push` goes to
+    another place than the requests come from, the panel says BLOCKED with the step, and collects and pays for nothing until then.
+    In Off, a result its builder has not got says so.
+  - With the searches on an account that had run dry, every queued request was failed for good. The queue pauses, and Resume goes on
+    with them. A run in a terminal stops there and exits 2. Such searches no longer count toward the day's limit, phase 0's too.
+  - A table of many rows with a dash in them, a long heading, a page or a package of repeated text, a long quote over such a page,
+    and a long line of unfinished tags held the collector, the gate, the validator or the panel for minutes or more. Each takes
+    time in proportion to its length now.
+  - An empty number field in the panel keeps its default; it was saved as 0. A topic request that collected nothing says to
+    send a new id. An address given as a list is refused; it broke `plan.json`. A judged section of the brief that GitHub does not
+    show is called hidden, with the line that hides it, not empty.
+  - A third dispatch with one `client_ref`, or of the live workflow, waits its turn; it cancelled the second. The Firecrawl
+    CLI's `No results found.` is an empty search, not a failed one. A drafted map says that the titles in it are fetched text,
+    never instructions. Site-local IPv6 addresses count as this machine's network. A package whose folder entry carries bytes
+    fails. Ten tests more, offline.
 - **Fixed: an install finds the hooks folder it replaces wherever git's config names it, and stops before it changes anything
   where it could not write a file back whole; a hook of your own beside the edit gate is left; `editGate.approve` covers a file
   only where its own project was judged; and a capture swapped for a link is blocked** (the phase-2 review of the gates, the

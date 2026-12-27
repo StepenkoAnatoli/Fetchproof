@@ -110,13 +110,18 @@ test('an EVIDENCE.md that did not travel is named: absent, or holding no evidenc
   assert.equal(report.didNotTravel, true);
   assert.match(report.remedy, /Something did not travel/);
 
-  const garbled = makePassingProject();
-  writeText(resolve(garbled, PATHS.evidence), '\u0000\u0001\u0002 not a table\n');
-  report = verifyHandoff(garbled);
-  assert.ok(names(report).includes('handoff-evidence-unparsed'), names(report).join(', '));
-  assert.ok(report.findings.some((f) => f.detail.startsWith(`${PATHS.evidence} is not UTF-8 text at line 1, and the kit reads UTF-8, so it was not read`)
-    && f.detail.endsWith('; save it as UTF-8')), JSON.stringify(report.findings));
-  assert.match(report.remedy, /Something did not travel/);
+  // A NUL is named as what it is, bytes that are not UTF-8 by the encoding: each with the step that ends it (the phase-2 review of the reader, 2026-12-26, F4).
+  for (const [bytes, said, step] of [
+    [Buffer.from('\u0000\u0001\u0002 not a table\n'), 'holds a NUL character at line 1, which no text has, so it was not read', '; remove every NUL from it'],
+    [Buffer.from([0xff, 0x80, 0x20, 0x6e, 0x6f, 0x0a]), 'is not UTF-8 text at line 1, and the kit reads UTF-8, so it was not read', '; save it as UTF-8'],
+  ]) {
+    const garbled = makePassingProject();
+    fs.writeFileSync(resolve(garbled, PATHS.evidence), bytes);
+    report = verifyHandoff(garbled);
+    assert.ok(names(report).includes('handoff-evidence-unparsed'), names(report).join(', '));
+    assert.ok(report.findings.some((f) => f.detail.startsWith(`${PATHS.evidence} ${said}`) && f.detail.endsWith(step)), JSON.stringify(report.findings));
+    assert.match(report.remedy, /Something did not travel/);
+  }
 
   const header = makePassingProject();
   const text = fs.readFileSync(resolve(header, PATHS.evidence), 'utf8');

@@ -89,9 +89,12 @@ test('under an explicit refusal the fetch child skips the early judgment only fo
   // ADR-0155: the literal-address rule is not loopback-specific. The classification is judged
   // in process for every range, and the child's skip is pinned at its source, so the suite
   // sends nothing into a private range, the metadata endpoint or a ULA network.
-  for (const host of ['10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '[fd00::1]', '[fe80::1]']) {
+  // The first and the last of the site-local range, and the addresses beside it (the phase-2 review of the collection, 2026-12-26, F8).
+  const siteLocal = ['[fec0::2]', '[feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]'];
+  for (const host of ['10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '[fd00::1]', '[fe80::1]', ...siteLocal]) {
     assert.match(await httpKeyless.internalTarget(host) ?? '', /is an internal address$/, `${host} was not classified as a literal internal address`);
   }
+  assert.equal(await httpKeyless.internalTarget('[2606:4700::1111]'), null);
   for (const host of ['localhost', 'app.localhost']) {
     assert.match(await httpKeyless.internalTarget(host) ?? '', /is this machine$/, `${host} was not classified as this machine`);
   }

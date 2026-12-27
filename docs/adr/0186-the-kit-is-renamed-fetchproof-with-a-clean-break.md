@@ -1,6 +1,6 @@
 # ADR-0186 - The kit is renamed Fetchproof, with a clean break
 
-- **Date:** 2026-10-20 (amended 2026-12-25, three times, below)
+- **Date:** 2026-10-20 (amended 2026-12-25, three times, and 2026-12-26, below)
 - **Status:** superseded in part by ADR-0189 (item 3's bullet on the received archive's planning documents: they are renamed too, and their `BUNDLE_INDEX.md` digests rewritten once)
 - **Area:** the whole repository: the `fetchproof/` folder (was `research-kit/`), every
   command path, the deployed kit's location, the machine configuration file, the environment
@@ -157,3 +157,12 @@ The phase-2 review of the machine config, 2026-12-25, finding 22, amends the fir
 role, posture and edit gate mode again made a new config that held nothing else of the old one: the evidence policy went from
 strict to pluralist, the transport, the addresses and the page age were unset, and nothing named the old file again. The
 install and doctor name the file and the rename, and give no command.
+
+## Amendment, 2026-12-26 - a brief is kept for any words that are not the scaffold's
+
+The second amendment says that what somebody wrote below the scaffold's marker is kept. That was so only right under one of the
+kit's six headings. A brief under headings of its own, in bold lines or with a paragraph above them was drafted over without a
+word or a copy (the phase-2 review of the reader, 2026-12-26, findings 1 and 9).
+
+Every brief is kept now that is not blank, not a draft nobody edited, and not the scaffold as the kit writes it, under its old
+name or its new one. An older scaffold in other words is kept once for nothing.

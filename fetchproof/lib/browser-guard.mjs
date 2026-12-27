@@ -19,7 +19,7 @@ import net from 'node:net';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import { isInternal, internalAnswer, internalTarget, bareHost } from './http-transport.mjs';
 import { proxyFor, PROXY_ORDER, MAX_PAGE_BYTES } from './runtime.mjs';

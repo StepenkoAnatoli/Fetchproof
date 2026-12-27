@@ -164,12 +164,12 @@ function runWhole(repo, env, flags = []) {
 /**
  * Node's flags that preload a stand-in for `programs`: the runner's spawnSync of one runs `body`, the lines of a function of
  * `exe`, `args` and `options`, and every other program is started as it is. The same on every platform, where an executable
- * standing in for one would be each platform's own.
+ * standing in for one would be each platform's own. A program is known by its name, in whatever folder: the kit gives its full path.
  */
 function answersFor(programs, body) {
   const file = path.join(tempDir('fp-stand-in-'), 'preload.mjs');
-  fs.writeFileSync(file, ["import cp from 'node:child_process';", "import fs from 'node:fs';", "import { syncBuiltinESMExports } from 'node:module';", 'const real = cp.spawnSync;',
-    'cp.spawnSync = (exe, args, options) => {', `  if (!${JSON.stringify(programs)}.includes(exe)) return real(exe, args, options);`, ...body, '};', 'syncBuiltinESMExports();', ''].join(LF));
+  fs.writeFileSync(file, ["import cp from 'node:child_process';", "import fs from 'node:fs';", "import path from 'node:path';", "import { syncBuiltinESMExports } from 'node:module';", 'const real = cp.spawnSync;',
+    'cp.spawnSync = (exe, args, options) => {', `  if (!${JSON.stringify(programs)}.includes(path.parse(exe).name)) return real(exe, args, options);`, ...body, '};', 'syncBuiltinESMExports();', ''].join(LF));
   return ['--import', pathToFileURL(file).href];
 }
 

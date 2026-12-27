@@ -55,3 +55,10 @@ fixes it on the collector, and the refusal text itself said so.
 
 Revisit if the panel gains a way to approve a folder per request, or if a waiting request
 must be surfaced to the builder through Git rather than in the collector's panel.
+
+## Amendment, 2026-12-26 - a topic that collected nothing is asked for under a new id
+
+Decision 3 keeps the refusal of a dated folder that already exists. The result of a topic request that had collected nothing told
+its builder to change it and push it again. That push was refused, or made a second project the day after (the phase-2 review of
+the collection, 2026-12-26, F10). The result and the fact-request skill say now to send it under a new id, and that its searches
+are then asked and paid for again.

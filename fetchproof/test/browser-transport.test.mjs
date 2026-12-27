@@ -871,6 +871,8 @@ test('the browser is found by config, then environment, then the usual install p
   assert.equal(findBrowser({ config: {}, env: { FETCHPROOF_BROWSER: '/env/chrome' }, exists: has }), '/env/chrome');
   assert.equal(findBrowser({ config: {}, env: {}, exists: has, platform: 'linux' }), '/usr/bin/chromium');
   assert.equal(findBrowser({ config: {}, env: {}, exists: () => false, platform: 'linux' }), '');
+  // A name that is no full path was a file of the project a run works in (the phase-2 review of the collection, 2026-12-26, F1).
+  assert.equal(findBrowser({ config: { browserPath: 'chrome' }, env: { FETCHPROOF_BROWSER: 'tools/chrome' }, exists: () => true, platform: 'none' }), '');
 });
 
 test('it is a named transport with the fetch shape, chosen only when asked for', () => {

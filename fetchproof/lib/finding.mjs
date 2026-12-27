@@ -61,6 +61,30 @@ export function unlink(text, put = (label) => label, opener = '[') {
   return out + s.slice(from);
 }
 
+/**
+ * `text` with each span it strikes through, `~~like this~~` as the converters write a page's struck-through text, written as
+ * `put` gives it; null when it holds none. A `~~` that no space comes before ends the span the nearest open one began, and one
+ * that no space follows begins one; none crosses a blank line. A single `~` is a page's "about" or its range (`10~20`), not a
+ * mark.
+ */
+export function mapStruck(text, put) {
+  const s = String(text ?? '');
+  const spans = [];
+  let open = [];
+  for (const { 0: mark, index: at } of s.matchAll(/(?<!~)~~(?!~)|\n[ \t\r]*\n/g)) {
+    if (mark !== '~~') open = [];
+    else if (open.length && /\S/.test(s[at - 1])) {
+      const start = open.pop();
+      while (spans.length && spans[spans.length - 1].start > start) spans.pop();   // spans inside this one
+      spans.push({ start, end: at + 2 });
+    } else if (/\S/.test(s[at + 2] ?? ' ')) open.push(at);
+  }
+  if (!spans.length) return null;
+  let from = 0;
+  const parts = spans.map(({ start, end }) => { const part = s.slice(from, start) + put(s.slice(start, end)); from = end; return part; });
+  return parts.join('') + s.slice(from);
+}
+
 /** A text as the review signals compare it (ADR-0208): its letters, marks and digits in order, lower case. */
 export function letters(text) {
   return unlink(String(text ?? '')
@@ -79,10 +103,18 @@ export function ownLetters(text, prompts) {
   return asked.sort((a, b) => b.length - a.length).reduce((own, sentence) => own.split(sentence).join(''), letters(text));
 }
 
+/**
+ * A bare `TODO` or `TBD` as the first word of what somebody was asked to write - a judged section of the brief, the contract's
+ * Build intent - in upper case (ADR-0014): it is still to be written.
+ */
+export const STILL_TO_DO = /^[^\p{L}\p{N}]*(?:TODO|TBD)(?![\p{L}\p{N}])/u;
+
 function stripMarkdown(line) {
   return unlink(unlink(line, () => ' ', '!['))      // images go, links keep their text
     .replace(/`{1,3}([^`]*)`{1,3}/g, '$1')          // code spans
-    .replace(/[*~]{1,3}/g, '')                       // emphasis
+    // Emphasis. A `~` is the page's word, not an ornament: struck text, "about", a range. Dropped, a sentence the page had
+    // withdrawn was drafted as its claim, and `10~20` as 1020 (the phase-2 review of the reader, 2026-12-26, F25).
+    .replace(/\*{1,3}/g, '')
     // An underscore is emphasis only at a word's edge; inside a word it is the word -
     // `return_run_details` read as "returnrundetails" named a parameter that does not exist,
     // and a quote copied from that draft could never be found in the capture (2026-10-02).
@@ -114,6 +146,7 @@ export function sentences(text) {
     current += ch;
     if (ch !== '.' && ch !== '!' && ch !== '?') continue;
     const before = source.slice(Math.max(0, i - 4), i + 1);
+    if (source.startsWith('~~', i + 1)) { current += '~~'; i += 2; }   // the end of a struck sentence
     const after = source.slice(i + 1, i + 3);
     if (/\b(e\.g|i\.e|etc|vs|no|fig|approx|inc|ltd)\.$/i.test(before)) continue;
     if (/\d\.$/.test(before) && /^\s*\d/.test(after)) continue; // 1.5, v2.1
@@ -125,25 +158,30 @@ export function sentences(text) {
   return out.filter(Boolean);
 }
 
-/** A markdown table's first data row, rendered as prose. Pricing pages are tables. */
+const isTableLine = (line) => line.trim().startsWith('|');
+
+/** Whether `line` is a table's separator, to its end: a row that opens with a dash or an empty cell is a row. */
+const isSeparator = (line) => /^[\s:|-]+$/.test(line) && line.includes('-') && line.indexOf('|', 1) > 0;
+
+/**
+ * The first data row, rendered as prose, of the markdown table whose header stands at `index`, or null, and the line its rows
+ * end at: `{ row, end }`. Pricing pages are tables. Each row is read once, by its own cells: a page of rows that open with a
+ * dash, each taken for a separator, read the rest of the table from every one of them, and held the collector for minutes with
+ * the page paid for (the phase-2 review of the collection, 2026-12-26, F4).
+ */
 function fromTable(lines, index) {
-  const header = lines[index];
-  if (!header.trim().startsWith('|')) return null;
-  const sep = lines[index + 1] ?? '';
-  if (!/^\|?[\s:|-]+\|/.test(sep) || !sep.includes('-')) return null;
   const cells = (row) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => stripMarkdown(c));
-  const head = cells(header);
-  for (let i = index + 2; i < lines.length; i += 1) {
-    const row = lines[i];
-    if (!row.trim().startsWith('|')) break;
-    const values = cells(row);
-    if (values.every((v) => !v)) continue;
-    const pairs = head
-      .map((name, at) => (name && values[at] ? `${name}: ${values[at]}` : ''))
+  const head = cells(lines[index]);
+  let row = null;
+  let end = index + 2;
+  for (; end < lines.length && isTableLine(lines[end]); end += 1) {
+    if (row !== null) continue;
+    const pairs = cells(lines[end]).slice(0, head.length)
+      .map((value, at) => (head[at] && value ? `${head[at]}: ${value}` : ''))
       .filter(Boolean);
-    if (pairs.length >= 2) return pairs.join(', ');
+    if (pairs.length >= 2) row = pairs.join(', ');
   }
-  return null;
+  return { row, end };
 }
 
 /**
@@ -191,9 +229,9 @@ export const RULES = [
   { name: 'answers-a-question', weight: 3, why: 'an FAQ answer states terms plainly, and the question above it is usually plain text rather than a heading - so the heading rules cannot see it',
     test: (t, c) => c.answersQuestion === true },
   { name: 'evidence-heading', weight: 3, why: 'the cheapest signal a page gives about which claims are load-bearing',
-    test: (t, c) => EVIDENCE_HEADING.test(c.headings ?? c.heading ?? '') },
+    test: (t, c) => (c.section ?? sectionOf([c.headings ?? c.heading])).evidence },
   { name: 'chrome-heading', weight: -3, why: 'blog and careers copy is not terms, however concrete it sounds',
-    test: (t, c) => CHROME_HEADING.test(c.headings ?? c.heading ?? '') },
+    test: (t, c) => (c.section ?? sectionOf([c.headings ?? c.heading])).chrome },
 
   // --- shape ------------------------------------------------------------------------
   { name: 'full-sentence', weight: 3, why: 'long enough to carry a claim, short enough to be one',
@@ -335,12 +373,27 @@ const CHROME_HEADING = new RegExp([
 ].join(''), 'i');
 
 /**
- * Page text as a Finding holds it: no `[` of the page's opens a quote marker, or an attempt at one, for the gate to read
- * (quotes.mjs). A marker is a reviewer's word that they copied a passage, and a page that printed its own had a checked quote
- * in a row nobody had read (Fable's review, 2026-12-24, F-4). One bracket for another, nothing taken out: what stands
- * after it cannot close up into a marker.
+ * What the headings a text stands under say of it: whether one of them promises terms, and whether one marks a part nobody
+ * cites. The extractor asks once for each heading as it comes, not for each sentence below it: with the headings joined into every
+ * candidate, one long heading above many sentences ended the process for want of memory (the same finding, F4).
  */
-const noMarker = (text) => String(text ?? '').replace(/\[(?=\s*quote\b)/gi, '(');
+const sectionOf = (headings) => ({
+  evidence: headings.some((text) => EVIDENCE_HEADING.test(text ?? '')),
+  chrome: headings.some((text) => CHROME_HEADING.test(text ?? '')),
+});
+
+/**
+ * Page text as a Finding holds it: no `[` of the page's opens a marker the gate reads there, or an attempt at one: a quote's
+ * (quotes.mjs), or the note that a partial capture was reviewed (`render-reviewed`, checks.mjs). Each is a reviewer's word, and a
+ * page that printed its own had a checked quote, or a reviewed capture, in a row nobody had read (Fable's review, 2026-12-24, F-4;
+ * the phase-2 review of the reader, 2026-12-26, F24). One bracket for another, nothing taken out: what stands after it cannot
+ * close up into a marker.
+ */
+const noMarker = (text) => String(text ?? '').replace(/\[(?=\s*(?:quote|render-reviewed)\b)/gi, '(');
+
+/** A strike, `mapStruck`'s span, written on each line and each sentence it goes over: a draft is one of them. */
+const strikeEach = (span) => span.slice(2, -2).split('\n')
+  .map((line) => `${line.trimEnd()}~~`.replace(/^[\s>]*/, '$&~~').replace(/(?<=[.!?])\s+/g, '~~$&~~')).join('\n');
 
 /**
  * The extractor, with its reasoning kept.
@@ -356,11 +409,15 @@ export function findingWithContext(markdown, fallback = '') {
   const none = { finding: noMarker(fallback), excerpt: '', heading: '', signals: [], score: 0 };
   if (!source.trim()) return none;
 
-  const lines = source.split(/\r?\n/);
+  const printed = source.split(/\r?\n/);
+  const lines = (mapStruck(source, strikeEach) ?? source).split(/\r?\n/);
   const candidates = [];
   let inFence = false;
   let heading = '';
+  // By depth, what each heading open here says (`sectionOf`), and what they say together.
   const stack = [];
+  let section = sectionOf([]);
+  let tableEnd = 0;
   let blockStart = 0;
   let block = [];
   let lastLine = '';
@@ -397,18 +454,21 @@ export function findingWithContext(markdown, fallback = '') {
     const head = raw.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
     if (head) {
       const depth = head[1].length;
-      stack.length = Math.min(stack.length, depth - 1);
-      stack[depth - 1] = stripMarkdown(head[2]);
       heading = stripMarkdown(head[2]);
+      stack.length = Math.min(stack.length, depth - 1);
+      stack[depth - 1] = sectionOf([heading]);
+      section = { evidence: stack.some((open) => open?.evidence), chrome: stack.some((open) => open?.chrome) };
       flushBlock();
       continue;
     }
     if (!raw.trim()) { flushBlock(); continue; }
 
-    if (raw.trim().startsWith('|')) {
-      const row = fromTable(lines, i);
+    if (isTableLine(raw)) {
+      if (i < tableEnd || !isSeparator(lines[i + 1] ?? '')) continue;
+      const { row, end } = fromTable(lines, i);
+      tableEnd = end;
       // A table row is its own context: the row IS the excerpt.
-      if (row && !isNoise(row)) candidates.push({ text: row, fromTable: true, heading, headings: stack.filter(Boolean).join(' / '), excerpt: row });
+      if (row && !isNoise(row)) candidates.push({ text: row, fromTable: true, heading, section, excerpt: row });
       continue;
     }
 
@@ -424,7 +484,7 @@ export function findingWithContext(markdown, fallback = '') {
       if (isNoise(text)) continue;
       // The excerpt is resolved after the paragraph closes, so a sentence carries the
       // whole paragraph it came from rather than just itself.
-      candidates.push({ text, fromTable: false, heading, headings: stack.filter(Boolean).join(' / '), answersQuestion, lineIndex: i, blockStart });
+      candidates.push({ text, fromTable: false, heading, section, answersQuestion, lineIndex: i, blockStart });
     }
   }
   flushBlock();
@@ -437,8 +497,7 @@ export function findingWithContext(markdown, fallback = '') {
   let best = null;
   for (const candidate of candidates) {
     const { total, signals } = explainScore(candidate.text, {
-      heading: candidate.heading,
-      headings: candidate.headings ?? candidate.heading ?? '',
+      section: candidate.section,
       fromTable: candidate.fromTable === true,
       answersQuestion: candidate.answersQuestion === true,
     });
@@ -450,7 +509,7 @@ export function findingWithContext(markdown, fallback = '') {
   let excerpt = best.excerpt ?? '';
   if (!excerpt && best.lineIndex !== undefined) {
     for (let i = best.blockStart; i < lines.length && lines[i]?.trim() && !/^\s{0,3}#{1,6}\s/.test(lines[i]); i += 1) {
-      const line = stripMarkdown(lines[i]);
+      const line = stripMarkdown(printed[i]);
       if (!line) continue;
       excerpt += `${excerpt ? ' ' : ''}${line}`;
       // One character beyond the cap proves truncation, including an exact-cap prefix.

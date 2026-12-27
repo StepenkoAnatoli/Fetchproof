@@ -612,7 +612,7 @@ test('no test asks which platform this is as a capability, which every host of t
 
 /** The kit's own modules, each line as `{ where, code }` with its comment taken off. */
 function kitCode() {
-  return ['lib', 'bin', 'hooks'].flatMap((folder) => fs.readdirSync(path.join(KIT_ROOT, folder)).filter((name) => name.endsWith('.mjs')).sort()
+  return ['lib', 'lib/release', 'bin', 'hooks'].flatMap((folder) => fs.readdirSync(path.join(KIT_ROOT, folder)).filter((name) => name.endsWith('.mjs')).sort()
     .flatMap((name) => fs.readFileSync(path.join(KIT_ROOT, folder, name), 'utf8').split('\n')
       .map((line, i) => ({ where: `${folder}/${name}:${i + 1}`, code: /^\s*(?:\*|\/\*)/.test(line) ? '' : line.replace(/(^|\s)\/\/.*$/, '') }))));
 }
@@ -641,6 +641,16 @@ test("the kit keeps one list of the names that give git another repository, and 
   assert.ok(asks.length >= 8, `only ${asks.length} calls of git found - this test is vacuous`);
   const loose = asks.filter(({ where, code }) => !/\b(?:askingGit|gitEnv)\(|\bindexEnv\b/.test(code) && !code.includes(`'${byStatus[where.split(':')[0]]}'`));
   assert.deepEqual(loose.map(({ where, code }) => `${where}: ${code.trim()}`), [], 'git is asked here in whatever environment the shell gave: ask it in askingGit()');
+});
+
+// The phase-2 review of the collection, 2026-12-26, F1: each module started its own `git`, by its bare name, and Windows looks
+// for that in the folder it is started in, the project's, before it looks on PATH. One module knows better, and a start that
+// goes past it is the hole again (ADR-0309).
+test('one module of the kit starts programs, and every other takes that from it', () => {
+  const lines = kitCode();
+  const own = lines.filter(({ where, code }) => !where.startsWith('lib/programs.mjs') && /child_process/.test(code));
+  assert.deepEqual(own.map(({ where, code }) => `${where}: ${code.trim()}`), [], 'take spawn, spawnSync or execFileSync from lib/programs.mjs');
+  assert.ok(lines.filter(({ code }) => /^import .*programs\.mjs';$/.test(code)).length >= 16, 'this test is looking in the wrong place');
 });
 
 // The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 13: Python is looked for once, before the

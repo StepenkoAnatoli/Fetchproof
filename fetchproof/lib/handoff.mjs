@@ -15,7 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays, askingGit } from './core.mjs';
 import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath, TWO_SPELLINGS } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
@@ -876,10 +876,10 @@ export function handoffRemedy(report) {
   return parts.join('\n\n');
 }
 
-/** `{ state, todo }`: the brief's state and the judged sections still carrying a TODO. */
+/** `{ state, todo, hidden }`: the brief's state, its judged sections with no answer, and of those the ones GitHub does not show, each with the line that hides it. */
 export function briefReview(snapshot) {
   const text = snapshot.brief?.present ? snapshot.brief.text : '';
   const state = briefState(text);
-  const todo = state === 'draft' ? JUDGED_SECTIONS.filter((key) => !judgedSection(text, key).answered) : [];
-  return { state, todo };
+  const open = state === 'draft' ? JUDGED_SECTIONS.map((key) => judgedSection(text, key)).filter((section) => !section.answered) : [];
+  return { state, todo: open.map(({ key }) => key), hidden: Object.fromEntries(open.filter((s) => s.hiddenFrom).map((s) => [s.key, s.hiddenFrom])) };
 }

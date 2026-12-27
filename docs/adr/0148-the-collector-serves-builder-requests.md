@@ -1,7 +1,7 @@
 # ADR-0148: The collector serves builder requests (auto-collect)
 
 - **Date:** 2026-10-07
-- **Status:** accepted; amended by ADR-0173 (decision 4, last sentence: with no topics folder approved, a topic request waits), ADR-0296 (decision 4: in a repository only the shell names, a topic request waits) and ADR-0300 (decision 4: a daily limit on paid searches); amended 2026-12-25, below (decision 3: with the mode `off`, Check now pulls and lists)
+- **Status:** accepted; amended by ADR-0173 (decision 4, last sentence: with no topics folder approved, a topic request waits), ADR-0296 (decision 4: in a repository only the shell names, a topic request waits) and ADR-0300 (decision 4: a daily limit on paid searches); amended 2026-12-25 (decision 3: with the mode `off`, Check now pulls and lists) and 2026-12-26 (decision 3: what a delivery does, state by state; a request's own entries, and an id nobody has used), below
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the collector serves builder
   requests**. That one item has three parts: the request file format
   `research/requests/<id>.json` and its result file `<id>.result.json`; the auto-collect
@@ -119,3 +119,57 @@ Rejected:
 
 - **Ask before a check in `off`.** The operator has answered: the mode is off.
 - **Call the button "Collect now".** In `off` it does not.
+
+## Amendment, 2026-12-26 - what a delivery does, state by state
+
+Decision 3 ends "commits and pushes", and said nothing of a push that does not get there. A check pulls once, at its start, and
+then collects for minutes. A builder who pushed meanwhile, which is the documented way, had the push of his own result refused.
+From then on no pull could fast-forward: the result never left, nothing was collected again, and the panel said "collected",
+neither blocked nor paused. The next request of that check was collected, paid for and left uncommitted (the phase-2 review of
+the collection, 2026-12-26, F2). With `remote.pushDefault` or `branch.<name>.pushRemote` set, every result went to a repository
+its builder does not read, as "committed and pushed" (GPT's review, 2026-12-25, 2/F2).
+
+One rule now: **a result goes to the upstream of the branch, where the requests come from, and nothing is written or paid for
+while one could not go there.** So at most one delivery is ever ahead. By what a check finds:
+
+| state | what happens |
+|---|---|
+| nothing is ahead of the upstream | it collects, commits and pushes |
+| its own delivery is ahead | that is pushed first |
+| its own delivery is ahead, and the upstream has moved on | that one commit is put on top of the upstream (`git rebase --no-autostash`) and pushed |
+| git does not begin that, or stops in it: uncommitted work in the checkout, a conflict | the checkout is left as it was, and the check stops, BLOCKED, with the step: `git pull --rebase --autostash`, then `git push` |
+| any other commit is ahead, or more than one | BLOCKED: no commit of the operator's is pushed or moved |
+| the push fails | the result stays committed, and nothing more is collected; the next check pushes it before anything else |
+| there is no upstream, or a plain `git push` goes elsewhere or nowhere | BLOCKED before anything is collected, with the setting to look at |
+| the remote has a second address (`pushurl`) | as if it had one: git takes the two for one repository, and so does the kit |
+| the mode is `off` | nothing is committed or pushed, and a result its builder has not got says so in its row (F14) |
+
+A delivery is known by its subject and by its files: this project's `research/`, or the new topic of that request. What stopped a
+check is shown as BLOCKED until the next one, which starts from what it finds.
+
+Rejected:
+
+- **`--autostash` in the loop.** Its last step can leave a conflict in the operator's own uncommitted work.
+- **A merge commit.** The loop's own results are the only history it writes.
+- **Pushing to the upstream by name, past the push settings.** The operator who set them has a reason the kit does not know.
+- **Trying the push again in the same check.** The next one does, after a pull.
+
+## Amendment, 2026-12-26 - a request has entries of its own, and an id nobody has used
+
+The phase-2 review of the reader, 2026-12-26, findings 16 and 17. Decision 3 gives each request a contract row and its
+`plan.json` entries.
+
+1. **The entries are written though the plan already names the page or asks the question.** Their tag, `U-n request <id>`, is
+   how the row is found when the request is sent again. A request for a page the operator had planned got no entry, so each
+   sending added an OPEN row. A run fetches a page planned twice once, and asks a question once.
+2. **A new row is numbered past every unknown that `research/` names, its captures aside.** Numbered past the rows the
+   contract still held, it took the id of a row that was lost and that the map still cited, and closing it passed the gate.
+   The request's own result names none: its row is not there, and a result its builder wrote is ignored.
+3. **A request is refused where the contract's rows stand below no header the kit reads**, with the line and the header to put
+   back, and nothing is written. The new row had gone into a table of its own below them, and once it was closed the gate
+   passed over an OPEN one.
+
+The third is a new refusal. The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24 that everything the
+review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected: the numbering without the refusal. Where the map cites none of the lost rows, the gate still passed.

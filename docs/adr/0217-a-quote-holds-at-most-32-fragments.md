@@ -1,6 +1,6 @@
 # ADR-0217 — A quote holds at most 32 fragments, and the gate refuses one with more by name
 
-- **Date:** 2026-11-08 (decisions 6 and 7: 2026-11-09)
+- **Date:** 2026-11-08 (decisions 6 and 7: 2026-11-09; amended 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/quotes.mjs` (`MAX_QUOTE_FRAGMENTS`, `quoteTooManyFragments`,
   `anchorFound`'s `maxFragments`, `comparedCaptures`, and the marker scan of `quoteAnchors` and
@@ -205,3 +205,14 @@ byte-identical output before and after all seven decisions.
 - A real corpus whose compared captures together near the heap: bound them by bytes, accepting a
   normalization again past the bound.
 - The search's cost changes (the ends kept as runs): what the cap buys moves with it.
+
+## Amendment, 2026-12-26 - a long fragment is placed in time in proportion to the page
+
+`indexOf` skips ahead by the last 250 characters of what it looks for, so over a page that repeats itself a longer fragment took
+the product of the two lengths: 18 s for a quote of 32 KB over a capture of 512, where this record counts one quote at under a
+second. Found beside the phase-2 review of the collection (2026-12-26, F5), whose comparison had the same cost. Such a fragment is
+placed by a linear search now (`placesOf`), with the same answers: 60,000 judgments over random texts of few letters, and every
+quote of the corpora. Four of their 564 fragments are longer than 250 characters, the longest 278. What stays unbounded is the
+number of quotes, as above.
+
+Rejected: **a cap on a fragment's length.** It would be one more refusal, and a long passage may be quoted for good reason.

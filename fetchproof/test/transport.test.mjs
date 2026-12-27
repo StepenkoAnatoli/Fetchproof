@@ -333,9 +333,13 @@ test('a search or a map that exits 0 without an answer is a failure with the ven
       assert.equal(firecrawl.creditsExhausted(result.error), /Insufficient credits/.test(stdout));
     }
   }
-  // An answer that found nothing is one.
+  // An answer that found nothing is one, in the words some versions of the CLI print for it too, which a map has none of (the phase-2
+  // review of the collection, 2026-12-26, F9).
   const [search, map] = ask('{"success":true,"data":{}}');
   assert.deepEqual([search.ok, search.results, search.searchesUsed, map.ok, map.links], [true, [], 1, true, []]);
+  const [none, noMap] = ask('No results found.\n');
+  assert.deepEqual([none, noMap.ok], [{ ...search }, false]);
+  assert.equal(none.creditsEstimate, 2);
 });
 
 test('normalizeSearch and normalizeMap drop what has no URL', () => {

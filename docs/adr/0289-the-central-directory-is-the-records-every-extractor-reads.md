@@ -174,3 +174,10 @@ them here: Info-ZIP's zip, macOS' Archive Utility, 7-Zip and a wrapper GitHub it
 
 Consequence: a ZIP with a stub in front, as a self-extracting one has, is refused. Trigger to revisit: a wrapper GitHub
 sends is refused by this.
+
+## Amendment, 2026-12-26 - a folder's entry carries nothing
+
+A folder entry could declare a body. `project/docs/` with 3 MB behind it fills the file as the last amendment asks, and nothing
+named, counted or scanned those bytes: the package validated PASS (the phase-2 review of the collection, 2026-12-26, F17). Such an
+entry is refused, `ZIP-SPECIAL-ENTRY`: a folder has no content. One whose writer deflated the nothing, to two bytes or five, is
+read. The freeze (ADR-0117) is lifted for this refusal by the owner's decision of 2026-12-24 to fix everything the review found.

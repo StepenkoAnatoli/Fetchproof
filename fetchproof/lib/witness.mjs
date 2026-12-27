@@ -15,7 +15,7 @@
 // A lookup sends the URL to the Internet Archive, so nothing here runs unless the operator asks
 // (`research --witness`). Every path returns a record; none throws, and none can fail a capture.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 

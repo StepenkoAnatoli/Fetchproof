@@ -610,9 +610,13 @@ test('an unbounded run is refused', () => {
     'max_pages is not bounded at both ends; a dispatch could ask for an arbitrary spend');
 });
 
-test('a paid run is never cancelled mid-flight', () => {
+test('a paid run is never cancelled mid-flight, nor one that waits for it', () => {
   assert.ok(/cancel-in-progress:\s*false/.test(body),
     'cancelling a paid collection wastes the credits already spent and can tear a scratch ledger');
+  // The phase-2 review of the collection, 2026-12-26, F18: by default a third run of one group cancels the second as it waits.
+  const grouped = fs.readdirSync(WORKFLOWS).map((name) => [name, executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8'))]).filter(([, text]) => /^concurrency:/m.test(text));
+  assert.deepEqual(grouped.map(([name]) => name), ['collect.yml', 'live-collection.yml'], 'the workflows whose runs wait for one another');
+  for (const [name, text] of grouped) assert.match(text, /^concurrency:\r?\n(?: {2}\S.*\r?\n)* {2}queue: max\r?$/m, name);
 });
 
 test('concurrency is per caller, not global', () => {

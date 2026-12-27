@@ -11,11 +11,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   PATHS, HEADERS, resolve, relative, isInside, exists, isDirectory, readText, readJson, readTextOrAbsent, readDocument, readDocumentState,
-  writeText, appendLine, listFiles, sha256File, ageInDays, hostOf, parseJson, urlKey, projectFile,
+  writeText, notText, appendLine, listFiles, sha256File, ageInDays, hostOf, parseJson, urlKey, projectFile,
   leadsOut, leadsOutWords, leadsOutRefusal, ownPath, realPath, readFileState, fileUnreadable,
 } from './core.mjs';
 import { sketch } from './similarity.mjs';
-import { ownLetters, unlink } from './finding.mjs';
+import { letters, mapStruck, ownLetters, STILL_TO_DO, unlink } from './finding.mjs';
 import { parseJsonNoDuplicates } from './release/json.mjs';
 import { today } from './core.mjs';
 import { pathKey } from './artifact-zip.mjs';
@@ -47,10 +47,15 @@ export function splitRow(line) {
   return cells;
 }
 
+// A NUL that a page, a title or a request brings is written as U+FFFD, as CommonMark reads one. Written as it came, it was the kit that made
+// the file every reader of it then refused, and saving that as UTF-8, the step named, kept it (the phase-2 review of the reader,
+// 2026-12-26, F4).
+const noNul = (text) => String(text ?? '').replaceAll('\u0000', '\uFFFD');
+
 // A cell is written on one line: GitHub ends a line at a carriage return alone too, and a fetched
 // title holding one split the row it was written into (re-review of 88fe19a, 2026-11-07, F1).
 export function escapeCell(value) {
-  return String(value ?? '').replace(/\r\n?|\n/g, ' ').replace(/\|/g, '\\|').trim();
+  return noNul(value).replace(/\r\n?|\n/g, ' ').replace(/\|/g, '\\|').trim();
 }
 
 const BACKSLASH = String.fromCharCode(92);
@@ -412,7 +417,7 @@ function insertedAt(text, written) {
  * one in a path as a slash.
  */
 export function escapeUrl(url) {
-  return String(url ?? '').replace(/</g, '%3C');
+  return String(url ?? '').replace(/</g, '%3C').replaceAll('\u0000', '%00');
 }
 
 /**
@@ -424,7 +429,7 @@ export function escapeUrl(url) {
  * three backticks put the map's in a fence (the fresh-eyes re-review of ab08129, F1).
  */
 export function escapeLine(text) {
-  const one = String(text ?? '').replace(/\r\n?|\n/g, ' ');
+  const one = noNul(text).replace(/\r\n?|\n/g, ' ');
   return escapeRawHtml(one.replace(/^( {0,3})(`{3}|~{3})/, (all, indent, fence) => `${indent}${BACKSLASH}${fence}`));
 }
 
@@ -466,6 +471,32 @@ export function shownText(text) {
   return out;
 }
 
+// A tag, and no autolink: what follows its name is a space, a `/` or the `>`.
+const TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/][^<>]*)?>/g;
+
+/** `text` with a space for each comment that ends in it and each tag, of which GitHub shows nothing. */
+function untagged(text) {
+  let out = '';
+  let from = 0;
+  for (let at = text.indexOf('<!--'), end; at >= 0; at = text.indexOf('<!--', from)) {
+    end = text.indexOf('-->', at + 2);
+    if (end < 0) break;
+    out += `${text.slice(from, at)} `;
+    from = end + 3;
+  }
+  return (out + text.slice(from)).replace(TAG, ' ');
+}
+
+/**
+ * What a reader on GitHub sees of `text`, a cell's or a section's Markdown: no comment, no tag, no link's target and nothing it strikes
+ * through, with its entities and escapes read (`shownText`). An id the contract had struck out, or held in a comment, closed its unknown
+ * all the same, and a comment beside the scaffold's words was an intent (the phase-2 review of the reader, 2026-12-26, F18, F19).
+ */
+export function seenText(text) {
+  const bare = unlink(untagged(String(text ?? '')));
+  return shownText(mapStruck(bare, () => ' ') ?? bare);
+}
+
 /**
  * `text` as an inline code span, which GitHub shows as it stands: between runs of backticks one
  * longer than any it holds, with a space inside each where it begins or ends with one. In a span
@@ -490,7 +521,7 @@ export function shownText(text) {
  * `scrubError` cuts to 160 characters.
  */
 export function codeSpan(text) {
-  const s = String(text ?? '');
+  const s = noNul(text);
   const runs = new Set();
   for (const [run] of s.matchAll(/`+/g)) runs.add(run.length);
   let length = 1;
@@ -1439,6 +1470,9 @@ const FOREIGN = new Set(['svg', 'math']);
 const FOREIGN_START = /<(?:svg|math)(?![A-Za-z0-9._:-])/i;
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'keygen', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 
+// How much of a name `seen` keeps: `<a<a<a ...` is one name to the browser from each `<` to the end of the line, and a line of
+// 64 KB of it held a package's validator for half a minute (the phase-2 review of the collection, 2026-12-26, F16).
+const NAME_KEPT = 64;
 // The name of the tag that starts at `p`, as the browser reads one: up to a space, a `/` or a `>`.
 const tagName = (text, p) => {
   let e = p;
@@ -1911,7 +1945,7 @@ function closesForeign(text, f, refmap, lines, heading = 0, where = NO_WHERE) {
   // `head`, and the name of an element the owner's raw HTML opened before (`where.seen`, never cleared: OD2T's `<div>` a
   // paragraph opened). Any other end tag closes nothing around it in either rendering (the re-review of c641676, C79-F3:
   // B1, B2, B3, shown in both modes, were refused).
-  const endsAround = (n) => (heading ? HEADING_NAME.test(n) : n === 'p') || where.around.has(n) || where.note || n === 'html' || n === 'body' || n === 'head' || where.seen.has(n);
+  const endsAround = (n) => (heading ? HEADING_NAME.test(n) : n === 'p') || where.around.has(n) || where.note || n === 'html' || n === 'body' || n === 'head' || where.seen.has(n.slice(0, NAME_KEPT));
   // The paragraph's element ends: what it holds closes with it, but past an entry that keeps its end tag from passing, or
   // while a start tag of its name inside its own svg holds GitHub's end tag (`same`: FPT1, hidden in the markdown rendering).
   const ended = (r) => {
@@ -2999,8 +3033,9 @@ export function hiddenLines(lines) {
     for (let k = text.indexOf('<'); k >= 0; k = text.indexOf('<', k + 1)) {
       if (!/[A-Za-z]/.test(text[k + 1] ?? '')) continue;
       const seen = (owner.seen ??= new Set());
-      seen.add(tagName(text, k + 1));
-      seen.add(mdName(text, k + 1));
+      const kept = text.slice(k + 1, k + 1 + NAME_KEPT);
+      seen.add(tagName(kept, 0));
+      seen.add(mdName(kept, 0));
     }
   };
   const closePara = (heading = false) => {
@@ -3875,9 +3910,9 @@ function oddCell(header, raw) {
   return null;
 }
 
-// What a check takes from the contract's Evidence and the map's Covered by: whether it holds a word, the ids it cites, and the
-// reviewer's notes in it.
-const judgedIn = (cell) => JSON.stringify([/[^\s|]/.test(cell), citedIds(stripReviewNotes(cell)), cell.match(REVIEW_NOTE)]);
+// What a check takes from the contract's Evidence and the map's Covered by: whether a reader sees a word in it, the ids it cites, and
+// the reviewer's notes in it.
+const judgedIn = (cell) => JSON.stringify([/[^\s|]/.test(seenText(cell)), citedIn(cell), cell.match(REVIEW_NOTE)]);
 
 function unshownCell(header, raw, cells) {
   for (const [at, name] of header.entries()) {
@@ -4144,6 +4179,10 @@ function blockText(by, line, first) {
   return left !== '' && !left.startsWith('|');
 }
 
+// The step for the second line of a row an editor wrapped: the two for a row and for prose each led to a finding that sent the reader back
+// (the phase-2 review of the reader, 2026-12-26, F11).
+const OR_JOIN = ', or join it to the row above if that row runs on in it';
+
 // A cell's text as a person reads it, to compare a name or an id by: its emphasis, code and link syntax and what GitHub shows
 // as nothing dropped, any dash a hyphen.
 const plainCell = (text) => shownText(unlink(text)).replace(/[*_`~\p{Cf}]/gu, '').replace(/\p{Pd}/gu, '-').replace(/\s+/g, ' ').trim();
@@ -4243,8 +4282,12 @@ function readTable(text, header) {
   }
   // The character before the header's first `|` that GitHub reads as a column of its own, as the rows' words name it.
   let headLead = null;
+  let ownNames = [];
   if (start >= 0) {
     out.header = headerAt(lines, start, header);
+    // Each cell is kept by its column's own name, in whatever letter case the header spells it: under `| id | retrieved |` the table was
+    // found and no row of it read, and a run wrote every row again (the phase-2 review of the reader, 2026-12-26, F3).
+    ownNames = out.header.map((name) => header.find((own) => own.toLowerCase() === name.trim().toLowerCase()) ?? name);
     out.found = true;
     out.line = start + 1;
     // GitHub's table at the header's line, its header as GitHub read it - past the markers of the blocks holding it, the
@@ -4337,8 +4380,12 @@ function readTable(text, header) {
       return names.length === out.header.length && new Set(names).size === names.length && names.every((name) => columns.has(name));
     };
     const byId = header[0] === 'ID';
-    const idOf = (lead) => plainCell(lead).toUpperCase();
-    const rowIds = new Set((made?.leads ?? []).map(idOf));
+    // The id a cell begins with, past tags and marks: `U-02 (new)` and `<b>U-02</b>` are the row U-02 to a reader, and hid it from
+    // every check. The table read holds the ids of its ID column, wherever that stands: read from its first, notes on its own rows
+    // were refused, and a second GAP row passed (the phase-2 review of the reader, 2026-12-26, F21 and F5).
+    const idOf = (cell) => /^[^\p{L}\p{N}]*([A-Z]+-\d+)(?![\p{L}\p{N}-])/u.exec(plainCell(untagged(cell)).toUpperCase())?.[1] ?? '';
+    const idAt = out.header.findIndex((name) => plainCell(name).toUpperCase() === 'ID');
+    const rowIds = new Set(byId ? lines.filter((_, k) => read.rowOf[k] === start).map((line) => idOf(splitRow(line)[idAt] ?? '')) : []);
     const letters = byId ? idLetters(header, [...rowIds]) : [];
     const states = header.includes('Status');
     // Why a table of other columns is named beside this one, or '' for one about something else.
@@ -4729,7 +4776,7 @@ function readTable(text, header) {
         detail: pipeless
           ? t
             ? `${codeSpan(t.slice(0, 40))} holds no |, and no blank line ends the table above it, so GitHub shows it as a row of `
-              + `the table, its text in the first cell and the other ${out.header.length - 1} empty - put a blank line above it if it is prose`
+              + `the table, its text in the first cell and the other ${out.header.length - 1} empty - put a blank line above it if it is prose${OR_JOIN}`
             : `the line, which holds no text but ${trimmedAway(line)}, holds no |, and no blank line ends the table above it, so GitHub `
               + `shows it as a row of the table, its text in the first cell and the other ${out.header.length - 1} empty - remove `
               + `${trimmedAway(line)} if the line is meant to be blank`
@@ -4741,7 +4788,7 @@ function readTable(text, header) {
       });
     }
     const row = { line: i + 1, cells };
-    out.header.forEach((name, idx) => { row[name] = cells[idx] ?? ''; });
+    ownNames.forEach((name, idx) => { row[name] = cells[idx] ?? ''; });
     out.rows.push(row);
   }
   // The line the table ended at is named once when it is what GitHub still shows in the table and
@@ -4775,7 +4822,7 @@ function readTable(text, header) {
   } else if (culprit && (why === 'outside' || why === 'indented') && apart) {
     named = `\`${crFree(endedBy.slice(0, 40))}\` ${why === 'outside' ? 'stands at a column where the list item or footnote holding the table ends'
       : 'is indented 4 or more spaces past the table'}, so GitHub ends the table there and no check reads the rows below it - `
-      + 'indent it as the rows above it are if it is a row, or put a blank line above it if it is prose';
+      + `indent it as the rows above it are if it is a row, or put a blank line above it if it is prose${OR_JOIN}`;
   } else if (why === 'footnote' && stops) {
     named = `\`${crFree(endedBy.slice(0, 40))}\` starts a footnote definition, which GitHub shows below the body or not at all, so the `
       + 'table ends there and no check reads it or the rows below it - lead it with | if it is a row, or move the footnote '
@@ -4786,7 +4833,7 @@ function readTable(text, header) {
   } else if (culprit) {
     named = `\`${crFree(endedBy.slice(0, 40))}\` does not start with |, and splits to ${splitRow(endedBy).length} cells, not the header's `
       + `${out.header.length}, so the table ended there and no check reads the rows below it - `
-      + 'add the leading pipe if it is a row, or a blank line above it if it is prose';
+      + `add the leading pipe if it is a row, or a blank line above it if it is prose${OR_JOIN}`;
   } else if (why === 'cr' && end < lines.length && read.firstRowOf[end] === start) {
     // A line that a carriage return alone parts, straight under the table, its first part a row of it: GitHub reads each
     // part as a line, the first a row of the table (`firstRowOf`), while the kit reads one line, where the table ended
@@ -4806,7 +4853,7 @@ function readTable(text, header) {
     named = `${codeSpan(endedBy.slice(0, 40))} holds no |, and no blank line ends the table above it, so GitHub shows it as a row of the `
       + `table, its text in the first cell, and it holds ${plainBreaker(endedBy)}, which is not among the ASCII letters, digits, spaces `
       + `and ${codeSpan(PLAIN_MARKS)} the kit reads as text GitHub shows as typed, so no check reads it or the rows below it - put a `
-      + 'blank line above it if it is prose';
+      + `blank line above it if it is prose${OR_JOIN}`;
   } else if (endedBy.startsWith('|') && why === null && rowCells(endedBy) === 0) {
     named = `row \`${endId}\` holds no cell, so GitHub ends the table there and no check reads the rows below it - `
       + 'remove the line, or put a cell in it';
@@ -5426,6 +5473,15 @@ const INTENT_PROMPTS = [`What is being built, for whom, and what "done" means. O
 that a builder who has never seen this project can tell whether the thing works.`];
 
 /**
+ * Whether what stands under Build intent ends at line `i`, for whoever asks if anybody wrote one: at a heading set in by up to three
+ * spaces, at another of the contract's own headings in any style - underlined, bold - and at the contract's table, whose rows were
+ * the intent where the heading over them was gone. Not at every `---`: an intent with a rule under it is a heading to GitHub.
+ */
+const CONTRACT_HEADINGS = new Set(['Unknowns', 'Questions for the human (maximum 3)', 'Already decided'].map(letters));
+const intentEnds = (lines, i, depth) => (/^ {1,3}(#{1,6})\s/.exec(lines[i])?.[1].length ?? 7) <= depth
+  || CONTRACT_HEADINGS.has(letters(seenText(lines[i]))) || headerAt(lines, i, HEADERS.unknowns) !== null;
+
+/**
  * Read the whole corpus as one value. Pure of judgement: it reports, never decides.
  * `sketches: false` leaves the captures unsketched (`readCaptures`): a sketch serves the gate's
  * `corroboration` alone, and a reader that runs no check need not pay for one per capture -
@@ -5477,8 +5533,8 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
     if (state.text !== undefined) return state.text;
     if (strict && !state.absent && !state.notFile) throw fileUnreadable(at(rel), state);
     if (state.encoding) {
-      const what = `${state.unreadable}, and the kit reads UTF-8`;
-      const fix = 'save it as UTF-8';
+      const { why, step: fix } = notText(state);
+      const what = `${state.unreadable}, ${why}`;
       outside.set(rel, { what, fix, encoding: true });
       problems.push({ kind: 'file-encoding', artifact: rel, file: rel, ...(state.line ? { line: state.line } : {}), detail: `${what}, so it was not read; ${fix}` });
     }
@@ -5604,7 +5660,7 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
     .map((r) => ({
       id: r.ID, text: r.Unknown ?? '', why: r[HEADERS.unknowns[2]] ?? '',
       status: (r.Status ?? '').trim().toUpperCase(), evidence: r.Evidence ?? '', line: r.line,
-      cites: citedIds(stripReviewNotes(r.Evidence ?? '')),
+      cites: citedIn(r.Evidence),
     }));
 
   const evidence = evidenceTable.rows
@@ -5616,7 +5672,7 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
     .map((r) => ({
       id: r.ID, text: r.Subtopic ?? '', why: r[HEADERS.subtopics[2]] ?? '',
       status: (r.Status ?? '').trim().toUpperCase(), coveredBy: r['Covered by'] ?? '', line: r.line,
-      cites: citedIds(stripReviewNotes(r['Covered by'] ?? '')),
+      cites: citedIn(r['Covered by']),
     }));
 
   const sources = sourcesTable.rows.map((r) => ({
@@ -5646,13 +5702,14 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
   // (ADR-0236).
   const overrideLines = overrideLog(root, { text: read(PATHS.overrides) });
   const underIntent = sectionOf(discoveryText, 'Build intent');
+  const intentSeen = seenText(sectionOf(discoveryText, 'Build intent', { ends: intentEnds }));
   return {
     root,
-    // Nothing where the section holds no word beside the scaffold's (`INTENT_PROMPTS`).
-    intent: ownLetters(underIntent, INTENT_PROMPTS) ? underIntent : '',
+    // Nothing where a reader sees no word in the section beside the scaffold's (`INTENT_PROMPTS`), or a TODO first.
+    intent: ownLetters(intentSeen, INTENT_PROMPTS) && !STILL_TO_DO.test(intentSeen) ? underIntent : '',
     intentHeading: /^#{1,6}\s+Build intent\s*$/mi.test(discoveryText ?? ''),
     // The line of a Build intent the text holds and GitHub does not show (`sectionOf`), or 0.
-    intentHidden: !underIntent && sectionOf(discoveryText, 'Build intent', { shown: false })
+    intentHidden: !letters(intentSeen) && letters(sectionOf(discoveryText, 'Build intent', { shown: false, ends: intentEnds }))
       ? discoveryText.split(/\r?\n/).findIndex((line) => /^#{1,6}\s+[*_`\s]*Build intent[*_`\s]*$/i.test(line)) + 1 : 0,
     discovery: { present: discoveryText !== null, text: discoveryText ?? '', table: unknownsTable },
     // Whether the evidence table travelled at all: the file, and a header row naming its columns.
@@ -5662,7 +5719,7 @@ export function readCorpus(root, { sketches = true, strict = false } = {}) {
     // `file-outside` above) - not `unreadable`, which `exists` said through the link, so the checks named the link a file
     // that could not be read and sent the operator to git, which holds the link (the phase-2 review of the locks, round 8,
     // 2026-11-15, F10). The map, the source list and the plan carry the same.
-    evidenceFile: { present: evidenceText !== null, found: evidenceTable.found, unreadable: unreadableAt(PATHS.evidence, evidenceText), outside: outsideAt(PATHS.evidence) },
+    evidenceFile: { present: evidenceText !== null, text: evidenceText ?? '', found: evidenceTable.found, unreadable: unreadableAt(PATHS.evidence, evidenceText), outside: outsideAt(PATHS.evidence) },
     // The map, the source list and the plan, as the evidence table: whether each is there, and for
     // the two tables whether the file holds one the reader reads. Each was read as an empty table or
     // an absent file, and its loss was not named (independent audit 2026-11-04, FP-011's residual;
@@ -5858,6 +5915,9 @@ export function stripReviewNotes(text) {
   return String(text ?? '').replace(REVIEW_NOTE, ' ');
 }
 
+/** The ids a cell cites: those a reader sees in it (`seenText`), a reviewer's notes aside. */
+const citedIn = (cell) => citedIds(seenText(stripReviewNotes(cell)));
+
 /** Every `E-##` / `U-##` / `D-##` id mentioned in a free-text cell. */
 export function citedIds(text) {
   return [...String(text ?? '').matchAll(/\b([A-Z]+-\d+)\b/g)].map((m) => m[1]);
@@ -5875,13 +5935,20 @@ export function nearMissIds(text) {
     .filter((m) => m.text !== m.id);
 }
 
+/** The heading that `line` is, read as text: `{ level, title }`, the title in lower case and without its marks; or null. */
+const headingAt = (line) => {
+  const head = line.match(/^(#{1,6})\s+(.*)$/);
+  return head && { level: head[1].length, title: head[2].replace(/[*_`]/g, '').trim().toLowerCase() };
+};
+
 /**
  * The body of the section `heading` heads: the lines below it to the next heading of its level or above, trimmed. Read as
  * GitHub shows the text: a line in a code block, a comment, a tag left open or a dropped footnote heads and
  * ends no section, and one with no line GitHub shows is empty - a Build intent inside a comment passed the gate (Fable's
- * review, 2026-12-24, F-102). `shown: false` reads every line as text, for a caller that asks what a write would lose.
+ * review, 2026-12-24, F-102). `shown: false` reads every line as text, for a caller that asks what a write would lose. With
+ * `ends`, which says whether the section ends at a line GitHub shows as text, a line it drops is left out too.
  */
-export function sectionOf(text, heading, { shown = true } = {}) {
+export function sectionOf(text, heading, { shown = true, ends = null } = {}) {
   if (!text) return '';
   const lines = String(text).split(/\r?\n/);
   const want = heading.trim().toLowerCase();
@@ -5893,17 +5960,29 @@ export function sectionOf(text, heading, { shown = true } = {}) {
   let some = false;
   const out = [];
   for (const [i, line] of lines.entries()) {
-    const head = at[i] ? null : line.match(/^(#{1,6})\s+(.*)$/);
+    const head = at[i] ? null : headingAt(line);
     if (head) {
-      const title = head[2].replace(/[*_`]/g, '').trim().toLowerCase();
-      if (!depth && title === want) { depth = head[1].length; continue; }
-      if (depth && head[1].length <= depth) break;
+      if (!depth && head.title === want) { depth = head.level; continue; }
+      if (depth && head.level <= depth) break;
     }
     if (!depth) continue;
+    if (ends && (at[i]?.kind ?? 'html') === 'html' && ends(lines, i, depth)) break;
+    if (ends && (defs.has(i) || ['tag', 'footnote'].includes(at[i]?.kind))) continue;
     out.push(line);
     some ||= shows(line, i);
   }
   return some ? out.join('\n').trim() : '';
+}
+
+/**
+ * The 1-based line that opens what keeps GitHub from showing the section `heading` heads - a code block or a comment left open above
+ * it, or one that holds all it says - or 0, where the text holds no such section or GitHub shows it (`sectionOf`).
+ */
+export function sectionHiddenFrom(text, heading) {
+  if (sectionOf(text, heading) || !sectionOf(text, heading, { shown: false })) return 0;
+  const lines = String(text).split(/\r?\n/);
+  const head = lines.findIndex((line) => headingAt(line)?.title === heading.trim().toLowerCase());
+  return hiddenLines(lines).at.slice(head).find(Boolean)?.line ?? 0;
 }
 
 /** The capture behind an evidence row. An empty Raw cell matches on the URL alone. */

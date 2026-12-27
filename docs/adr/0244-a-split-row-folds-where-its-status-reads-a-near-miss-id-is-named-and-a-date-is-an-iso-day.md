@@ -1,6 +1,6 @@
 # ADR-0244 — A split row folds where its Status reads and is refused where GitHub shows another ID or Status, a near-miss ID is named and not read, and a retrieval date is an ISO day
 
-- **Date:** 2026-11-09 (amended 2026-12-24, below); decision 1 reworked 2026-11-10, before it merged, on the reader gate's first
+- **Date:** 2026-11-09 (amended 2026-12-24 and 2026-12-26, below); decision 1 reworked 2026-11-10, before it merged, on the reader gate's first
   batch of random pages
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`foldColumn`, `STATUS_WORDS` and `unshownCell`, asked by the
@@ -276,3 +276,17 @@ The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: ev
 (`fetchproof-audit-rest-owner-decisions.md`).
 
 Rejected: refusing every row with a cell too many. FP-038's own row, a `|` in the prose of Evidence, would fail again.
+
+## Amendment, 2026-12-26 - an id nobody sees in its cell cites nothing
+
+The phase-2 review of the reader, 2026-12-26, finding 18. `~~E-01~~ nothing found yet` and `<!-- E-01 -->` closed an unknown, and
+a KNOWN-UNKNOWN passed with its step in a comment. The other way round, `~~E-01~~ E-02` went on failing over the row that was
+struck out.
+
+The contract's Evidence and the map's Covered by are read as GitHub shows them (`seenText` in `lib/corpus.mjs`): the ids, the step
+and the reason stand outside comments, tags, link targets and struck text. The finding names an id it passed over, and says why it
+cites nothing.
+
+None of the 204 unknowns and 470 map rows of the 45 corpora moves. The freeze (ADR-0117) is lifted for the cells that fail
+now by the owner's decision of 2026-12-24 that everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).

@@ -397,6 +397,35 @@ test('a prior file over the capture bound is refused by name, before it is read'
   assert.throws(() => registerPrior(makeProject(), 'x'.repeat(CAPTURE_MAX_BYTES + 1)), /over the 10 MB a prior may be/);
 });
 
+// The phase-2 review of the reader, 2026-12-26, F2: Windows PowerShell's `Out-File` writes UTF-16. Such a prediction was registered with a NUL
+// beside every letter, for good, and the brief that quoted it failed the gate, whose step, "save it as UTF-8", changed nothing.
+test('a prior file that is not UTF-8 text is refused with the step that ends it, and the NULs of one on record stay out of the brief', () => {
+  const dir = makeProject(undefined, { content: true });
+  const utf8 = 'and the kit reads UTF-8 - no prior was registered; save it as UTF-8, then run this again';
+  const file = path.join(dir, 'prediction.txt');
+  for (const [bytes, words] of [
+    [Buffer.from(`\uFEFF${GOOD}\r\n`, 'utf16le'), `is saved as UTF-16, ${utf8}`],
+    [Buffer.from(`${GOOD}\r\n`, 'utf16le'), `is saved as UTF-16, ${utf8}`],
+    [Buffer.from(`${GOOD}\r\nCaf\u00e9.`, 'latin1'), `is not UTF-8 text at line 2, ${utf8}`],
+    [Buffer.from(`${GOOD}\n\u0000`), 'holds a NUL character at line 2, which no text has - no prior was registered; remove every NUL from it, then run this again'],
+  ]) {
+    fs.writeFileSync(file, bytes);
+    assert.deepEqual(readPriorSource(file, 'prediction.txt'), { text: null, refusal: `prediction.txt ${words}` });
+  }
+  const refused = priorCli(dir, ['--file', 'prediction.txt']);
+  assert.deepEqual([refused.status, /^prediction\.txt holds a NUL/.test(refused.stderr), fs.existsSync(resolve(dir, PRIOR_PATH)), entriesOf(dir)], [2, true, false, []]);
+  fs.writeFileSync(file, `\uFEFF${GOOD} Caf\u00e9.\r\n`);
+  assert.equal(priorCli(dir, ['--file', 'prediction.txt']).status, 0);
+  assert.ok(readText(resolve(dir, PRIOR_PATH)).includes(`${GOOD} Caf\u00e9.`));
+  // One registered before it was refused, as its bytes were read then.
+  const before = makeProject();
+  registerPrior(before, Buffer.from(`\uFEFF${GOOD}\r\nAnd more.`, 'utf16le').toString('utf8'));
+  assert.ok(readText(resolve(before, PRIOR_PATH)).includes('\u0000'), 'the premise: the registered prior holds NULs');
+  renderBrief(before, { force: true });
+  assert.match(readText(resolve(before, PATHS.brief)), new RegExp(`> [^\n]*${GOOD}\n> And more\\.\n`));
+  assert.deepEqual(readCorpus(before).problems.filter((p) => p.kind === 'file-encoding'), []);
+});
+
 // The class of the fresh-eyes re-review of ab08129 (2026-11-08), F1-F3: a prior is text from
 // outside - a remote agent's `collect` registers one - and the brief quoted it as it stood, so raw
 // HTML in it that leaves the browser in a comment hid the rest of the brief on GitHub, its judged

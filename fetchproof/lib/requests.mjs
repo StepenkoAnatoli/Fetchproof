@@ -16,8 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import crypto from 'node:crypto';
-import { HEADERS, parseJson, readText, readFileState, readDocument, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
-import { duplicateKey, parseTable, appendRow, assertTablesWritable } from './corpus.mjs';
+import { HEADERS, parseJson, readText, readFileState, readDocument, readDocumentState, notText, readTextOrAbsent, writeJson, writeText, removeFile, today, nowIso, ownPath } from './core.mjs';
+import { duplicateKey, parseTable, appendRow, assertTablesWritable, hiddenLines } from './corpus.mjs';
 import { DEPTH_SCRAPES, planFrom, taggedRequest, heldKeyProblems } from './research-run.mjs';
 import { internalTarget, internalBySpelling } from './http-transport.mjs';
 import { configPath } from './machine.mjs';
@@ -57,8 +57,11 @@ const text = (v) => typeof v === 'string' && v.trim() !== '';
 
 /** Why `url` may not be requested, or '' when it may. Judged by spelling; the transports judge the address. */
 export function urlProblem(url) {
+  // A list of one address reads as that address once it is made a string, and went into plan.json as a list, which no later run
+  // could read (the phase-2 review of the collection, 2026-12-26, F12).
+  if (typeof url !== 'string') return 'is not text';
   let u;
-  try { u = new URL(String(url)); } catch { return 'is not a URL'; }
+  try { u = new URL(url); } catch { return 'is not a URL'; }
   if (!['http:', 'https:'].includes(u.protocol)) return 'is not http or https';
   if (u.username || u.password) return 'carries a user name or password';
   return internalBySpelling(u.hostname);
@@ -252,15 +255,20 @@ export function listRequests(project) {
     if (!REQUEST_ID.test(id)) { out.push({ id, file, ignored: 'the name must be lower-case letters, digits and dashes' }); continue; }
     const linked = [file, path.join(dir, `${id}.plan.json`), path.join(dir, `${id}.result.json`)].filter(isSymlink);
     if (linked.length) { out.push({ id, file, ignored: `${linked.map((f) => path.basename(f)).join(', ')} is a symbolic link` }); continue; }
-    // A request over the cap is refused by its size, looked at and never read (ADR-0110's bounded sizes).
-    const read = readState(file, { maxBytes: MAX_REQUEST_BYTES });
+    // A request over the cap is refused by its size, looked at and never read (ADR-0110's bounded sizes). One whose bytes are no UTF-8
+    // text is refused with the step that ends it, and its hash is of the text a reader makes of them, as before: read so, the
+    // letters PowerShell's `Set-Content` had written went into the contract as replacement characters (the phase-2 review of the
+    // reader, 2026-12-26, F13).
+    const state = readDocumentState(file, { maxBytes: MAX_REQUEST_BYTES });
+    const read = state.encoding ? { text: state.lossy } : state;
     if (read.absent) continue;
     const answer = readState(path.join(dir, `${id}.result.json`));
     let request = null;
     let parseError = '';
     if (read.oversized) parseError = `the file is larger than ${MAX_REQUEST_BYTES} bytes`;
+    else if (state.encoding) parseError = `${state.unreadable}, ${notText(state).why} - ${notText(state).step}`;
     else if (read.text !== undefined) {
-      try { request = JSON.parse(read.text); } catch (err) { parseError = `does not parse as JSON (${err.message})`; }
+      try { request = parseJson(read.text); } catch (err) { parseError = `does not parse as JSON (${err.message})`; }
     }
     const unreadable = read.unreadable ? `${REQUESTS_DIR}/${name} ${read.unreadable}`
       : answer.unreadable ? `${REQUESTS_DIR}/${id}.result.json ${answer.unreadable}` : '';
@@ -285,8 +293,8 @@ export function listRequests(project) {
 export function contractUnknownStatus(project, id) {
   refuseLinkedPath(project, 'research/DISCOVERY.md');
   const table = parseTable(readDocument(path.join(project, 'research', 'DISCOVERY.md'), ''), HEADERS.unknowns);
-  const row = table.rows.find((entry) => String(entry.cells[0] ?? '').trim() === id);
-  return String(row?.cells[3] ?? '').trim().toUpperCase();
+  const row = table.rows.find((entry) => String(entry.ID ?? '').trim() === id);
+  return String(row?.Status ?? '').trim().toUpperCase();
 }
 
 /**
@@ -305,6 +313,23 @@ function earlierUnknown(plan, id) {
     if (m && m[2] === id) return m[1];
   }
   return '';
+}
+
+/**
+ * The ids of unknowns that the project names in `research/`, its captures aside: in `texts`, already read, and in every other
+ * Markdown and JSON file. A new row is numbered past them all. Numbered past the contract's own rows, it took the id of a row the
+ * contract had lost and the map still cites, or one in a table whose header was gone (the phase-2 review of the reader,
+ * 2026-12-26, F17). A number of more than six digits is no id of a contract. `own`, the result of the request itself, says nothing:
+ * its row is not there, and the result may be one its builder wrote.
+ */
+function unknownsNamed(research, texts, own) {
+  const apart = ['DISCOVERY.md', 'plan.json', own].map((name) => path.join(research, name));
+  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const at = path.join(dir, entry.name);
+    if (entry.isDirectory()) return at === path.join(research, 'raw') ? [] : walk(at);
+    return entry.isFile() && /\.(?:md|json)$/i.test(entry.name) && !apart.includes(at) ? [readTextOrAbsent(at, '')] : [];
+  });
+  return [...texts, ...walk(research)].flatMap((text) => text.match(/\bU-\d{1,6}\b/gi) ?? []);
 }
 
 /**
@@ -344,26 +369,49 @@ export function applyRequest(project, id, request, pages) {
   // a plan: the ids below the stop are not read, and the next one was a second U-2 (re-review of
   // 88fe19a, 2026-11-07, F1).
   assertTablesWritable(project, [['research/DISCOVERY.md', HEADERS.unknowns, contract]]);
-  const unknownRows = parseTable(contract, HEADERS.unknowns).rows;
-  const ids = unknownRows.map((row) => String(row.cells[0] ?? '').trim()).filter(Boolean);
+  const table = parseTable(contract, HEADERS.unknowns);
+  // Rows whose header or delimiter row is gone are no table, so the new row would stand in one of its own below them: once it was
+  // closed the gate passed, with an OPEN row above it that no check read (the phase-2 review of the reader, 2026-12-26, F17).
+  const lines = table.found ? [] : contract.split(/\r?\n/);
+  const { at } = hiddenLines(lines);
+  const headless = lines.findIndex((line, i) => !at[i] && /^[^\p{L}\p{N}]*U-\d+(?![\p{L}\p{N}-])[^|]*\|/iu.test(line)) + 1;
+  if (headless) {
+    throw new Error(`research/DISCOVERY.md:${headless} is a row of unknowns below no header the kit reads, so no check reads it, and a row written now would head a table of its own - `
+      + `give those rows the header | ${HEADERS.unknowns.join(' | ')} | over a |---| row, then send the request again`);
+  }
+  const unknownRows = table.rows;
+  const ids = unknownRows.map((row) => String(row.ID ?? '').trim()).filter(Boolean);
   plan.queries = Array.isArray(plan.queries) ? plan.queries : [];
   plan.urls = Array.isArray(plan.urls) ? plan.urls : [];
   const earlier = earlierUnknown(plan, id);
+  // Each file written, with its text as read: where a later write is refused, both are put back. The row stayed, not committed, so every later
+  // request waited on it, and the request itself was refused for good (the phase-2 review of the reader, 2026-12-26, F10).
+  const written = [];
+  const writeOr = (rel, value) => {
+    try { writeJson(path.join(project, rel), value); } catch (err) {
+      for (const [name, text] of written) {
+        try { writeText(path.join(project, name), text); } catch { err.leaves = `${name} keeps what this request had written to it.`; }
+      }
+      throw err;
+    }
+  };
   // A row the operator has since deleted is not reused; the request gets a new one.
   let unknown = request.unknown || (ids.includes(earlier) ? earlier : '');
   if (unknown) {
-    const row = unknownRows.find((entry) => String(entry.cells[0] ?? '').trim() === unknown);
+    const row = unknownRows.find((entry) => String(entry.ID ?? '').trim() === unknown);
     if (!row) throw new Error(`${unknown} is not a row of research/DISCOVERY.md`);
-    if (String(row.cells[3] ?? '').trim().toUpperCase() === 'CLOSED') {
+    if (String(row.Status ?? '').trim().toUpperCase() === 'CLOSED') {
       // "Cannot add searches" was said of a request for one page too, and named no way on (the phase-2 review of the docs, round 4,
       // 2026-12-24, finding 11); the way it then named fetched nothing while the page's capture was fresh (round 5, finding 4).
       throw new Error(`${unknown} is already CLOSED; a request cannot add pages or searches to a closed unknown. To have its fact checked again, send the request under a new id without "unknown" `
         + `once the page's capture is older than the plan's refreshDays (${planFrom(plan).refreshDays}); until then the page is not fetched again, so ask the collector in prose for a freshness-recheck`);
     }
   } else {
-    const next = ids.reduce((max, v) => Math.max(max, Number(/^U-(\d+)$/.exec(v)?.[1] ?? 0)), 0) + 1;
+    const named = unknownsNamed(path.join(project, 'research'), [contract, source], path.join('requests', `${id}.result.json`));
+    const next = [...ids, ...named].reduce((max, v) => Math.max(max, Number(/^U-(\d+)$/i.exec(v)?.[1] ?? 0)), 0) + 1;
     unknown = `U-${next}`;
     appendRow(project, 'research/DISCOVERY.md', HEADERS.unknowns, [unknown, request.fact.trim(), request.blocks.trim(), 'OPEN', ''], { text: contract });
+    written.push(['research/DISCOVERY.md', contract]);
   }
   const why = `${unknown} request ${id}`;
   const prefer = request.prefer ?? [];
@@ -371,13 +419,14 @@ export function applyRequest(project, id, request, pages) {
   const queries = (request.queries ?? []).map((q) => ({ q: q.trim(), why, ...(prefer.length ? { prefer } : {}) }));
   const urls = (request.urls ?? []).map((url) => ({ url, why, type: 'P' }));
 
-  // An earlier run's entries are replaced, not added to. Only the entries this request added
-  // carry its tag: a search the operator had already planned was never added, so it stays.
-  plan.urls = plan.urls.filter((e) => taggedRequest(e?.why)?.[2] !== id);
-  plan.queries = plan.queries.filter((e) => taggedRequest(e?.why)?.[2] !== id);
-  for (const q of queries) if (!plan.queries.some((e) => (typeof e === 'string' ? e : e?.q) === q.q)) plan.queries.push(q);
-  for (const u of urls) if (!plan.urls.some((e) => (typeof e === 'string' ? e : e?.url) === u.url)) plan.urls.push(u);
-  writeJson(planPath, plan);
+  // An earlier run's entries are replaced, not added to. Only the entries this request added carry its tag, so what the operator
+  // had planned stays. They are written though another entry names the page, or asks the question: their tag is how the request's
+  // row is found again, and without one each sending of it added a row (the phase-2 review of the reader, 2026-12-26, F16). A run
+  // fetches a page planned twice once, and asks a question once.
+  plan.urls = [...plan.urls.filter((e) => taggedRequest(e?.why)?.[2] !== id), ...urls];
+  plan.queries = [...plan.queries.filter((e) => taggedRequest(e?.why)?.[2] !== id), ...queries];
+  writeOr('research/plan.json', plan);
+  written.push(['research/plan.json', source]);
 
   // The settings of the plan.json just written, from what was written: read back, a refused reading
   // gave the defaults.
@@ -394,7 +443,7 @@ export function applyRequest(project, id, request, pages) {
     queries,
     urls,
   };
-  writeJson(path.join(project, planFile), runPlan);
+  writeOr(planFile, runPlan);
   return { unknown, planFile, plan: runPlan };
 }
 

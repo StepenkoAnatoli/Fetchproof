@@ -7,7 +7,7 @@
 // protocol's, and it belongs to a person.
 
 import '../lib/require-node.mjs';
-import { parseFlags, refuseUnknownFlags, checkFlagValues, exitAfterFlush } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, exitAfterFlush, PATHS, resolve, readDocumentState, fileUnreadable } from '../lib/core.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { evidenceContext, renderContext } from '../lib/evidence-context.mjs';
 import { printableJson } from '../lib/render.mjs';
@@ -49,6 +49,14 @@ const corpus = readCorpus(root);
 const limit = Number(flags.limit) > 0 ? Number(flags.limit) : 420;
 
 if (!corpus.discovery.present) {
+  // A contract that is there and was not read is named, with the step that ends it: it was said not to be here, and to cd into the
+  // folder the command stood in (the phase-2 review of the reader, 2026-12-26, F8).
+  const why = corpus.problems.find((p) => p.file === PATHS.discovery);
+  const state = why ? {} : readDocumentState(resolve(root, PATHS.discovery));
+  if (why || state.unreadable) {
+    process.stderr.write(`${why ? `${PATHS.discovery} ${why.detail}` : fileUnreadable(resolve(root, PATHS.discovery), state).message}\n`);
+    process.exit(2);
+  }
   process.stderr.write(`no ${corpus.root ? 'research/DISCOVERY.md' : 'corpus'} here. cwd: ${root}\n`
     + 'The project is the current working directory; cd into it first.\n');
   process.exit(2);

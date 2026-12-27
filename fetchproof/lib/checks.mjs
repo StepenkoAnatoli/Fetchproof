@@ -7,12 +7,12 @@
 // the verdict's single judgement, in lib/preflight.mjs.
 
 import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, isoDay, urlKey, readText, kitCommand, compareText } from './core.mjs';
-import { captureOf, traceOf, citedIds, nearMissIds, stripReviewNotes, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail, shownText } from './corpus.mjs';
+import { captureOf, traceOf, citedIds, nearMissIds, stripReviewNotes, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail, seenText, shownText } from './corpus.mjs';
 import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './similarity.mjs';
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
-import { quoteAnchors, quotePlace, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
+import { quoteAnchors, quotePlace, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, sameText, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
 import { draftStamp, briefInputsHash, briefState, redraftCommand, oldNameRemedy } from './brief.mjs';
 import { goneStatus, standingFailure } from './fetch-failure.mjs';
 import { rawPath, spellingKey, misspelledCapture, misspelledCitation, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
@@ -78,9 +78,9 @@ function discoveryContract(corpus) {
     // intent sat under its new name (found 2026-09-27).
     out.push(finding('fail', 'discovery-contract', 'build-intent', corpus.intentHidden
       ? `${PATHS.discovery}:${corpus.intentHidden} heads a Build intent that GitHub does not show - the heading or its text stands in a comment, a code block, `
-        + 'an HTML block or a link definition; move it out, so that whoever reads the contract sees what is being built'
+        + 'an HTML block or a link definition, or is struck through; move it out, so that whoever reads the contract sees what is being built'
       : corpus.intentHeading === false ? `${PATHS.discovery} has no "## Build intent" heading - the gate reads the intent from under that exact heading`
-        : '## Build intent is empty, or still the scaffold\'s own words - state what is being built, for whom, and what "done" means'));
+        : '## Build intent is empty, still the scaffold\'s own words, or opens with TODO or TBD - state what is being built, for whom, and what "done" means'));
   }
   if (!corpus.unknowns.length) {
     out.push(finding('fail', 'discovery-contract', 'no-unknowns',
@@ -519,8 +519,10 @@ function gateIntegrity(corpus, options = {}) {
 // The words of a cell that cites no row which are written like an ID of `letter`'s table - `e-19`,
 // or `E-22` with an en dash - named, and still not read as citations: the finding said "cites no
 // E-## row" of a cell that showed one, and sent the agent to collect evidence it held
-// (independent audit 2026-11-04, FP-037 (B-7); ADR-0244).
+// (independent audit 2026-11-04, FP-037 (B-7); ADR-0244). An ID it holds that no reader sees there (`seenText`) is named too.
 function nearMissNote(cell, letter, column) {
+  const unseen = citedIds(stripReviewNotes(cell)).filter((id) => id.startsWith(`${letter}-`));
+  if (unseen.length) return ` - ${unseen.join(', ')} in its ${column} cell is struck through, or stands in a comment, a tag or a link's target, and cites nothing`;
   const near = [...new Map(nearMissIds(stripReviewNotes(cell))
     .filter((m) => m.id.startsWith(`${letter}-`)).map((m) => [m.text, m])).values()];
   if (!near.length) return '';
@@ -579,9 +581,9 @@ function unknownClosure(corpus, options = {}) {
 
   for (const unknown of corpus.unknowns) {
     if (unknown.status === 'KNOWN-UNKNOWN') {
-      if (!unknown.evidence.trim()) {
+      if (!seenText(unknown.evidence).trim()) {
         out.push(finding('fail', 'unknown-closure', 'verification-step',
-          `${unknown.id} is KNOWN-UNKNOWN with an empty Evidence cell - name the day-one verification step`,
+          `${unknown.id} is KNOWN-UNKNOWN with an empty Evidence cell${unknown.evidence.trim() ? ', as GitHub shows it' : ''} - name the day-one verification step`,
           { row: unknown.id, line: unknown.line }));
       }
       continue;
@@ -705,9 +707,9 @@ function subtopicCoverage(corpus) {
       continue;
     }
     if (row.status === 'DISMISSED') {
-      if (!row.coveredBy.trim()) {
+      if (!seenText(row.coveredBy).trim()) {
         out.push(finding('fail', 'subtopic-coverage', 'dismissed-without-reason',
-          `${row.id} is DISMISSED with no reason - a dismissal without a reason is a silent gap wearing a label`,
+          `${row.id} is DISMISSED with no reason${row.coveredBy.trim() ? ' that GitHub shows' : ''} - a dismissal without a reason is a silent gap wearing a label`,
           { row: row.id, line: row.line }));
       }
       continue;
@@ -1098,16 +1100,19 @@ function movedAfterScrape(corpus, row, rank, fetches) {
  * `supersededRows` reads rows alone: with that one row deleted the old row was current again, and a claim the kit's
  * own ledger shows replaced passed (Fable's review, 2026-12-24, F-17). Asked of a page that has not moved since
  * (`movedAfterScrape`, which judges the capture it landed on). `named` holds the captures the rows name, each by its
- * `spellingKey`: a Raw cell that spells one otherwise names it, and is `raw-spelling`'s to report.
+ * `spellingKey`: a Raw cell that spells one otherwise names it, and is `raw-spelling`'s to report. A refresh that found the
+ * same text replaced nothing: the hashes of the two files differ by the day they hold, so it is the text below that is
+ * compared (the phase-2 review of the reader, 2026-12-26, F7).
  */
-function unnamedRefresh(corpus, row, rank, fetches, named) {
+function unnamedRefresh(corpus, row, rank, fetches, named, compared) {
   if (!row?.url) return null;
   const own = rank.get(row.raw || captureOf(corpus, row)?.file);
   const at = fetches.landedScrape.get(urlKey(row.url)) ?? -1;
   if (own === undefined || at <= own) return null;
   const { [own]: was, [at]: now } = corpus.ledger.entries;
   const file = rawPath(now.raw);
-  if (!file || named.has(spellingKey(file)) || (was.bodySha256 && was.bodySha256 === now.bodySha256)) return null;
+  if (!file || named.has(spellingKey(file)) || (was.bodySha256 && was.bodySha256 === now.bodySha256)
+    || sameText(compared, rawPath(was.raw), file)) return null;
   return { file, day: String(now.at ?? '').slice(0, 10) };
 }
 
@@ -1291,11 +1296,15 @@ function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fe
   }
   return finding('fail', 'evidence-supersession', 'cites-superseded-row',
     `${unknown.id} rests on ${id}, and ${move}, `
-    + (current ? `${recorded}. ` : `and no evidence row names its capture ${moved.file}. `)
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+    + (current ? `${recorded}. ` : `and no evidence row names its capture ${moved.file}, so give it one. `)
+    + `Re-read it, then ${MOVE_THE_CITATION}`
     + (recheck ? `${recheck.reason} ` : '') + REFRESH_LIMIT,
     fields);
 }
+
+// What ends a reopened citation. A reason recorded with the citation left where it was ended nothing, in whichever place it was written, though
+// the words offered it (the phase-2 review of the reader, 2026-12-26, F26; ADR-0026, amended).
+const MOVE_THE_CITATION = 'move the citation to it, and record there why the earlier reading still holds, if it does. ';
 
 function evidenceSupersession(corpus) {
   const out = [];
@@ -1319,13 +1328,13 @@ function evidenceSupersession(corpus) {
       // is the newest word on that page, so it is judged before - and instead of - any earlier
       // refresh that superseded the row by URL.
       const moved = movedAfterScrape(corpus, rowOf(id), rank, fetches);
-      const unnamed = moved ? null : unnamedRefresh(corpus, rowOf(id), rank, fetches, named);
+      const unnamed = moved ? null : unnamedRefresh(corpus, rowOf(id), rank, fetches, named, compared);
       if (unnamed) {
         out.push(finding('fail', 'evidence-supersession', 'cites-superseded-row',
           `${unknown.id} rests on ${id}, and the refresh on ${unnamed.day} kept a newer capture of its page, ${unnamed.file}, that no evidence row names. `
           + `Put its row back in ${PATHS.evidence} - from git, by hand with the page's URL, the capture's date and that file in the Raw cell, or by `
-          + 'a run of research.mjs whose plan names the page, which writes it from a capture still fresh - then re-read it, and move the citation or record why the earlier reading '
-          + `still holds. ${REFRESH_LIMIT}`,
+          + 'a run of research.mjs whose plan names the page, which writes it from a capture still fresh that the file does not name elsewhere. Then re-read it, and '
+          + MOVE_THE_CITATION + REFRESH_LIMIT,
           { row: unknown.id, line: unknown.line, superseded: id, file: unnamed.file }));
         continue;
       }
@@ -1364,7 +1373,7 @@ function evidenceSupersession(corpus) {
       }
       out.push(finding('fail', 'evidence-supersession', 'cites-superseded-row',
         `${unknown.id} rests on ${id}, which has been superseded by ${replacement.id} - a fresher capture of the same URL `
-        + `(${replacement.retrieved}). Re-read it, then move the citation or record why the earlier reading still holds. `
+        + `(${replacement.retrieved}). Re-read it, then ${MOVE_THE_CITATION}`
         + `${recheck.reason} ${REFRESH_LIMIT}`,
         { row: unknown.id, line: unknown.line, superseded: id, by: replacement.id }));
     }

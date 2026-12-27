@@ -9,7 +9,7 @@
 // `command(args)` survives as a DISPLAY-ONLY rendering (dry-run output, the ledger's
 // `cmd` annotation). Nothing executes it.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync, searchFolders } from './programs.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CHILD_OUTPUT_LIMIT, outputOverflow, noAnswerWithin, withoutSecrets, stderrReason, partialContentReason } from './runtime.mjs';
@@ -86,9 +86,9 @@ export function unsafeCmdArgs(args) {
 
 // ---------------------------------------------------------------- program resolution
 
-/** Full path off PATH + PATHEXT. Returns null when the program is not installed. */
+/** Full path off the folders PATH names in full (`searchFolders`) + PATHEXT. Returns null when the program is not installed. */
 export function resolveProgramPath(program = PROGRAM, env = process.env, platform = process.platform) {
-  const dirs = String(env.PATH || env.Path || '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
+  const dirs = searchFolders(env, platform);
   const exts = platform === 'win32'
     ? String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
     : [''];
@@ -565,6 +565,14 @@ export function searchCredits(results) {
   return 2 * Math.max(1, Math.ceil(results / 10));
 }
 
+/**
+ * What the CLI prints in place of JSON for a search that found nothing, `--json` or not: for each such search in v1.23.3, and in
+ * v1.25.3 where the answer carries no `data.tools`, as a self-hosted server's does (firecrawl/cli, src/commands/search.ts, read
+ * 2026-12-26). Read as an answer that was lost, a quiet topic was a failed search (the phase-2 review of the collection,
+ * 2026-12-26, F9).
+ */
+const NOTHING_FOUND = 'No results found.';
+
 export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
   const argv = ['search', String(query), '--limit', String(limit), '--json'];
   // `textRefused`: refused for the query's own text, before the CLI was started. Asked again as written it is refused again,
@@ -578,9 +586,10 @@ export function search(query, { limit = 8, execFn = exec, ...opts } = {}) {
     return failed('a Windows .cmd shim cannot take this query safely - leave out % & | < > ^ ( ) ", backticks, tabs and line breaks', true);
   }
   if (!result.ok) return failed(result.stderr || `firecrawl exited ${result.status}`);
-  const answer = answerOf(result.stdout, { call: 'the search', lacks: 'no results were returned', env: opts.env });
+  const nothing = String(result.stdout ?? '').trim() === NOTHING_FOUND;
+  const answer = nothing ? {} : answerOf(result.stdout, { call: 'the search', lacks: 'no results were returned', env: opts.env });
   if (answer.error) return failed(answer.error);
-  const results = normalizeSearch(result.stdout);
+  const results = nothing ? [] : normalizeSearch(result.stdout);
   // Counted, as the SerpAPI adapter counts its own (found 2026-09-27: Firecrawl searches cost
   // credits and the kit recorded none). The cost is an ESTIMATE (`searchCredits`), by the
   // results that came back.

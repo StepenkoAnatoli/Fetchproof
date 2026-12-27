@@ -6,7 +6,7 @@
 import '../lib/require-node.mjs';
 import path from 'node:path';
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn } from '../lib/programs.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, tolerateClosedStdout } from '../lib/core.mjs';
 import { createPanel } from '../lib/panel.mjs';
 

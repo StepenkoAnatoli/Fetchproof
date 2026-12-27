@@ -14,6 +14,8 @@
 // quoted attribute, several hrefs in one tag, a '<' that starts no tag, comments, entities.
 
 import { test, describe, assert } from './harness.mjs';
+// As a namespace: on code without `holdsWithin` the file still loads, and its test fails for its reason.
+import * as core from '../lib/core.mjs';
 import * as linear from '../lib/http-transport.mjs';
 import * as regex from './fixtures/regex-extract.mjs';
 
@@ -232,8 +234,35 @@ test('a page of many small blocks loses none it keeps, and each that is not show
   assert.ok(many > 0 && many < 500, `${many} of 500 counted as left out`);
 });
 
+// The phase-2 review of the collection, 2026-12-26, F5 and F6: the answers of `includes`, by steps of 64 characters, and what each costs.
+test('a part is found where includes finds it, for a purse that every look is paid from, and not once that is empty', () => {
+  const next = rng(20261226);
+  const some = (n, letters) => Array.from({ length: n }, () => letters[Math.floor(next() * letters.length)]).join('');
+  let held = 0;
+  for (let i = 0; i < 4000; i += 1) {
+    const unit = some(1 + Math.floor(next() * 5), 'ab');
+    const text = `${some(Math.floor(next() * 40), 'ab')}${unit.repeat(1 + Math.floor(next() * 120))}${some(Math.floor(next() * 40), 'abc')}`;
+    const at = Math.floor(next() * text.length);
+    const cut = text.slice(at, at + 1 + Math.floor(next() * 300));
+    const part = i % 3 ? cut : `${cut.slice(0, -1)}${some(1, 'abc')}`;
+    const purse = { left: 1e9 };
+    assert.equal(core.holdsWithin(purse, text, part), text.includes(part), JSON.stringify([text, part]));
+    assert.ok(purse.left <= 1e9, 'a look was not paid');
+    if (part.length > 64 && text.includes(part)) held += 1;
+  }
+  assert.ok(held > 500, `only ${held} of 4000 texts held a part of more than one step`);
+  const purse = { left: 1000 };
+  assert.deepEqual([core.holdsWithin(purse, 'a'.repeat(900), 'a'.repeat(900)), purse.left <= 0, core.holdsWithin(purse, 'a', 'a')], [false, true, false]);
+});
+
 test('extraction time grows linearly with a page of unclosed tags, not quadratically', () => {
   const shapes = {
+    // A block that repeats itself was searched for by its text (the phase-2 review of the collection, 2026-12-26, F6): the declared one, to
+    // cut it out of the page; one that holds no word the kept part lacks; and the kept part, in a longer block of fewer words, whose first
+    // words use up V8's simple search. Before their fix each read 7.5x or more.
+    'a declared block that repeats itself': (n) => `<p>${'a '.repeat(n / 2)}</p><main>${'a '.repeat(n / 8)}zz ${'a '.repeat(n / 8)}</main>`,
+    'a block that repeats the kept one': (n) => `<div>zz ${'a '.repeat(n / 2)}</div><div>${'a '.repeat(n / 8)}zz ${'a '.repeat(n / 8)}</div>`,
+    'a longer block of fewer words than the kept one': (n) => `<div>${'a '.repeat(2000)}${'b'.repeat(n / 2)} ${'a '.repeat(n / 4 - 10)}</div><div>${'a '.repeat(2000)}zz ${'a '.repeat(n / 4)}</div>`,
     'unclosed <div>': (n) => '<div>word '.repeat(n),
     'unclosed <script': (n) => '<script>x '.repeat(n),
     'unclosed <p><b>': (n) => '<p><b>word '.repeat(n),

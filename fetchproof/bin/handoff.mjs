@@ -51,7 +51,10 @@ if (report.ok) {
   // The corpus arrived whole; whether anyone reviewed the handoff is a separate fact, and
   // phase 2 starts from the brief.
   if (report.brief.state === 'draft') {
-    process.stdout.write(`\nnote: research/BRIEF.md is a draft - ${report.brief.todo.join(', ')} still TODO. It is not a reviewed\n`
+    const { todo, hidden } = report.brief;
+    const said = [todo.filter((key) => !hidden[key]).join(', '), ...Object.entries(hidden).map(([key, line]) => `${key} hidden by what its line ${line} opens`)];
+    if (said[0]) said[0] += ' still TODO';
+    process.stdout.write(`\nnote: research/BRIEF.md is a draft - ${said.filter(Boolean).join('; ')}. It is not a reviewed\n`
       + 'handoff: ask whoever ran phase 1 to answer those sections before building on it.\n');
   } else if (report.brief.state === 'template') {
     process.stdout.write('\nnote: research/BRIEF.md has not been drafted - there is no handoff to build from yet.\n');

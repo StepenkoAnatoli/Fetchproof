@@ -5,10 +5,12 @@
 // sections through it, so the writer and its readers cannot drift.
 
 import { PATHS, resolve, readDocument, writeText, today, documentCommand, kitCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
-import { readCorpus, sectionOf, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
+import { readCorpus, sectionOf, sectionHiddenFrom, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
 import { letters, ownLetters } from './finding.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
 import { renderGateWarnings, printsInCommand } from './render.mjs';
+import { STILL_TO_DO } from './finding.mjs';
+import { TEMPLATE_DIR, isUneditedTemplate } from './scaffold.mjs';
 
 // What the drafter writes under a judged heading, after the marker: what the reviewer is asked to
 // write there, never an answer. The renderer writes it from here and `judgedSection` takes it back
@@ -143,6 +145,13 @@ export function draftStamp(text) {
   return { edited: shortHash(rest) !== m[1], inputs: m[2], gate: m[3] ?? 'unknown' };
 }
 
+/** Whether the brief was answered over the corpus as it stands: what an approval asks of a brief (`deriveState`). */
+export function reviewedAsItStands(corpus) {
+  const text = corpus.brief?.text ?? '';
+  const stamp = draftStamp(text);
+  return briefState(text) === 'authored' && (!stamp || stamp.inputs === briefInputsHash(corpus));
+}
+
 /** What redrafts a brief, and what becomes of the words in it; `stamp` is its `draftStamp`, null where it has none. */
 export function redraftCommand(stamp) {
   if (stamp?.edited === false) return kitCommand('brief.mjs');
@@ -166,25 +175,26 @@ export function briefSection(text, key) {
   return sectionOf(text, section.heading);
 }
 
-/** A bare `TODO` or `TBD` as a judged section's first word, in upper case (ADR-0014). */
-const STILL_TO_DO = /^[^\p{L}\p{N}]*(?:TODO|TBD)(?![\p{L}\p{N}])/u;
-
 /**
  * A judged section and how it reads, `status` (ADR-0208): `todo` while the **TODO** marker stands
  * in it, or while it opens with a bare `TODO` or `TBD` - in upper case, so a decision that begins
  * with the word "Todo" is read as written (ADR-0014); `empty` when it holds nothing the reviewer
  * wrote - no text, or only the drafter's prompt, whatever was done to its spacing, punctuation and
- * line breaks; else `answered`, the one the approval reads. The bar is a word of the reviewer's
+ * line breaks; `hidden` when it is in the text and GitHub shows none of it, as below a code block an
+ * earlier answer left open, `hiddenFrom` the line that opens what hides it - it was `empty`, its
+ * reviewer told to write what stood there (the phase-2 review of the collection, 2026-12-26, F11);
+ * else `answered`, the one the approval reads. The bar is a word of the reviewer's
  * own, not a length: "None." answers a Contradictions section. Whether an answer is any good is
  * not a question a string can settle, and this does not ask it.
  */
 export function judgedSection(text, key) {
   if (!JUDGED_SECTIONS.includes(key)) return null;
-  const { prompt, earlier } = BRIEF_SECTIONS.find((s) => s.key === key);
+  const { heading, prompt, earlier } = BRIEF_SECTIONS.find((s) => s.key === key);
   const body = briefSection(text, key);
-  const status = body.includes(TODO_MARK) || STILL_TO_DO.test(body) ? 'todo'
+  const hiddenFrom = sectionHiddenFrom(text, heading);
+  const status = hiddenFrom ? 'hidden' : body.includes(TODO_MARK) || STILL_TO_DO.test(body) ? 'todo'
     : ownLetters(body, [prompt, ...earlier]) ? 'answered' : 'empty';
-  return { key, body, answered: status === 'answered', status };
+  return { key, body, answered: status === 'answered', status, hiddenFrom };
 }
 
 /**
@@ -312,7 +322,9 @@ function priorBlock(root, snapshot) {
   // read in any of them (`escapeAnywhere`): read as one run, a `[` left open or a backtick in one
   // paragraph hid a bare URL of the next glued to raw HTML, which GitHub linked (the re-review of
   // c0bdbbf, C36b-F2). Each line, a carriage return's too, is quoted: a line after a lone one left the quote.
-  const quoted = `> ${foldLineEndings(escapeAnywhere(prior.text.trim())).split('\n').join('\n> ')}`;
+  // One registered from a file saved as UTF-16, before that was refused, has a NUL beside every letter: left out here, as the brief
+  // is a document the gate reads, and failed on them for good (the phase-2 review of the reader, 2026-12-26, F2).
+  const quoted = `> ${foldLineEndings(escapeAnywhere(prior.text.replaceAll('\u0000', '').trim())).split('\n').join('\n> ')}`;
   // The heading and its italic line claim the order, so a prior the gate fails for its order
   // gets neither - a lost ledger's prior read "registered before anything was collected"
   // until 2026-10-18 (review of #353), as a late one still did under its own warning.
@@ -438,11 +450,14 @@ ${TODO_MARK} - ${BRIEF_SECTIONS[4].prompt}
 `;
 
   // A redraft over a brief that holds anybody's words keeps it beside the new draft: --force had
-  // restored the TODOs and kept nothing of the answers it replaced (found 2026-09-27), and a brief
-  // written below the scaffold's marker was drafted over without a word (with F-74, 2026-12-25).
+  // restored the TODOs and kept nothing of the answers it replaced (found 2026-09-27). Whose words they are is asked of the whole
+  // text, against the scaffold's: asked of the kit's own headings alone, a brief written under others, in bold or in a paragraph
+  // above them was drafted over without a word (the phase-2 review of the reader, 2026-12-26, F1). An older kit's scaffold had the
+  // old name in its marker, and its command without quotes.
   let backup;
-  const written = state !== 'template' || BRIEF_SECTIONS.some((s) => sectionOf(existing, s.heading, { shown: false }));
-  if (!untouched && written) backup = keepBackup(root, PATHS.brief, existing, date);
+  const plain = (text) => text.replace('research-kit:', 'fetchproof:').replaceAll('"', '');
+  const scaffolded = isUneditedTemplate(plain(readDocument(resolve(TEMPLATE_DIR, PATHS.brief), '')), plain(existing));
+  if (existing.trim() && !untouched && !scaffolded) backup = keepBackup(root, PATHS.brief, existing, date);
   const gate = gatePasses === null ? 'unknown' : (gatePasses ? 'pass' : 'fail');
   const stamped = `${body}\n<!-- fetchproof:brief-draft body=${shortHash(body)} inputs=${briefInputsHash(snapshot)} gate=${gate} -->\n`;
   writeText(file, stamped);
