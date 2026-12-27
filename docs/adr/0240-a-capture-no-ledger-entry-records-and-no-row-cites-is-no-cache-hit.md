@@ -228,6 +228,10 @@ second time (the phase-2 review of the reader, 2026-12-26, finding 3).
    - that the brief was answered without: an authored brief, over the corpus as it stands. Drafting it again takes the page in,
      and the run says so. Where a citation rests on an older text of the page the row is written all the same, as the gate fails
      that project and names a run as a way to put the row back.
+
+   So no run ends the warning on a citation older than the limit whose page was captured again since, unchanged, and has no row for it.
+   The warning had named such a run each time. It names the capture and the row to write by hand (the last review before the push,
+   2026-12-27, finding 10).
 2. **Any other deleted row comes back**, and the run says how to leave the page out: delete the row, and name its capture below
    the table.
 3. **A fetch that reuses a capture lets its row stand**, however the Raw cell names it: a link, a code span, backslashes or

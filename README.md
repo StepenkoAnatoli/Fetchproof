@@ -254,6 +254,8 @@ when that project's copy does not - and its last line names the version of the c
 ran from (`kit 0.9.5`): run the deployed `~/.agents/fetchproof/bin/doctor.mjs` to see the one
 this machine runs.
 Each release is tagged `v<version>` and has its entry in [`CHANGELOG.md`](CHANGELOG.md).
+What an update from 0.9.5 asks of you stands at its top, under
+[Upgrading from 0.9.5](CHANGELOG.md#upgrading-from-095).
 
 ```bash
 git pull origin main
@@ -289,9 +291,10 @@ the path, and it leaves `$HOME` as written.
 
 Pulling is not enough. The kit's folder, its deployed copy (`~/.agents/research-kit`), its
 files beside it and the `RESEARCH_KIT_*` variables were all renamed, and the new kit reads
-none of the old names. Follow the migration steps in [`CHANGELOG.md`](CHANGELOG.md#unreleased)
-once, in order. The first step removes the old gates with the old kit, before the new one
-is installed. A clone made under the old name can point at the new address with
+none of the old names. Follow the six steps under "the kit is renamed Fetchproof" in
+[`CHANGELOG.md`](CHANGELOG.md#unreleased) once, in order. The first step removes the old gates
+with the old kit, before the new one is installed. A clone made under the old name can point at
+the new address with
 `git remote set-url origin https://github.com/StepenkoAnatoli/Fetchproof.git`.
 
 ## Try it in five minutes
@@ -855,7 +858,7 @@ every command. Every key is optional, and `doctor` warns of one the kit does not
 | `browserPath` | a full path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
 | `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a node on `PATH` that does not run, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook reads it at commit time, from the file the commands read - `FETCHPROOF_CONFIG` when that is set, else the one beside `FETCHPROOF_HOME`'s folder when that is set, else `~/.agents/fetchproof.config.json` - so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
-| `editGate.approve` | `true`, `false` | `false` | with `true`, Claude Code does not ask you before an edit that the edit-time gate judged and has no objection to, where the file is below the folder the session works in or in a git repository; your home folder, a folder above it, `/` and a whole Windows drive count as neither, nor under WSL does a Windows profile. Your own ask and deny rules still hold, and it still asks about any other file, and about one that decides permissions or the gates, such as `.claude/settings.json`, a git hook or this file. With `false` the gate says nothing of such an edit, and Claude Code asks as it would without the kit. `install-hooks.mjs --approve on` or `off` sets it, and it counts only in the config beside the deployed kit, not in another that `FETCHPROOF_CONFIG` names (ADR-0298) |
+| `editGate.approve` | `true`, `false` | `false` | with `true`, Claude Code does not ask you before an edit that the edit-time gate judged and has no objection to, where the file is below the folder the session works in or in a git repository; your home folder, a folder above it, `/` and a whole Windows drive count as neither, nor under WSL does a Windows profile. Your own ask and deny rules still hold, and it still asks about any other file, and about one that decides permissions or the gates, such as `.claude/settings.json`, a git hook or this file. With `false` the gate says nothing of such an edit, and Claude Code asks as it would without the kit. `install-hooks.mjs --approve on` or `off` sets it, with `--edit-only` where only that gate is installed, and it counts only in the config beside the deployed kit, not in another that `FETCHPROOF_CONFIG` names (ADR-0298) |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
 | `skillRoots` | a list of paths | `~/.claude/skills` | where the skill is installed |
 | `projectSkillDir` | a path inside a project | `.claude/skills` | where `install.mjs --into` writes the skills of a bound project |

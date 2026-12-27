@@ -5,6 +5,60 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+### Upgrading from 0.9.5
+
+What an update from 0.9.5 asks of you; the entries below give the reasons and the rest.
+
+1. If `~/.agents/research-kit` is there, do the six steps under "the kit is renamed Fetchproof" below before anything else, in their
+   order: the release of 2026-10-04 has that name. The first takes the old gates out with the old kit. Installed over instead, the old
+   commit gate runs after the new one at every commit, and a hooks folder of your own can be lost. If `~/.agents/fetchproof` is there
+   too, the new kit was installed already: pull and run `node fetchproof/bin/install-hooks.mjs --uninstall` first, and in the second
+   step rename no file over one that is there.
+2. Update every machine that runs the kit, and first the ones that install into a project you share: a kit of 0.9.5 or older
+   writes over what this one put there, and on Windows it can run a `git.exe` or `node.cmd` that a project holds.
+3. Have Node 22.22.1 or newer on the 22 line, or 24.13.1 or newer. `doctor` fails an older one.
+4. Pull, then run `node fetchproof/bin/install.mjs` and `node fetchproof/bin/install-hooks.mjs`, the second with `--git-only` or
+   `--edit-only` if you have only that gate. If you use `CLAUDE_CONFIG_DIR`, run both once for each folder it names.
+5. Run `doctor` and do what it says.
+6. Claude Code may ask you about edits it did not ask about before: the edit gate no longer answers "allow". To have the gate
+   approve what it has no objection to, run `install-hooks.mjs --approve on`, with `--edit-only` if you have only that gate.
+7. If you use the browser route, name the browser by its full path, in `browserPath` or `FETCHPROOF_BROWSER`, and look in your
+   Downloads folder for files you do not know: a page could put one there.
+8. On Linux and macOS, run `chmod 600 ~/.agents/fetchproof.config.json` if an older kit made that file.
+9. Commit `.written-by-fetchproof.json` with the skills of a project bound with `--into`.
+10. A skill that is a link to a folder of your own is no longer updated through it. To get the kit's copy, remove the link and
+    install again.
+
+**A project that passed can fail now.** Run `preflight` in each; a finding names the file, the line and the step that ends it. The
+usual causes: a Build intent that is still the scaffold's words or opens with `TODO`; a quote that is part of a longer word or
+number, or that the page strikes through; a table, an id or a reason that GitHub does not show; a second table for the same
+unknowns; a research file that is not UTF-8; a cited page that is gone or whose text changed; and a map written by hand that
+leaves out a required topic. `preflight --check` says `PARTIAL` where it said `PASS`.
+
+### Changes
+
+- **Fixed: a builder's request for a new topic is not paid for while the commit gate would refuse its project, and Resume pays for
+  no search twice** (the last review before the push, 2026-12-27; ADR-0063, ADR-0087, ADR-0112, ADR-0129, ADR-0148, ADR-0190,
+  ADR-0193, ADR-0240 and ADR-0295 amended).
+  - While a project is unfinished, its gate takes nothing from outside `research/` but the scaffold, and the panel's one example of a
+    folder for new topics was `projects`. A topic was paid for there, its commit was refused at every check, and the panel gave the way to
+    turn the gate off for the reason. The example is `research/topics` now; in another folder a topic waits, unpaid, with the gate's
+    reason, until the gate passes; and a commit that a hook refuses shows as BLOCKED, in the gate's own words.
+  - Where the credits ran out in the middle of a request, Resume asked its answered searches again, and you paid for them again. It asks
+    the others alone now, and fetches the pages that the answered ones had found.
+  - The collector takes a `remote.<name>.push` that sends the branch to its upstream, and a second remote of the same address, as a push
+    that reaches the builder. Where it cannot tell where `git push` goes, it says that, and what to set.
+  - `--uninstall` puts your hooks folder back for every repository, also where you type it in one that an `includeIf` of yours covers.
+  - On Windows `doctor` no longer says of a hook of your own that it "is not there" because its path is written as Git Bash writes it, or
+    without `.exe`; and an entry of PATH that ends in a stray quote no longer hides the folders after it from the kit.
+  - The message that has you move a damaged install record aside says that this forgets the Claude Code folders you installed into, and how
+    to have them recorded again.
+  - A quote is no longer found inside a name such as NoSQL: "SQL databases are supported" had passed where the page says "NoSQL
+    databases are supported". No citation fails because the last copy of its page, which was collected again unchanged, has no row; and the warning on
+    a citation past its age limit names such a copy, and the row to write by hand, since no run writes it.
+  - Builders are told how to put back a file that they changed for a test: from a copy. They commit nothing now, so
+    `git checkout` would take the unit's work with it. And the skills pass over `ledger-missing` only while `handoff` says that nothing
+    has been collected: a ledger that was lost on the way stops them. Four tests more, offline.
 - **Fixed: an edit from a session that reached its project by another name of the folder is judged, and approved, as the
   project's own; `--uninstall` names each edit gate it leaves and how to take it out; and the skills keep to folders, commits and
   pushes that the gates and GitHub take** (the phase-2 review of the pages, the skills and the tests, 2026-12-27; ADR-0033,
@@ -335,8 +389,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   amended). **After updating you may be asked about edits you were not asked about before.** The edit-time gate answered
   "allow" to every edit it had no objection to, in every folder, and Claude Code then did not ask you: not about its own
   settings, the kit's config or a git hook either. The gate now says nothing of such an edit, and Claude Code decides.
-  To have the gate approve them, run `install-hooks.mjs --approve on`, which sets `editGate.approve` in the machine
-  config, off by default. Claude Code then does not ask before an edit the gate judged and has no objection to, below
+  To have the gate approve them, run `install-hooks.mjs --approve on` (with `--edit-only` if you have only that gate), which
+  sets `editGate.approve` in the machine config, off by default. Claude Code then does not ask before an edit the gate judged and has no objection to, below
   the folder the session works in or in a git repository, but for a file that decides permissions or the gates. What the
   gate asks about and what it denies do not move. `{ "failopen": false }` left a machine on the defaults, and doctor
   said `READY`: doctor now warns of such a key and names the one it may mean. Each install wrote the kit's
@@ -3313,9 +3367,10 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
      auto-collect settings and daily meter); each file is there only if the old kit wrote it. Rename
      any `RESEARCH_KIT_*` variable you set to `FETCHPROOF_*`.
   3. Clone `https://github.com/StepenkoAnatoli/Fetchproof` and run `node fetchproof/bin/install.mjs`,
-     then `node fetchproof/bin/install-hooks.mjs`, then `node fetchproof/bin/doctor.mjs` until it
-     says `READY`. Delete `~/.agents/research-kit`, and `~/.agents/research-kit.config.json.last-good`
-     if it is there: it is the old kit's copy of its configuration, and the new kit keeps its own.
+     then `node fetchproof/bin/install-hooks.mjs` (with `--git-only` or `--edit-only` if you had only
+     that gate), then `node fetchproof/bin/doctor.mjs` until it says `READY`. Delete
+     `~/.agents/research-kit`, and `~/.agents/research-kit.config.json.last-good` if it is there: it is
+     the old kit's copy of its configuration, and the new kit keeps its own.
      If the install says it `left <project>/.claude/skills/research-first as it is`, that copy was
      changed since the old kit wrote it, and it keeps commands that name the deleted folder: rename
      or remove it, then run `node fetchproof/bin/install.mjs --into <that project>`. Run that for each

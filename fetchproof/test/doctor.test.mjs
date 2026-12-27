@@ -127,6 +127,37 @@ test('the hooks folder git runs is the one an install records and an uninstall g
   }
 }, { periods: 3 });
 
+// The last review before the push, 2026-12-27, finding 5: typed in a repository that a conditional include covers, the uninstall took what that
+// include names for the machine's, said that it had restored the operator's folder, and left it set in no other repository, with both records
+// of it cleared. So too of a gate that an older kit installed, whose record does not say what the install wrote over; and a folder that only
+// the include names is not set for the machine. Nor is an empty value, which turns the machine's folder off, written over that include. And his
+// own line goes back though a shared file names the same folder: an include that it had overruled won without it.
+test('an uninstall typed in a repository that a conditional include covers leaves the hooks folder set where it was, there and elsewhere', () => {
+  requireGit('the files a machine names its hooks folder in');
+  for (const [name, elsewhere, files, older] of [
+    ['his own line too', 'theirs', ({ own, works }) => own + works('theirs')], ['his own line too, the gate an older kit\'s', 'theirs', ({ own, works }) => own + works('theirs'), true],
+    ['the include alone', '', ({ works }) => works('theirs')], ['turned off in a shared file', '', ({ shared, works }) => shared('') + works('theirs')],
+    ['his own line below the include it overrules', 'theirs', ({ own, shared, works }) => shared('theirs') + works('others') + own],
+  ]) {
+    const { dir, env } = machine();
+    const at = (...names) => path.join(dir, ...names).split(path.sep).join('/');
+    const gitPaths = { cwd: at('work'), env: { ...process.env, GIT_CONFIG_GLOBAL: at('gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+    for (const folder of ['theirs', 'others', 'work']) fs.mkdirSync(at(folder));
+    const line = (folder) => `[core]\n\thooksPath =${folder && ` ${at(folder)}`}\n`;
+    const reads = (file, when = '') => (folder) => { writeText(at(file), line(folder)); return `[include${when}]\n\tpath = ${at(file)}\n`; };
+    writeText(at('gitconfig'), files({ own: line('theirs'), shared: reads('shared'), works: reads('works', `If "gitdir:${fs.realpathSync.native(at('work')).split(path.sep).join('/')}/"`) }));
+    const git = (cwd, ...args) => spawnSync('git', args, { cwd, env: gitPaths.env, encoding: 'utf8', windowsHide: true }).stdout.trim();
+    git(at('work'), ...fixtureInitArgs());
+    const runs = () => [dir, at('work')].map((cwd) => git(cwd, 'config', 'core.hooksPath'));
+    const before = runs();
+    assert.deepEqual(before, [elsewhere && at('theirs'), at('theirs')], `${name}: the premise`);
+    for (const time of ['first', 'again']) assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: at('work') }).ok, true, `${name}, ${time}`);
+    if (older) writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify({ ...readJson(env.FETCHPROOF_INSTALL_STATE), wroteOver: undefined }));
+    assert.equal(removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths }).restored, name.startsWith('turned off') ? '' : at('theirs'), name);
+    assert.deepEqual(runs(), before, name);
+  }
+}, { periods: 2 });
+
 // The same review, finding 18: a file included below the [core] section an install writes in is read after its line, so git ran the folder that
 // file names; the install said "installed", doctor's fix was that install, and an uninstall left the gate's line there for good. The install and
 // its preview refuse, in words that name both files and the one step, which doctor gives as its fix, and the uninstall finds the line wherever it
@@ -1403,6 +1434,18 @@ test('an install leaves a guard that is given the gate\'s hook, and replaces the
   assert.deepEqual(gone, ['fail', `${settingsFile} registers ${path.join(before, EDIT_GATE_HOOK)}, which is not there: it fails at every edit, and with onFailure "block" it blocks each one`]);
   only(run(own));
   assert.equal(edits().length, 1);
+  // Guards that run under Git Bash on Windows: by its `/c/...` path, by a name without `.exe`, and with an option that begins with a slash. doctor
+  // said of each that it is not there and to take it out (the last review before the push, 2026-12-27, finding 7). Elsewhere the last two do name
+  // a file that is not there.
+  const windows = process.platform === 'win32';
+  const gate = `"${path.join(KIT_ROOT, EDIT_GATE_HOOK)}"`;
+  for (const name of ['guard.mjs', 'guard.exe']) writeText(path.join(dir, name), '');
+  const inBash = windows ? `/${dir[0].toLowerCase()}${dir.slice(2).split(path.sep).join('/')}` : dir;
+  for (const [command, found] of [[`node "${inBash}/guard.mjs" --protect ${gate}`, 1], [`"${path.join(dir, 'guard')}" ${gate}`, windows ? 1 : 2],
+    [`"${path.join(dir, 'guard.exe')}" /protect ${gate}`, windows ? 1 : 2], [`"${path.join(dir, 'none')}" ${gate}`, 2]]) {
+    only(run(own), run(command));
+    assert.equal(edits().length, found, command);
+  }
 });
 
 test('--dry-run writes nothing and says what it would do', () => {
@@ -3149,7 +3192,8 @@ test('an install state that does not parse is never written back: install, unins
       assert.match(words, problem, `${kind}, ${label}`);
       assert.match(words, /It is the installer's record - the hooks folder the commit gate replaced and hands on to, the projects bound, the skill hashes - /, `${kind}, ${label}`);
       assert.ok(words.includes('Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records, '
-        + 'and a skill set that was turned off (install.mjs --skill-set off turns it off again), and keeps the hooks folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${kind}, ${label}: ${words}`);
+        + 'and a skill set that was turned off (install.mjs --skill-set off turns it off again), and the Claude Code folders an install used (run install.mjs and install-hooks.mjs again '
+        + 'with CLAUDE_CONFIG_DIR set to each: until then editGate.approve covers it and --uninstall does not name its gate), and keeps the hooks folder git records itself (git config --global fetchproof.previousHooksPath) - then run again.'), `${kind}, ${label}: ${words}`);
     }
   }
 });

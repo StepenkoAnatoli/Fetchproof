@@ -137,10 +137,12 @@ test('recheck 2: the one quote is gone from the new page - reopen, naming the qu
     + 'The page changed, or the converter changed without being recorded. Both are possible.'), detail);
 });
 
-// The phase-2 review of the reader, 2026-12-26, F22: a hyphen beside a digit ended a word, so the old words were in the reversed page.
-test('a refresh that reversed the quoted words with a prefix reopens, whether a letter or a digit stands after its hyphen', () => {
+// The phase-2 review of the reader, 2026-12-26, F22: a hyphen beside a digit ended a word, so the old words were in the reversed page. So did
+// any capital beside a small letter (the last review before the push, 2026-12-27, finding 11).
+test('a refresh that reversed the quoted words with a prefix reopens, whether a letter or a digit stands after its hyphen, or it has none', () => {
   for (const [page, reversed] of [['2xx responses are not billed on any plan.', 'Non-2xx responses are not billed on any plan.'],
-    ['Commercial use is allowed on every plan.', 'Non-commercial use is allowed on every plan.']]) {
+    ['Commercial use is allowed on every plan.', 'Non-commercial use is allowed on every plan.'],
+    ['SQL databases are supported on the free plan.', 'NoSQL databases are supported on the free plan.']]) {
     const dir = makePassingProject(tempDir('fp-recheck-'), { date: DAY1 });
     refresh(dir, `# Limits\n\n${`${page} `.repeat(30)}`, { date: DAY1 });
     corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01', '| CLOSED | E-02'));
@@ -792,9 +794,10 @@ const CHANGED = `# Limits\n\n${PAID.concat(' ').repeat(30)}`;
 
 test('a refresh whose evidence row was deleted fails the citation, naming the capture no row names; the row put back, it is judged again (F-17)', () => {
   // Judged before any earlier refresh: E-02 still holds the quote, and the newest capture is E-03's.
-  for (const pages of [[CHANGED], [SAME_PAGE, CHANGED]]) {
+  // Nor is it enough that an older row holds its text: E-02 does in the third.
+  for (const pages of [[CHANGED], [SAME_PAGE, CHANGED], [CHANGED, SAME_PAGE, CHANGED]]) {
     const dir = quotedProject();
-    const { entry, row } = pages.map((page, i) => refresh(dir, page, { date: [DAY2, DAY3][i] })).at(-1);
+    const { entry, row } = pages.map((page, i) => refresh(dir, page, { date: [DAY2, DAY3, '2026-10-24'][i] })).at(-1);
     const whole = readText(resolve(dir, PATHS.evidence));
     dropRow(dir, row.id);
     const { findings, mine } = about(dir);
@@ -817,6 +820,19 @@ test('a refresh whose evidence row was deleted fails the citation, naming the ca
     assert.deepEqual([run.cached, run.restored, run.spent, readText(resolve(dir, PATHS.evidence))], [1, 1, 0, whole]);
     reopened(dir, 'the row a run wrote');
   }
+  // Nor that the table's last row does: the page changed and changed back on one day, so the changed page's row is last and E-01 is current,
+  // and changed again on a later day (the check of the fixes of the last review before the push, 2026-12-27).
+  const back = quotedProject();
+  refresh(back, CHANGED, { date: DAY1 });
+  appendFetch(back, { ...readCorpus(back).ledger.entries.find((e) => e.raw === rowOf(back, 'E-01').raw), at: `${DAY1}T12:00:00.000Z` });
+  assert.deepEqual([supersededRows(readCorpus(back)).size, supersededRows(readCorpus(back)).get('E-02')?.id], [1, 'E-01'], 'E-01 must be current, or this proves nothing');
+  const { entry, row } = refresh(back, CHANGED, { date: DAY2 });
+  const whole = readText(resolve(back, PATHS.evidence));
+  dropRow(back, row.id);
+  assert.deepEqual(about(back).mine.map((f) => [f.rule, f.severity, f.file]), [['cites-superseded-row', 'fail', entry.file]]);
+  const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
+  runResearch(back, { adapter, now: new Date(`${entry.retrieved}T12:00:00Z`), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
+  assert.equal(readText(resolve(back, PATHS.evidence)), whole, 'the run that the message names did not write the row');
 });
 
 test('silent (d): a newer capture a row names, by a blank Raw cell or in another spelling, a page that is back at its first bytes, and a row nobody cites (F-17)', () => {
@@ -843,18 +859,21 @@ test('silent (d): a newer capture a row names, by a blank Raw cell or in another
 });
 
 // The phase-2 review of the reader, 2026-12-26, F7: a refresh on another day that found the page unchanged failed the citation once the row it added
-// was deleted, as the two files differ by the day they hold; and a run wrote that row again.
+// was deleted, as the two files differ by the day they hold; and a run wrote that row again. So too where the page had changed before it, with
+// the quote still on it: the message named that run, which writes nothing (the last review before the push, 2026-12-27, finding 9).
 test('a refresh that found the same text on another day, its row deleted, fails no citation, and a run leaves it so (F-17)', () => {
-  const dir = quotedProject();
-  refresh(dir, SAME_PAGE);
-  dropRow(dir, 'E-02');
-  const text = readText(resolve(dir, PATHS.evidence));
-  assert.deepEqual(about(dir).findings.filter((f) => f.severity !== 'pass'), []);
-  const said = [];
-  const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
-  runResearch(dir, { adapter, now: new Date(`${DAY2}T12:00:00Z`), log: (line) => said.push(line), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
-  assert.equal(readText(resolve(dir, PATHS.evidence)), text, 'a run wrote the row again');
-  assert.ok(said.some((line) => line.endsWith("no evidence row cites it, and E-01's capture holds the same text, so none is written")), said.join('\n'));
+  for (const pages of [[SAME_PAGE], [`${SAME_PAGE}\n\n${PAID}`, `${SAME_PAGE}\n\n${PAID}`]]) {
+    const dir = quotedProject();
+    const { row, entry } = pages.map((page, i) => refresh(dir, page, { date: [DAY2, DAY3][i] })).at(-1);
+    dropRow(dir, row.id);
+    const text = readText(resolve(dir, PATHS.evidence));
+    assert.deepEqual(about(dir).findings.filter((f) => f.severity !== 'pass'), [], `${pages.length} refreshes`);
+    const said = [];
+    const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
+    runResearch(dir, { adapter, now: new Date(`${entry.retrieved}T12:00:00Z`), log: (line) => said.push(line), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
+    assert.equal(readText(resolve(dir, PATHS.evidence)), text, 'a run wrote the row again');
+    assert.ok(said.some((line) => line.endsWith(`no evidence row cites it, and E-0${pages.length}'s capture holds the same text, so none is written`)), said.join('\n'));
+  }
 });
 
 // A row whose capture no fetch recorded has no scrape for a move to come after; provenance fails

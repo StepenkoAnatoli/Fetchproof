@@ -76,7 +76,8 @@ test('a quote is found in whole words and numbers only, and beside whatever ends
 });
 
 // The phase-2 review of the reader, 2026-12-26, F6, F22 and F23: a sentence copied word for word was refused where a converter, or JSON,
-// left nothing before it; one a page had reversed with "Non-2xx" was found; and so was a number made of a page's and its footnote's.
+// left nothing before it; one a page had reversed with "Non-2xx" was found; and so was a number made of a page's and its footnote's. Then one
+// was found where the page had reversed it with "NoSQL" (the last review before the push, 2026-12-27, finding 11).
 test('a quote copied from where the page has no space is found, and what stands after a letter and a hyphen, or at a symbol, is no word or number of its own', () => {
   const found = (quote, body) => anchorFound(quoteAnchors(`[quote: ${quote}]`)[0].fragments, body);
   const n = String.raw`\n`;
@@ -84,6 +85,7 @@ test('a quote copied from where the page has no space is found, and what stands 
   for (const [body, quote] of [
     [`{"readme":"# SDK${n}${n}The Protocol allows applications to provide context.${n}It is free for all."}`, 'The Protocol allows applications to provide context.'],
     [`{"readme":"# SDK${n}${n}The Protocol allows applications to provide context.${n}It is free for all."}`, 'It is free for all.'],
+    [`{"readme":"# SDK${n}${n}TLS 1.3 is required for all calls."}`, 'TLS 1.3 is required for all calls.'],
     ['/searchYour team gets this many requests a minute for each endpoint.', 'Your team gets this many requests a minute for each endpoint.'],
     ['resultThis member is REQUIRED on success.', 'This member is REQUIRED on success.'],
     ['The limit is 5-10 requests per minute.', '10 requests per minute'], ['A 30-day money back period applies.', 'day money back period applies'],
@@ -94,6 +96,7 @@ test('a quote copied from where the page has no space is found, and what stands 
   ]) assert.equal(found(quote, body), true, `"${quote}", which the page holds, was not found in "${body}"`);
   for (const [body, quote] of [
     ['Non-2xx responses are not billed on any plan.', '2xx responses are not billed on any plan'], ['Pre-2024 accounts keep the old price.', '2024 accounts keep the old price'],
+    ['NoSQL databases are supported on the free plan.', 'SQL databases are supported on the free plan'], ['The app needs iOS 17 or later.', 'OS 17 or later'], ['A nonV2 account keeps the old price.', 'V2 account keeps the old price'],
     ['It runs on GPT-4 at present.', 'It runs on GPT'], ['The isUnsupported on Windows flag is set.', 'supported on Windows flag'],
     [`The Pro plan costs $10${one} per user a month.`, 'The Pro plan costs $101 per user'], [`Up to 10${two} requests a day.`, 'Up to 102 requests a day'],
     [`Up to 10${joiner}${two} requests a day.`, 'Up to 102 requests a day'], [`${circled}5 requests a day at most.`, '15 requests a day at most'],

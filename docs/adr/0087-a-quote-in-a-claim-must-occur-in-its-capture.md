@@ -106,9 +106,14 @@ Rejected:
 
 The phase-2 review of the reader, 2026-12-26, findings 6 and 22 to 25, corrects the two amendments above.
 
-- **A word ends before a capital that a small letter stands against.** A converter writes a term and its definition so, and
-  JSON a line end, the `n` of its `\n` against the next sentence. A sentence copied from there was refused as inside a longer
-  word. The cost: "OS 17" is found in "iOS 17".
+- **A word ends before a capital that a small letter stands against, unless another capital or a digit follows that one.** A
+  converter writes a term and its definition so. It ends after JSON's `\n`, `\r` and `\t` too, before any capital. A sentence copied
+  from there was refused as inside a longer word. For a day any capital began a word, and "SQL databases are supported" was found once
+  the page said "NoSQL databases are supported" (the last review before the push, 2026-12-27, finding 11).
+  - What it still finds: a quote that ends or begins inside a name whose next part is written so, "Java" in "JavaScript", "Git" in
+    "GitHub", "Allowed" in "NotAllowed".
+  - Its price: a sentence that opens with a word in capitals, and that a converter glued to the word before it, is refused again:
+    "API keys expire" in "keysAPI keys expire", "HTTP 429 is returned" in "errorsHTTP 429 is returned".
 - **A hyphen joins a letter to a digit after it, too.** "2xx responses are not billed" was found in "Non-2xx responses are not
   billed". Between two digits it joins nothing: "10 requests" is in "5-10 requests".
 - **A symbol read as a digit is no digit of the number beside it.** "$101" was found in `$10¹`.

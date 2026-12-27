@@ -176,6 +176,10 @@ One rule serves a local run, auto-collect and phase 0 now (`ranDry` in `lib/cred
 - Where another provider answers the question, as in a merge of two, the run goes on.
 - Where none does, the run stops as decided above, under the name of the account that ran dry; auto-collect pauses, and Resume
   goes on with the same request. Phase 0 drafts its map from what it has, and names the failure.
+- What Resume runs is what a stopped run prints in a terminal: the questions with no answer, and in place of each answered one the
+  pages it found, marked as found. The loop reads both from the one line that the run added to the usage log; where there is no such
+  line, or more than one, it runs the whole plan again. It had always run the whole plan, and so paid twice for each answer (the last
+  review before the push, 2026-12-27, finding 3).
 - Under `--fallback` the run goes on without those searches: the fallback stands in for the transport that fetches, not for
   another search provider. What a stopped run prints says which of the two it is, and names a free search provider.
 

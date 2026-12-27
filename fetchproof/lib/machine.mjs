@@ -982,11 +982,12 @@ function installStateValue(file) {
   // Moved aside, the state's projects and skill hashes are forgotten; the hooks folder is not, since git records it too
   // and the installer takes git's record where the state holds none over the kit's own gate. "Which forgets what it
   // records" was so, and the next install unset git's record of the operator's hooks (round 6 of the phase-2 review of
-  // the locks, 2026-11-13, F2).
+  // the locks, 2026-11-13, F2). The folders too, since the record names them (the last review before the push, 2026-12-27, finding 2).
   const err = new Error(`${shownPath(file)} ${problem}. It is the installer's record - the hooks folder the commit gate replaced and `
     + 'hands on to, the projects bound, the skill hashes - and each install writes it back: read as no record, they would be lost. '
     + 'Nothing was written to it; repair it - or move it aside, which forgets the projects bound and the skill hashes it records, and a '
-    + 'skill set that was turned off (install.mjs --skill-set off turns it off again), '
+    + 'skill set that was turned off (install.mjs --skill-set off turns it off again), and the Claude Code folders an install used (run install.mjs '
+    + 'and install-hooks.mjs again with CLAUDE_CONFIG_DIR set to each: until then editGate.approve covers it and --uninstall does not name its gate), '
     + `and keeps the hooks folder git records itself (git config --global ${PREVIOUS_HOOKS_KEY}) - then run again.`);
   err.code = 'INSTALL_STATE_UNPARSED';
   err.file = path.resolve(file);

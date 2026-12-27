@@ -69,7 +69,9 @@ The freeze (ADR-0117) is lifted for doctor's new findings and for item 3 by the 
 2. **The kit's homes are the deployed one and those the install record names,** and a folder named `research-kit`, what the kit was called
    before ADR-0186, counts as one named `fetchproof` does. A kit whose folder was moved had left its registration beside the new one,
    which on a fail-closed machine blocked every edit while doctor said pass. One whose file is gone and that no record knows is left,
-   as it may be somebody's own, and doctor fails it by its path.
+   as it may be somebody's own, and doctor fails it by its path. On Windows it asks for the file with `.exe` too, and does not judge a path
+   that begins with one slash: Claude Code runs a hook with Git Bash where that is installed (the capture item 4 names), and there
+   `/c/Users/...` names a file, while `/protect` may be an option. Doctor had said of a guard that ran that it is not there, and to take it out (the last review before the push, 2026-12-27, finding 7).
 3. **Where `CLAUDE_CONFIG_DIR` is a full path, the settings file and the personal skill root are looked for there by default.** Claude Code
    stores "all settings, session history, and plugins" under it in place of `~/.claude` (`https://code.claude.com/docs/en/env-vars`,
    read 2026-12-25), so a gate registered in `~/.claude/settings.json` was registered where nothing read it, and doctor passed it. The page
@@ -92,7 +94,8 @@ record's new field and for doctor's warning by the owner's decision of 2026-12-2
 1. **The install record has one field more, `installedInto`:** each settings file and each skill root that an install on this machine used.
    Entries are added and never taken out. A record without the field, which is every one of an older kit, reads as before. An install of
    the edit gate writes the record now too, so it refuses one that cannot be read or does not parse, in the words the other installs have,
-   with nothing written.
+   with nothing written. Those words offer to move the record aside, and name these folders among what that forgets, with the two commands
+   that record them again: an approval covered the other folder's settings and hooks until then, and nothing said so (the last review before the push, 2026-12-27, finding 2).
 2. **`--uninstall` names each settings file it leaves the kit's edit gate in:** of those the record names, and of `~/.claude/settings.json`,
    each with the environment in which the same command takes it out. By item 3 above it reads one file, the one `CLAUDE_CONFIG_DIR` leads
    to. The registration in another stayed with nothing said, and README has the operator delete the hook it names, which on a fail-closed

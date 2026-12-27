@@ -1,6 +1,6 @@
 # Sub-agent Brief Templates
 
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the researcher brief and its resume clause say what a second run pays for again, and the brief names what the scaffold wrote among what is committed (ADR-0190, amended). Modified by Fetchproof on 2026-12-27: a builder and a fixer commit nothing, and are resumed from the worktree (ADR-0190, amended). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the researcher brief and its resume clause say what a second run pays for again, and the brief names what the scaffold wrote among what is committed (ADR-0190, amended). Modified by Fetchproof on 2026-12-27: a builder and a fixer commit nothing, restore a file from a copy of their own, and are resumed from the worktree (ADR-0190, amended). -->
 
 Sub-agents start without any knowledge of the conversation, the plan, prior decisions or this
 skill. A brief must therefore be complete on its own: real file paths, real commands, real
@@ -125,6 +125,10 @@ STANDARDS    - Write the test first; confirm it fails for the intended reason.
                using recorded real outputs where available.
              - Repeat concurrency- or timing-sensitive tests <30> times; any failure is a defect.
              - Mutate or revert the guarded code to show each new test fails; then restore.
+               Nothing of yours is committed, so copy a file to your temporary directory before you
+               mutate or revert it, and restore it from there. Never `git checkout`, `restore`,
+               `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all
+               worktrees.
                The mutation is of the guard the test names, and the test's own input must
                reach that guard: a test that stays green with its guard removed is not a test.
              - A test that touches the filesystem must hold on every CI platform: make links
@@ -158,8 +162,12 @@ REPORT       Maximum 400 words. A report missing any item below is returned:
 OBJECTIVE    Resolve finding <ID> (severity <S1/S2>) in unit <ID>.
 PROBLEM      <observed behaviour, with the reviewer's reproduction>
 EXPECTED     <correct behaviour>
-SCOPE        <minimum set of files required>. Worktree: <path>. Branch: <name>. Commit
-             nothing: the lead commits the fix.
+SCOPE        <minimum set of files required>. Worktree: <path>. Branch: <name>. Temporary
+             directory: <path>. Commit nothing: the lead commits the fix.
+             Nothing of yours is committed, so copy a file to your temporary directory before you
+             mutate or revert it, and restore it from there. Never `git checkout`, `restore`,
+             `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all
+             worktrees.
 ACCEPTANCE   The reproduction passes. A test exists that fails on the previous code and
              fails again with the guard it names removed, on its own input. A test that
              touches the filesystem follows the builder brief's cross-platform rule.

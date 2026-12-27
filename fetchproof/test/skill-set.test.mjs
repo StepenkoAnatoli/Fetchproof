@@ -116,7 +116,7 @@ test('whatever an install or a new project writes says what licence it is under,
 test('SKILLS_REVISION is raised with every change to a shipped skill', () => {
   const files = ['skill', 'skills'].flatMap((dir) => listTree(path.join(KIT_ROOT, dir)).map((rel) => `${dir}/${rel}`)).sort();
   const digest = sha256(files.map((rel) => `${rel}\n${fs.readFileSync(path.join(KIT_ROOT, ...rel.split('/')), 'latin1').replaceAll('\r\n', '\n')}`).join('\n')).slice(0, 16);
-  assert.deepEqual([SKILLS_REVISION, digest], [5, '5a455139ae55c028'], `a shipped skill changed: raise SKILLS_REVISION in lib/shipped.mjs by one, and write [${SKILLS_REVISION + 1}, '${digest}'] here`);
+  assert.deepEqual([SKILLS_REVISION, digest], [6, '5c6c528eb79fdd7d'], `a shipped skill changed: raise SKILLS_REVISION in lib/shipped.mjs by one, and write [${SKILLS_REVISION + 1}, '${digest}'] here`);
 });
 
 test('the router never sends a builder to a skill that collects', () => {
@@ -310,7 +310,16 @@ test('a run that starts in an unfinished project is sent to folders the gate let
   for (const [skill, text] of Object.entries(texts)) {
     const places = text.split(/\n(?=\|)|\n\s*\n/).map(folded).filter((part) => /\bblocker\b|\bresolve it before\b/.test(part));
     assert.deepEqual([places.length > 0, places.filter((part) => !part.includes(own.map((name) => `\`${name}\``).join(' and ')))], [true, []], skill);
+    // A ledger that was lost on the way is not research that is unfinished: the second is passed over by what handoff says, which says it of no
+    // project whose ledger is gone (the last review before the push, 2026-12-27, finding 12).
+    assert.deepEqual(places.filter((part) => !part.includes('`ledger-missing` (the second only while `handoff` says that nothing has been collected in this project)')), [], skill);
   }
+  const lost = makePassingProject();
+  fs.rmSync(path.join(lost, 'research', 'raw', '.fetches.jsonl'));
+  assert.deepEqual(blockers(lost).filter((name) => own.includes(name)), own, 'the premise: a lost ledger has the same two blockers');
+  const says = [makeProject(tempDir(), { content: true }), lost]
+    .map((root) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'handoff.mjs')], { cwd: root, env, encoding: 'utf8' }).stdout.includes('nothing has been collected in this project'));
+  assert.deepEqual(says, [true, false]);
 });
 
 test('auto-build\'s kit note says what a builder does in each stage that a collecting skill performs, and that skill does not stop it', () => {
@@ -406,6 +415,18 @@ test('lead-orchestrator\'s kit note puts the E-## rows, cite-in-code and contrac
     .map((rel) => [rel, fs.readFileSync(path.join(SET, 'lead-orchestrator', ...rel.split('/')), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ')]);
   assert.deepEqual(skill.filter(([, text]) => !/\b[Cc]ommits? nothing\b|until the lead commits it/.test(text)).map(([rel]) => rel), [], 'these do not say who commits a unit');
   assert.deepEqual(skill.filter(([, text]) => /\bcommit(?:s|ted)?(?: only| each time)?,? (?:only )?to (?:your|its|their) (?:own )?branch|cherry-pick|on the builder branch/i.test(text)).map(([rel]) => rel), [], 'these have a builder commit');
+  // And with nothing committed, each says how a guard taken out for a test is put back: `git checkout` gave back the commit the unit started from,
+  // and the stash is one list for all worktrees (the last review before the push, 2026-12-27, finding 4). One wording in the three.
+  const RESTORE = 'Nothing of yours is committed, so copy a file to your temporary directory before you mutate or revert it, and restore it from there. '
+    + 'Never `git checkout`, `restore`, `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all worktrees.';
+  const { 'references/agent-briefs.md': briefs, 'references/careful-execution.md': careful } = Object.fromEntries(skill);
+  const brief = (title) => briefs.slice(briefs.indexOf(`## ${title} `)).split('REPORT ')[0];
+  const says = { builder: brief('4. Builder'), fixer: brief('5. Fix'), discipline: careful.slice(careful.indexOf('DISCIPLINE Before')) };
+  for (const [who, text] of Object.entries(says)) assert.ok(text.includes(RESTORE), `the ${who}'s text does not say how to restore a file`);
+  for (const who of ['builder', 'fixer']) assert.match(says[who], /Temporary directory: <path>/, `the ${who} is given no temporary directory`);
+  // So what a run finds uncommitted may be a finished unit, which the run's record says (the same review, finding 13).
+  const resuming = fs.readFileSync(path.join(SET, 'auto-build', 'references', 'fetchproof.md'), 'utf8').split('## Resuming')[1].replace(/\s+/g, ' ');
+  assert.match(resuming, /Uncommitted changes, in a builder's worktree too, are the work of a unit that is not integrated: `RUN\.md` says whether it was accepted\./);
 });
 
 test('lead-orchestrator\'s kit note has a research reviewer with five checks and no gate token (ADR-0196)', () => {

@@ -20,7 +20,8 @@ prints. The role decides Phase 1b:
 
 A chosen keyless collector does not need Firecrawl (ADR-0095). Record an unresolved
 role or blocking diagnostic and resolve it before proceeding. Two need no resolving
-first: `preflight` and `ledger-missing` say that this project's research is unfinished,
+first: `preflight` and `ledger-missing` (the second only while `handoff` says that nothing has
+been collected in this project) say that this project's research is unfinished,
 which is Phase 1b's work on a collector. Key presence alone is not a READY verdict.
 Before building, require handoff and preflight to pass, classified MAP, rewritten
 extractor Findings, and an authored brief with both judged sections present and

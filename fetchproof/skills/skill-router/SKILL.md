@@ -41,7 +41,7 @@ this review (ADR-0150).
 
 | Role | State | Use |
 |---|---|---|
-| either | role unresolved, or doctor reports a blocker other than `preflight` and `ledger-missing`, which say that this project's research is unfinished | `resume-from-disk`; record the diagnosis and stop |
+| either | role unresolved, or doctor reports a blocker other than `preflight` and `ledger-missing` (the second only while `handoff` says that nothing has been collected in this project), which say that this project's research is unfinished | `resume-from-disk`; record the diagnosis and stop |
 | collector | gate failing, or no map yet | `research-first`, then `map-classifier`, `finding-rewriter`, `source-grader` |
 | collector | gate PASS, review incomplete or stamped brief stale | finish `map-classifier`, `finding-rewriter`, `brief-writer` as needed |
 | collector | handoff and gate pass, review complete and brief current under ADR-0138 | build: the task table below; before a release, `freshness-recheck` |

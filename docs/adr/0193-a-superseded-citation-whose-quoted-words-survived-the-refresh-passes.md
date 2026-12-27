@@ -289,3 +289,7 @@ the citation failed over a page that had not changed (the phase-2 review of the 
 
 The text below the front matter is compared now, as quotes are compared (`sameText`). Such a row may be deleted, and no run
 writes it again (ADR-0240, amended). While it stands, the older row is superseded and its quotes are rechecked, as before.
+
+A refresh that found the text of the row that replaced the cited one is not named either: that row's capture is what the quotes are
+rechecked against. No run writes a row for such a refresh, and the message had named a run as a way to put it back (the last review before the push,
+2026-12-27, finding 9).

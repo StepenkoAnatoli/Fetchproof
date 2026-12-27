@@ -1123,6 +1123,48 @@ test('a page whose capture on record another program holds is skipped: its reque
 // The queue now pauses in research.mjs's words, the page charged: the next request waits, and Resume collects it. The real
 // child, offline: a preload answers the keyless fetch with a page, counts it, refuses the ledger's append and any
 // connection but a pipe's.
+/**
+ * A preload for the real child, offline: each page the keyless route asks for is there, but one named `gone`, and named in the file
+ * `fetched`. `more` is code of the test's own; `answer(command)` there may answer another program the child starts, by its command line,
+ * and null leaves it to be started.
+ */
+function offlinePages(more) {
+  const scratch = tempDir('fp-offline-pages-');
+  const fetched = path.join(scratch, 'fetched.txt');
+  const preload = path.join(scratch, 'pages.cjs');
+  fs.writeFileSync(preload, [
+    "const cp = require('child_process');",
+    "const fs = require('fs');",
+    "const net = require('net');",
+    "const path = require('path');",
+    `const fetched = ${JSON.stringify(fetched)};`,
+    'let answer = () => null;',
+    'const spawnSync = cp.spawnSync;',
+    "const said = (stdout) => ({ status: 0, signal: null, pid: 0, output: [null, stdout, ''], stdout, stderr: '' });",
+    'cp.spawnSync = function (command, args, options) {',
+    "  if (!(Array.isArray(args) && args.length === 1 && /http-transport[.]mjs$/.test(String(args[0])))) {",
+    "    const out = answer([command].concat(args || []).join(' '));",
+    '    return out === null ? spawnSync.apply(this, arguments) : said(out);',
+    '  }',
+    "  const job = JSON.parse(String(options && options.input || '{}'));",
+    "  fs.appendFileSync(fetched, job.url + '\\n');",
+    "  const words = 'The API allows sixty requests per minute per key, and a key may be rotated at any time by its owner.';",
+    "  const body = '<!doctype html><html><head><title>Limits</title></head><body><main><h1>Limits</h1><p>' + words + '</p><p>' + words + '</p></main></body></html>';",
+    "  return said(JSON.stringify({ ok: true, url: job.url, statusCode: job.url.endsWith('/gone') ? 404 : 200, contentType: 'text/html; charset=utf-8', contentEncoding: '', contentRange: '', body, decodeFallback: '', error: '' }));",
+    '};',
+    "require('module').syncBuiltinESMExports();",
+    ...more,
+    "globalThis.fetch = async () => { throw new Error('offline test: no network'); };",
+    'const connect = net.Socket.prototype.connect;',
+    'net.Socket.prototype.connect = function (...args) {',
+    '  const first = Array.isArray(args[0]) ? args[0][0] : args[0];',
+    "  if ((first && typeof first === 'object' && first.path) || (typeof first === 'string' && Number.isNaN(Number(first)))) return connect.apply(this, args);",
+    "  throw new Error('offline test: no connection');",
+    '};',
+  ].join('\n'));
+  return { fetched, preload };
+}
+
 test('a research child refused once it paid for a page pauses the queue in its words: the page is charged, the next request waits, and Resume after the repair collects it', async () => {
   const { env, projects } = fixture();
   const dir = projects[0];
@@ -1134,40 +1176,14 @@ test('a research child refused once it paid for a page pauses the queue in its w
   assertEqual(earlier.status, 'collected', JSON.stringify(earlier));
   fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({ fact: 'The limit', blocks: 'the retry design', urls: ['https://93.184.216.34/page-1'], maxPages: 1 }));
   fs.writeFileSync(path.join(dir, 'research/requests/next.json'), JSON.stringify({ fact: 'The other limit', blocks: 'the queue after a refusal', urls: ['https://93.184.216.34/page-2'], maxPages: 1 }));
-  const scratch = tempDir('fp-paid-refusal-');
-  const fetched = path.join(scratch, 'fetched.txt');
-  const preload = path.join(scratch, 'paid.cjs');
-  fs.writeFileSync(preload, [
-    "const cp = require('child_process');",
-    "const fs = require('fs');",
-    "const net = require('net');",
-    "const path = require('path');",
+  const { fetched, preload } = offlinePages([
     `const ledger = ${JSON.stringify(path.resolve(dir, 'research', 'raw', '.fetches.jsonl'))};`,
-    `const fetched = ${JSON.stringify(fetched)};`,
-    'const spawnSync = cp.spawnSync;',
-    'cp.spawnSync = function (command, args, options) {',
-    "  if (!(Array.isArray(args) && args.length === 1 && /http-transport[.]mjs$/.test(String(args[0])))) return spawnSync.apply(this, arguments);",
-    "  const job = JSON.parse(String(options && options.input || '{}'));",
-    "  fs.appendFileSync(fetched, job.url + '\\n');",
-    "  const words = 'The API allows sixty requests per minute per key, and a key may be rotated at any time by its owner.';",
-    "  const body = '<!doctype html><html><head><title>Limits</title></head><body><main><h1>Limits</h1><p>' + words + '</p><p>' + words + '</p></main></body></html>';",
-    "  const answer = { ok: true, url: job.url, statusCode: 200, contentType: 'text/html; charset=utf-8', contentEncoding: '', contentRange: '', body, decodeFallback: '', error: '' };",
-    "  return { status: 0, signal: null, pid: 0, output: [null, JSON.stringify(answer), ''], stdout: JSON.stringify(answer), stderr: '' };",
-    '};',
-    "require('module').syncBuiltinESMExports();",
     'const append = fs.appendFileSync;',
     'fs.appendFileSync = function (p, ...rest) {',
     "  if (typeof p === 'string' && path.resolve(p) === ledger) throw Object.assign(new Error('EPERM: operation not permitted, open ' + p), { code: 'EPERM' });",
     '  return append.call(this, p, ...rest);',
     '};',
-    "globalThis.fetch = async () => { throw new Error('offline test: no network'); };",
-    'const connect = net.Socket.prototype.connect;',
-    'net.Socket.prototype.connect = function (...args) {',
-    '  const first = Array.isArray(args[0]) ? args[0][0] : args[0];',
-    "  if ((first && typeof first === 'object' && first.path) || (typeof first === 'string' && Number.isNaN(Number(first)))) return connect.apply(this, args);",
-    "  throw new Error('offline test: no connection');",
-    '};',
-  ].join('\n'));
+  ]);
   let children = 0;
   let repaired = false;
   // Until the repair, the real child; after it, a stand-in for a run that succeeds.
@@ -1853,22 +1869,72 @@ test('a request whose contract or plan another program will not let a check read
 // fallback was {} and wrote it with what is left of its pages - a reading another program refused for a moment wrote
 // the plan over with { maxScrapes } alone, its searches and pages gone, which the request's resume and an operator's run
 // in a terminal then collect from. The plan is now written from the plan the collector wrote for the run.
+//
+// So too where the usage line that says which searches it answered is refused, or another run added one of its own beside it.
 test('a run stopped by the credits keeps its plan whole whatever another program does to its readings: only the pages left change', async () => {
-  const { env, dir } = measuredFixture();
-  const planFile = path.join(dir, 'research/requests/attempt.plan.json');
-  let written = null;
-  let reading = null;
-  const queue = offlineQueue(env, dir, () => {
-    written = JSON.parse(fs.readFileSync(planFile, 'utf8'));
-    reading = refuseReadings('attempt.plan.json'); // from the run's end to the end of the check
-    return Promise.resolve(CREDITS_OUT);
-  });
-  let status;
-  try { status = await queue.cycle(); } finally { reading?.stop(); }
-  assert(written, 'the premise: the research child did not run');
-  assertEqual(status.requests[0].status, 'partial', JSON.stringify(status.requests[0]));
-  assert.deepEqual(JSON.parse(fs.readFileSync(planFile, 'utf8')), { ...written, maxScrapes: 3 }, 'the run\'s plan was not kept whole with the 3 page(s) left');
+  for (const held of ['attempt.plan.json', '.usage.jsonl', '']) {
+    const { env, dir } = measuredFixture();
+    const planFile = path.join(dir, 'research/requests/attempt.plan.json');
+    let written = null;
+    let reading = null;
+    const queue = offlineQueue(env, dir, () => {
+      written = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+      const answered = `${JSON.stringify({ searchOutcomes: written.queries.map(({ q }) => ({ query: q, results: 1, held: [], targets: ['https://example.invalid/found'] })) })}\n`;
+      fs.writeFileSync(path.join(dir, 'research/raw/.usage.jsonl'), answered + answered);
+      reading = refuseReadings(held); // from the run's end to the end of the check
+      return Promise.resolve(CREDITS_OUT);
+    });
+    let status;
+    try { status = await queue.cycle(); } finally { reading?.stop(); }
+    assert(written?.queries.length, 'the premise: the research child did not run, or was asked nothing');
+    assertEqual(status.requests[0].status, 'partial', JSON.stringify(status.requests[0]));
+    assert.deepEqual(JSON.parse(fs.readFileSync(planFile, 'utf8')), { ...written, maxScrapes: 3 }, `${held}: the run's plan was not kept whole with the 3 page(s) left`);
+  }
 });
+
+// The last review before the push, 2026-12-27, finding 3: with the searches on an account of their own that ran dry after two of four questions,
+// Resume asked all four again, and paid for six. The plan it runs holds what the run left: the questions with no answer, and the pages the
+// answered ones found, a second stop's too, and one that was captured before. The real child, with a free fetch route; the account answers as
+// many searches as `left` says, each with the page captured before and one of its own.
+test('Resume after a search account ran dry asks the questions with no answer alone, and fetches the pages the answered ones had found', async () => {
+  const { env, projects: [dir] } = fixture();
+  Object.assign(env, { FETCHPROOF_SEARCH_TRANSPORT: 'firecrawl-cli', PATH: emptyAccountCli(), ...(process.env.ComSpec ? { ComSpec: process.env.ComSpec } : {}) });
+  saveAutoCollect({ perRequestPages: 4, dailyPages: 9 }, env);
+  const earlier = collectOne(dir, 'https://93.184.216.34/earlier', { corpus: readCorpus(dir), transportName: 'stub', type: 'P', usedFor: 'U-1',
+    runScrape: (asked) => ({ ok: true, url: asked, title: 'Earlier', markdown: '# Earlier\n\nThe example api page of an earlier run.\n', statusCode: 200, transport: 'stub' }) });
+  assertEqual(earlier.status, 'collected', JSON.stringify(earlier));
+  const about = ['burst', 'gone', 'retry', 'price'];
+  fs.writeFileSync(path.join(dir, 'research/requests/attempt.json'), JSON.stringify({
+    fact: 'The limits', blocks: 'the retry design', queries: about.map((word) => `example api ${word}`), maxPages: 4 }));
+  const account = path.join(tempDir('fp-search-account-'), 'left.json');
+  const { fetched, preload } = offlinePages([
+    `const account = ${JSON.stringify(account)};`,
+    'answer = (command) => {',
+    `  const word = /search/.test(command) ? ${JSON.stringify(about)}.find((one) => command.includes('example api ' + one)) : undefined;`,
+    "  const { left, paid } = JSON.parse(fs.readFileSync(account, 'utf8'));",
+    '  if (!word || !left) return null;   // the stand-in on PATH refuses it: the account is empty',
+    '  fs.writeFileSync(account, JSON.stringify({ left: left - 1, paid: paid.concat(word) }));',
+    "  const page = (name) => ({ url: 'https://93.184.216.34/' + name, title: 'The example api ' + word, description: 'On the example api ' + word });",
+    "  return JSON.stringify({ success: true, data: { web: [page('earlier'), page(word)] } });",
+    '};',
+  ]);
+  const queue = upstreamQueue(env, dir, (command, args, options) => execFile(command, ['--require', preload, ...args], { ...options, timeout: 60_000 }));
+  const topUp = (left) => writeJson(account, { left, paid: fs.existsSync(account) ? JSON.parse(fs.readFileSync(account, 'utf8')).paid : [] });
+  const stands = async (left) => {
+    topUp(left);
+    queue.resume();
+    const { requests: [row], spent } = await queue.cycle();
+    const plan = JSON.parse(fs.readFileSync(path.join(dir, 'research/requests/attempt.plan.json'), 'utf8'));
+    return [row.status, spent.searches, plan.queries.map((entry) => entry.q.split(' ').pop()).join(' '), plan.urls.map((page) => `${page.url.split('/').pop()} ${page.type} ${page.from}`).join(', ')];
+  };
+  assert.deepEqual(await stands(2), ['partial', 2, 'retry price', 'burst S search, earlier S search, gone S search']);
+  assert.deepEqual(await stands(1), ['partial', 3, 'price', 'burst S search, earlier S search, gone S search, retry S search']);
+  assert.deepEqual((await stands(9)).slice(0, 2), ['collected', 4]);
+  const { pages, failed } = JSON.parse(fs.readFileSync(path.join(dir, 'research/requests/attempt.result.json'), 'utf8'));
+  assert.deepEqual([pages, failed], [3, 1], 'a found page that failed was counted as collected');
+  assertEqual(JSON.parse(fs.readFileSync(account, 'utf8')).paid.join(' '), about.join(' '), 'an answered question was paid for again');
+  assert.deepEqual(fs.readFileSync(fetched, 'utf8').trim().split('\n').map((url) => url.split('/').pop()).sort(), [...about].sort());
+}, { periods: 2 });
 
 // A candidate finding of round 3: a resumed request read its plan with a reader whose fallback was null, and its
 // contract row's status through one whose fallback was the empty text. A reading another program refused for a moment

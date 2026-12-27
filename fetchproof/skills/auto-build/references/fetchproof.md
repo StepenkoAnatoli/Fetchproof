@@ -37,7 +37,7 @@ mandate - when any of these holds:
 | a secret, credential, token or personal data would be read, written, sent or logged | security and privacy |
 | a change touches authentication, permissions, CI, deploy, the gate or its hooks, branch protection, or another repository | the blast radius is beyond the task |
 | anything destructive: deleting data or branches, rewriting history, force-pushing, migrating data | it cannot be undone |
-| `doctor` reports a blocker other than `preflight` and `ledger-missing`, or the suite is red; from Stage 2 on, also the kit's gate or `handoff` fails | a red result stops work |
+| `doctor` reports a blocker other than `preflight` and `ledger-missing` (the second only while `handoff` says that nothing has been collected in this project), or the suite is red; from Stage 2 on, also the kit's gate or `handoff` fails | a red result stops work |
 | break-test or an audit reports a Critical or S1 finding | the owner decides if it ships |
 | a research claim the design rests on proves wrong, or a fact is missing | the plan changed under the run |
 | the merge | the owner's word, for the exact head commit he saw (see Stage 8) |
@@ -91,8 +91,9 @@ Also record the **kit version** (`doctor` prints it) and the **skill set that ra
 names under the skill root), so the run can be compared under ADR-0145.
 
 An unresolved role or doctor blocker needs resolution. Two blockers do not: `preflight`
-and `ledger-missing` say that this project's research is unfinished, and the table below
-goes on from there. A chosen keyless collector does not need Firecrawl (ADR-0095); key
+and `ledger-missing` (the second only while `handoff` says that nothing has been collected in
+this project) say that this project's research is unfinished, and the table below goes on from
+there. A chosen keyless collector does not need Firecrawl (ADR-0095); key
 presence alone is not a readiness verdict.
 Readiness also needs a classified MAP, rewritten extractor Findings and an authored
 brief with both judged sections present and answered. A stamped brief's inputs must
@@ -251,7 +252,8 @@ have the page fetched again, so ask for a `freshness-recheck` in prose.
 ## Resuming: "continue the auto-build"
 
 Start with `resume-from-disk`: `RUN.md`, then `doctor`, `preflight`, `git status`, and the
-last commit report. Uncommitted changes are the interrupted unit, unverified. A capture no older
+last commit report. Uncommitted changes, in a builder's worktree too, are the work of a unit that is not
+integrated: `RUN.md` says whether it was accepted. A capture no older
 than `refreshDays` is reused; a search is asked again, and charged again where Firecrawl answers
 it, until every unknown its `why` names is `CLOSED`.
 

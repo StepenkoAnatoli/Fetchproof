@@ -544,7 +544,8 @@ function nearMissNote(cell, letter, column) {
  * entry for the page, as the run fetches that one. It is shown at the address the row or its fetch has, not as the plan spells it, which
  * may hold a password. And a page whose last fetch was refused for good within the limit (`standingFailure`) is not asked again by
  * that flag: the collector leaves it alone, by the same rule (`recentlyGone`), for as many days as the flag names (the same round,
- * finding 6).
+ * finding 6). Nor does a run end the line where the page's last capture is within the limit and no row names it: one that found the page unchanged
+ * gets no row from a run (`leftOut`), so the line names it and the row to write by hand (the last review before the push, 2026-12-27, finding 10).
  */
 function refreshRemedy(corpus, maxAgeDays) {
   const days = Math.max(0, Math.floor(maxAgeDays));
@@ -554,8 +555,13 @@ function refreshRemedy(corpus, maxAgeDays) {
     .map(({ url, type, why }) => ({ key: urlKey(url), type: String(type || 'P').trim().toUpperCase(), why }));
   const entries = corpus.ledger?.entries ?? [];
   const rank = ledgerRank(entries);
-  const { last } = fetchIndex(entries);
+  const { last, landedScrape } = fetchIndex(entries);
   return (row, unknown) => {
+    const kept = corpus.captures.byFile.get(rawPath(entries[landedScrape.get(urlKey(row.url))]?.raw));
+    const since = ageInDays(kept?.retrieved);
+    if (since !== null && since <= days && !corpus.evidence.some((e) => spellingKey(e.raw || captureOf(corpus, e)?.file) === spellingKey(kept.file))) {
+      return `${kept.file} is already a fresher capture of the same URL, and no evidence row names it: write its row in ${PATHS.evidence} ${BY_HAND}, then re-read it and move the citation`;
+    }
     const asked = requestedUrl(entries[rank.get(row.raw || captureOf(corpus, row)?.file)]?.cmd);
     const address = new Map([asked, row.url].filter(Boolean).map((url) => [urlKey(url), url]));
     const held = planned && planned.find(({ key }) => address.has(key));
@@ -1102,9 +1108,12 @@ function movedAfterScrape(corpus, row, rank, fetches) {
  * (`movedAfterScrape`, which judges the capture it landed on). `named` holds the captures the rows name, each by its
  * `spellingKey`: a Raw cell that spells one otherwise names it, and is `raw-spelling`'s to report. A refresh that found the
  * same text replaced nothing: the hashes of the two files differ by the day they hold, so it is the text below that is
- * compared (the phase-2 review of the reader, 2026-12-26, F7).
+ * compared (the phase-2 review of the reader, 2026-12-26, F7). Nor did one that found the text of `current`, the row that
+ * replaced this one, whose capture the quotes are judged against then: a run writes no row for it (`leftOut`), and the message named that run
+ * (the last review before the push, 2026-12-27, finding 9). The last row of the table is not always that one: a page that changed and changed
+ * back on one day leaves the changed page's row last, and the cited row current.
  */
-function unnamedRefresh(corpus, row, rank, fetches, named, compared) {
+function unnamedRefresh(corpus, row, current, rank, fetches, named, compared) {
   if (!row?.url) return null;
   const own = rank.get(row.raw || captureOf(corpus, row)?.file);
   const at = fetches.landedScrape.get(urlKey(row.url)) ?? -1;
@@ -1113,6 +1122,7 @@ function unnamedRefresh(corpus, row, rank, fetches, named, compared) {
   const file = rawPath(now.raw);
   if (!file || named.has(spellingKey(file)) || (was.bodySha256 && was.bodySha256 === now.bodySha256)
     || sameText(compared, rawPath(was.raw), file)) return null;
+  if (corpus.captures.byFile.has(current?.raw) && sameText(compared, current.raw, file)) return null;
   return { file, day: String(now.at ?? '').slice(0, 10) };
 }
 
@@ -1302,6 +1312,9 @@ function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fe
     fields);
 }
 
+// How a capture that no evidence row names gets its row without a run.
+const BY_HAND = 'by hand with the page\'s URL, the capture\'s date and that file in the Raw cell';
+
 // What ends a reopened citation. A reason recorded with the citation left where it was ended nothing, in whichever place it was written, though
 // the words offered it (the phase-2 review of the reader, 2026-12-26, F26; ADR-0026, amended).
 const MOVE_THE_CITATION = 'move the citation to it, and record there why the earlier reading still holds, if it does. ';
@@ -1328,11 +1341,11 @@ function evidenceSupersession(corpus) {
       // is the newest word on that page, so it is judged before - and instead of - any earlier
       // refresh that superseded the row by URL.
       const moved = movedAfterScrape(corpus, rowOf(id), rank, fetches);
-      const unnamed = moved ? null : unnamedRefresh(corpus, rowOf(id), rank, fetches, named, compared);
+      const unnamed = moved ? null : unnamedRefresh(corpus, rowOf(id), superseded.get(id.toUpperCase()), rank, fetches, named, compared);
       if (unnamed) {
         out.push(finding('fail', 'evidence-supersession', 'cites-superseded-row',
           `${unknown.id} rests on ${id}, and the refresh on ${unnamed.day} kept a newer capture of its page, ${unnamed.file}, that no evidence row names. `
-          + `Put its row back in ${PATHS.evidence} - from git, by hand with the page's URL, the capture's date and that file in the Raw cell, or by `
+          + `Put its row back in ${PATHS.evidence} - from git, ${BY_HAND}, or by `
           + 'a run of research.mjs whose plan names the page, which writes it from a capture still fresh that the file does not name elsewhere. Then re-read it, and '
           + MOVE_THE_CITATION + REFRESH_LIMIT,
           { row: unknown.id, line: unknown.line, superseded: id, file: unnamed.file }));

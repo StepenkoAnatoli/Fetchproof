@@ -397,7 +397,7 @@ const PRINTED = {
     ["git index: ${gitReason(staged.output)}", WORDS],
     ["git names no repository for ${dir} (${said}", WORDS],
     ["git pull did not run cleanly (${gitReason(pulled.output)}", WORDS],
-    ["git push does not go to ${upstream}", WORDS],
+    ["git push is not known to go to ${upstream}", WORDS],
     ["git repository${butFor}", WORDS],
     ["git says of it: ${gitReason(shells.output)}", WORDS],
     ["git status typed there${without}", WORDS],

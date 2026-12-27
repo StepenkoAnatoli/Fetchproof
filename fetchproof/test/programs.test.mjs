@@ -95,4 +95,6 @@ test('what a program of the kit\'s is given names only full folders on PATH, and
   for (const none of ['', '.', loose.join(d)]) assert.equal(programEnv({ [name]: none })[name], path.dirname(process.execPath), JSON.stringify(none));
   assert.deepEqual(programEnv({ A: '1' }), { A: '1', ...(WINDOWS ? { [SWITCH]: '1' } : {}) });
   if (WINDOWS) assert.deepEqual(searchFolders({ PATH: '"C:\\q;r\\x";C:\\a;"."' }), ['C:\\q;r\\x', 'C:\\a']);
+  // A quote at an entry's end, as `setx PATH "%PATH%;C:\tools\"` leaves one, begins nothing (the last review before the push, 2026-12-27, finding 8).
+  if (WINDOWS) assert.deepEqual(searchFolders({ PATH: 'C:\\tools";C:\\a;"C:\\q;r"' }), ['C:\\tools', 'C:\\a', 'C:\\q;r']);
 });

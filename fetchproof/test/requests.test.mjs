@@ -1587,7 +1587,7 @@ test('a pending delivery stages only what it names and waits rather than sweep u
   saveAutoCollect({ mode: 'auto' }, w.m.env);
   builderPushes(w, 'burst-limit', GOOD);
   builderPushes(w, 'zbroken', '{ not json');
-  let refuseCommits = 2;
+  let refuseCommits = 1;
   const restarted = () => createAutoCollect({
     project: () => w.collector,
     env: w.m.env,
@@ -1601,7 +1601,7 @@ test('a pending delivery stages only what it names and waits rather than sweep u
     },
   });
   let status = await restarted().cycle();
-  assert(status.requests.every((r) => /commit refused/.test(r.git)), JSON.stringify(status.requests));
+  assertEqual(JSON.stringify(status.requests.map((r) => [r.id, r.status, r.git])), '[["burst-limit","collected","commit refused: hook refused the commit"],["zbroken","queued",""]]');
   assertEqual(calls(w).length, 1);
   const head = git(w.collector, w.m.env, 'rev-parse', 'HEAD').trim();
   const evidence = path.join(w.collector, 'research', 'EVIDENCE.md');
@@ -1691,7 +1691,7 @@ test('nothing is collected while its result could not go back to the branch the 
     here('commit', '-q', '-m', 'work-of-the-operator-on-his-own-product', '--', 'product.txt');   // it ends as an id does, where a delivery's id stands
   });
   here('config', 'branch.main.pushRemote', 'fork');
-  assert(/^git push does not go to origin\/main here, where the requests come from \(.+\), so a result would not reach its builder/.test((await auto.cycle()).blocked), auto.status().blocked);
+  assert(/^git push is not known to go to origin\/main here, where the requests come from \(.+\), so a result might not reach its builder\. /.test((await auto.cycle()).blocked), auto.status().blocked);
   here('config', '--unset', 'branch.main.pushRemote');
 
   writeText(product, 'the operator\'s');
@@ -1713,6 +1713,43 @@ test('nothing is collected while its result could not go back to the branch the 
   here('push', '-q');
   assertEqual((await auto.cycle()).requests[0].git, 'committed and pushed', JSON.stringify(auto.status()));
   assertEqual(calls(w).length, 1, 'a result that waited was collected again');
+}, { periods: 3 });
+
+// The last review before the push, 2026-12-27, finding 6: where git could not say where a push goes, the panel said that it goes elsewhere, and
+// nothing was collected - with `remote.origin.push HEAD`, as git's own page has it, or a second remote of the same address. Where it really goes
+// elsewhere, what the panel says to set is set here as written. A push by the second remote does not move `@{u}`: two requests in that check.
+test('a result goes out by a push setting that sends the branch to its upstream, and by a second remote of the same address', async () => {
+  const w = world();
+  saveAutoCollect({ mode: 'auto' }, w.m.env);
+  const here = (...args) => git(w.collector, w.m.env, ...args).trim();
+  const auto = loop(w);
+  const sends = async (...ids) => {
+    git(w.builder, w.m.env, 'pull', '-q', '--ff-only');
+    for (const id of ids) builderPushes(w, id, { ...GOOD, urls: [`https://docs.example.com/${id}`] });
+    const status = await auto.cycle();
+    return JSON.stringify([status.blocked, ...ids.map((id) => status.requests.find((r) => r.id === id).git)]);
+  };
+  for (const spec of ['HEAD:refs/heads/other', 'refs/heads/product:refs/heads/main']) here('config', '--add', 'remote.origin.push', spec);
+  const [blocked] = JSON.parse(await sends('a'));
+  assert(/^git push is not known to go to origin\/main here, where the requests come from \(fatal: .+\), so a result might not reach its builder\. It goes there with push\.default=upstream and none of remote\.<name>\.push, remote\.pushDefault and branch\.<name>\.pushRemote set; git config --get-regexp push lists what is set$/.test(blocked), blocked);
+  here('config', 'push.default', 'nothing');
+  here('config', '--unset-all', 'remote.origin.push');
+  assertEqual((await auto.cycle()).blocked.split(' (')[0], blocked.split(' (')[0]);
+  assertEqual(calls(w).length, 0, 'a request was collected while its result had nowhere known to go');
+  here('config', 'push.default', 'upstream');
+  assertEqual((await auto.cycle()).requests[0].git, 'committed and pushed', auto.status().blocked);
+
+  here('config', '--unset', 'push.default');
+  for (const [id, form] of [['b', ':'], ['c', '+main:refs/heads/main'], ['d', 'HEAD']]) {
+    here('config', 'remote.origin.push', form);
+    assertEqual(await sends(id), '["","committed and pushed"]', form);
+  }
+  here('config', '--unset', 'remote.origin.push');
+  here('remote', 'add', 'mine', here('remote', 'get-url', 'origin'));
+  here('config', 'remote.pushDefault', 'mine');
+  assertEqual(await sends('e', 'f'), '["","committed and pushed","committed and pushed"]');
+  git(w.builder, w.m.env, 'pull', '-q', '--ff-only');
+  for (const id of 'abcdef') assert(fs.existsSync(path.join(w.builder, 'research', 'requests', `${id}.result.json`)), `the result of ${id} never reached its builder`);
 }, { periods: 3 });
 
 test('a delivery retry neither pushes nor stages when the upstream moved past HEAD (#325)', async () => {
@@ -2089,6 +2126,62 @@ test('a new topic waits until the operator approves a folder for it, then runs u
   const result = readJson(resultFile);
   assert(/^projects\/\d{4}-\d{2}-\d{2}-new-topic$/.test(result.project), JSON.stringify(result));
 });
+
+// The last review before the push, 2026-12-27, finding 1. git runs the kit's own gate for the collector's commits here. While the gate of the
+// project at the repository's top fails, as each request leaves it, it lets through what lies below research/ alone: a topic in the one
+// folder the kit gave as an example was collected and paid for, and its commit refused at every check, with a way round the gate for the
+// reason and nothing BLOCKED. A commit the gate does refuse is made of the stand-in's own ledger line, which is in no chain.
+test('a topic whose commit the gate would refuse waits before anything is paid for, and a commit the gate refuses says why and stops the check', async () => {
+  const w = world({ STANDIN_MODE: 'search-cached', FETCHPROOF_HOME: KIT_ROOT });
+  const hooks = tempDir('fetchproof-auto-hooks-');   // the gate's hook alone: each of the kit's others starts a shell at every git command
+  for (const name of ['pre-commit', 'hand-on.sh']) fs.copyFileSync(path.join(KIT_ROOT, 'githooks', name), path.join(hooks, name));
+  git(w.collector, w.m.env, 'config', 'core.hooksPath', hooks);
+  writeText(path.join(w.kit, 'bin', 'gate.mjs'), `await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'bin', 'gate.mjs')).href)});\n`);
+  saveAutoCollect({ mode: 'auto', topicsFolder: 'projects' }, w.m.env);
+  builderPushes(w, 'new-topic', { fact: GOOD.fact, blocks: GOOD.blocks, queries: ['burst limit'], topic: 'Something else entirely' });
+  const auto = loop(w);
+  const row = (status, id) => status.requests.find((r) => r.id === id);
+  let status = await auto.cycle();
+  assertEqual(calls(w).length, 0, 'a topic whose commit the gate refuses was collected');
+  assertEqual(JSON.stringify([row(status, 'new-topic').status, status.spent.pages, status.blocked, fs.existsSync(path.join(w.collector, 'projects'))]), '["waiting",0,"",false]');
+  const why = /^a new topic waits: the commit gate would refuse projects\/\S+-new-topic\/ - research gate: BLOCKED - .+ \(.+\)\. It is collected once the gate lets that folder through, or the folder for new topics is one below research\/, such as (\S+)$/.exec(row(status, 'new-topic').detail);
+  assert(why, row(status, 'new-topic').detail);
+  for (const said of [settingsProblem({ topicsFolder: '..' }), readText(path.join(KIT_ROOT, 'panel', 'index.html'))]) assert(said.replaceAll('"', '').includes(`such as ${why[1]}`), said);
+
+  // The folder the row names, set: the topic is collected and reaches its builder.
+  saveAutoCollect({ topicsFolder: why[1] }, w.m.env);
+  status = await auto.cycle();
+  assertEqual(row(status, 'new-topic').git, 'committed and pushed', JSON.stringify(status));
+  const { project } = readJson(path.join(w.collector, 'research', 'requests', 'new-topic.result.json'));
+  assert(git(w.remote, w.m.env, 'ls-tree', '-r', '--name-only', 'main').includes(`${project}/research/DISCOVERY.md\n`), `${project} never reached its builder`);
+
+  // With the gate switched off a topic goes where the operator has it go, and the one use on record is the commit's. Stopped by the credits, it
+  // waits as a new one does once the gate is on again.
+  const [off, uses] = ['GATE_OFF', 'overrides.log'].map((name) => path.join(w.collector, 'research', name));
+  writeText(path.join(w.collector, '.git', 'info', 'exclude'), 'GATE_OFF\noverrides.log\n');
+  fs.writeFileSync(off, '');
+  w.m.env.STANDIN_MODE = 'stopped';
+  saveAutoCollect({ topicsFolder: 'projects' }, w.m.env);
+  git(w.builder, w.m.env, 'pull', '-q', '--ff-only');
+  builderPushes(w, 'half-topic', { fact: GOOD.fact, blocks: GOOD.blocks, queries: ['burst limit'], topic: 'A third thing' });
+  status = await auto.cycle();
+  assertEqual(JSON.stringify([row(status, 'half-topic').git, readText(uses).trim().split('\n').length]), '["committed and pushed",1]', JSON.stringify(status));
+  fs.rmSync(off);
+  const paid = calls(w).length;
+  auto.resume();
+  status = await auto.cycle();
+  assert(/^a new topic waits: the commit gate would refuse projects\/\S+-half-topic\/ - .+ It is collected once the gate lets that folder through$/.test(row(status, 'half-topic').git), row(status, 'half-topic').git);
+  assertEqual(calls(w).length, paid, 'the rest of a topic whose commit the gate refuses was paid for');
+
+  w.m.env.STANDIN_MODE = '';
+  git(w.builder, w.m.env, 'pull', '-q', '--ff-only');
+  builderPushes(w, 'a-page', GOOD);
+  builderPushes(w, 'b-page', { ...GOOD, urls: ['https://docs.example.com/other'] });
+  status = await auto.cycle();
+  assert(/^commit refused: research gate: BLOCKED - the evidence was altered after it was fetched .+ \(.+\)$/.test(row(status, 'a-page').git), row(status, 'a-page').git);
+  assertEqual(status.blocked, `a result is not committed (${row(status, 'a-page').git}); each check tries again, and collects nothing until it is`);
+  assertEqual(row(status, 'b-page').status, 'queued');
+}, { periods: 3 });
 
 // Fable's review, 2026-12-24, F-12 (ADR-0300): the map of a new topic asks its own searches, before the request's.
 test('a new topic\'s map is charged the searches it says it asked, all it could where it does not say, and a request over the whole limit is refused', async () => {

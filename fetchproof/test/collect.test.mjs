@@ -3093,7 +3093,7 @@ test('a research run whose fresh capture of the page another program holds pays 
   assert.equal(fetched, 0);
 });
 
-const LATER_RUN = 'and a later run that asks for the page writes its rows from them, for nothing, while the capture is fresh.';
+const LATER_RUN = 'and a later run that asks for the page writes its rows from them, for nothing, while the capture is fresh, unless the page is unchanged.';
 
 // Round 5 of the phase-2 review of the locks (2026-11-13), F6: a table refused once the page was fetched - its capture
 // written, its ledger entry appended - said "run again"; the next run takes the capture for a cache hit and writes no

@@ -41,7 +41,7 @@ beside your request. Pull, and read the result:
   and current authored brief in the Git corpus. Run handoff, preflight and
   `brief.mjs --state`; stop dependent building until the complete review is present
   (ADR-0150). The result alone does not authorize building.
-- `partial`: credits ran out after some pages were collected. The collector pauses without
+- `partial`: credits ran out before the request was done, perhaps before it had any page. The collector pauses without
   switching transports; the result records the target, unknown, pages spent, and remaining
   allowance. The operator can top up and press Resume, after which the collector continues
   that same request without resetting its page cap.

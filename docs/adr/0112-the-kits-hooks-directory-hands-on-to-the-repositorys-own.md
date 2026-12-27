@@ -98,7 +98,7 @@ Rejected: **git's record alone, and none in the state.** The state's brings the 
 ## Amendment, 2026-12-25 - the machine's hooks folder is read once, from whichever of git's files names it
 
 The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), findings 2, 4, 11 and 18.
-The freeze (ADR-0117) is lifted for the refusal of item 3 by the owner's decision of
+The freeze (ADR-0117) is lifted for the refusal of item 3 and the record's field of item 5 by the owner's decision of
 2026-12-24 that everything the review found is fixed (`fetchproof-audit-rest-owner-decisions.md`).
 
 A machine-wide `core.hooksPath` can stand in the system's file, in `~/.config/git/config`, in `~/.gitconfig`, and in every file one
@@ -123,7 +123,11 @@ of those includes. git reads them in that order, each include where it stands, a
    the step, to move the `[include]` above `[core]`. Doctor gives that step where git runs such a folder already.
 4. **The record is written first, then `core.hooksPath`,** and each is checked. Where git refuses one, the record is as it was.
 5. **An uninstall takes out each line of the gate's** in the user's own files, in the file that holds it, read last or not. It writes the
-   folder back only where no line that is left names it.
+   folder back where the install wrote over a line of the operator's own, which the install record says (`wroteOver`), and else only
+   where no line that is left names it. Typed in a repository that a conditional include covers, the uninstall took that include's line for
+   one that is left: it said that it had restored the folder, and no repository elsewhere ran it (the last review before the push, 2026-12-27, finding 5).
+   The record of a gate that an older kit installed does not say it, and there such a line does not count. The folder is then set for the
+   whole machine, as that kit set it, where the include alone had named it.
 
 Consequences:
 
@@ -132,5 +136,6 @@ Consequences:
   runs its folder there and no gate; the install says so when it is run in that repository, and so does doctor.
 - A git older than 2.26 does not say which scope a line is of. It is asked for the system's file and the user's one after the other.
 
-Rejected: **asking git with `GIT_DIR` set to a folder that is not there.** git holds that path against the conditions of `includeIf`, and
-dies on one it cannot resolve. **A record for each conditional include.** The hooks would have to judge git's conditions themselves.
+Rejected: **no say for a folder that only a conditional include names** (item 1, last sentence). No record would be needed, and an install
+typed in a repository it covers would stop that folder's hooks there without a word. **Asking git with `GIT_DIR` set to a folder that is
+not there.** git holds that path against the conditions of `includeIf`, and dies on one it cannot resolve. **A record for each conditional include.** The hooks would have to judge git's conditions themselves.

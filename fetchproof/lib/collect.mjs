@@ -24,6 +24,7 @@ import { appendFetch, assertAppendable, withLock, LOCK_WAIT_MS } from './provena
 import { firstFinding } from './finding.mjs';
 import { reviewedAsItStands } from './brief.mjs';
 import { comparedCaptures, sameText } from './quotes.mjs';
+import { supersededRows } from './checks.mjs';
 
 /**
  * Refuse a capture path that would lead out of the project (found 2026-10-01, break-test).
@@ -349,8 +350,8 @@ function sourceCells(root, corpus, entry, { ledger, type, title, day, usedFor })
 /**
  * Why a run writes no row for `entry`, a capture on record that no row cites (`cacheDecision`'s `uncited`), or '' where it writes one.
  * The evidence file, `text`, names the capture outside the rows read where somebody left the page out - below the table, or in one of
- * rejected pages - and where no check can read the rows, which a run then wrote a second time. The page's newest row stands for a
- * refresh that found the same text. And a brief answered over the corpus as it stands was answered without the row: written back by
+ * rejected pages - and where no check can read the rows, which a run then wrote a second time. The page's newest row, by the rule the
+ * gate has for it (`supersededRows`), stands for a refresh that found the same text. And a brief answered over the corpus as it stands was answered without the row: written back by
  * a run that fetched nothing, a row somebody had deleted took the approval away - but not where a citation rests on an older text of
  * the page, which the gate fails, naming a run as a way to put the row back (the phase-2 review of the reader, 2026-12-26, F3 and F7;
  * ADR-0240, amended). The dry run asks here too.
@@ -360,7 +361,9 @@ export function leftOut(corpus, entry, text = corpus.evidenceFile?.text ?? '') {
   const compared = comparedCaptures((file) => { const page = readText(resolve(corpus.root, file)); return page === null ? null : parseCapture(page).body; });
   const holdsIt = (row) => corpus.captures.byFile.has(row.raw) && sameText(compared, row.raw, entry.file);
   const rows = corpus.evidence.filter((row) => urlKey(row.url) === urlKey(entry.url));
-  if (rows.length && holdsIt(rows.at(-1))) return `${rows.at(-1).id}'s capture holds the same text`;
+  const superseded = supersededRows({ ...corpus, evidence: rows });
+  const newest = rows.find((row) => !superseded.has(row.id.toUpperCase()));
+  if (newest && holdsIt(newest)) return `${newest.id}'s capture holds the same text`;
   const cited = new Set(corpus.unknowns.flatMap((unknown) => unknown.cites));
   return reviewedAsItStands(corpus) && !rows.some((row) => cited.has(row.id) && !holdsIt(row)) ? ANSWERED : '';
 }
@@ -660,14 +663,15 @@ export function collectOne(root, url, {
  * A refusal of the kit's own - a table that cannot be read (`FILE_UNREADABLE`), hidden from its readers, or headed
  * otherwise than the writer writes - met once the page was fetched, its capture written and its ledger entry appended,
  * told what it leaves and what recovers it: the capture and its entry, which a later run writes the page's rows from
- * (`missingRow`). Until ADR-0240's amendment of 2026-12-25 no run did, and the row was to be added by hand (round 5 of the
- * phase-2 review of the locks, 2026-11-13, F6; ADR-0252's Consequences named the window). A write the system refused - the
- * rename onto a table another program reads without sharing its writes, EPERM - is told the same, after `writeFailure`'s
+ * (`missingRow`), but not where the page's newest row holds the same text (`leftOut`). Until ADR-0240's amendment of
+ * 2026-12-25 no run did, and the row was to be added by hand (round 5 of the phase-2 review of the locks, 2026-11-13, F6;
+ * ADR-0252's Consequences named the window). A write the system refused - the rename onto a table another program reads
+ * without sharing its writes, EPERM - is told the same, after `writeFailure`'s
  * words (round 6 of the phase-2 review of the locks, 2026-11-13, F5). Any other error is passed on as it is.
  */
 function afterFetch(err, capture) {
   return leaving(err, `The page was fetched before this refusal: its capture ${capture} and its ledger entry are kept, `
-    + 'and a later run that asks for the page writes its rows from them, for nothing, while the capture is fresh.');
+    + 'and a later run that asks for the page writes its rows from them, for nothing, while the capture is fresh, unless the page is unchanged.');
 }
 
 /**

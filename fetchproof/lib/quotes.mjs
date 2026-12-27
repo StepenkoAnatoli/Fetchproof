@@ -148,8 +148,9 @@ export function normalizeForMatch(text) {
 // space of the page's, a mark the comparison drops - a link's or an image's syntax, emphasis, a backtick, a backslash - a long
 // dash it folds to a hyphen, a symbol it spells out, a footnote's superscript or a trademark sign, and before a capital that a small
 // letter stands against: a converter writes a term and its definition so, and JSON a line end, the n of its `\n` against the next
-// sentence, whose copy was refused as inside a longer word (the phase-2 review of the reader, 2026-12-26, F6). Each holds a U+200B
-// until every step is done; a format character changes none of them, the lower case of a final sigma included.
+// sentence, whose copy was refused as inside a longer word (the phase-2 review of the reader, 2026-12-26, F6). Beside a letter, not where
+// another capital or a digit follows that one: "SQL databases" was found in "NoSQL databases" (the last review before the push, 2026-12-27,
+// finding 11). Each holds a U+200B until every step is done; a format character changes none of them, the lower case of a final sigma included.
 const SEAM = String.fromCharCode(0x200b);
 
 /** `normalizeForMatch`'s text, its seams in it. */
@@ -196,7 +197,7 @@ function seamed(text) {
     // Dropping them can only shorten what is searched for, on BOTH sides, so it cannot make
     // an invented passage match: an invention differs in characters somebody can see.
     .replace(/\p{Cf}/gu, (c) => (c === SEAM ? c : '')), (label) => SEAM + label + SEAM)
-    .replace(/(?<=\p{Ll})(?=\p{Lu})/gu, SEAM)
+    .replace(/(?<=\p{Ll})(?=\p{Lu}(?![\p{Lu}\p{Nd}]))|(?<=\\[nrt])(?=\p{Lu})/gu, SEAM)
     .replace(/[‘’‚‛′]/g, "'")
     .replace(/[“”„‟″]/g, '"')
     .replace(/[‐‑]/g, '-')

@@ -64,7 +64,8 @@ Pinned in `test/collect.test.mjs`, and through the command, which names no `fall
 - **Fall back to `http-keyless` for pages too while searches remain.** The pages would lose the browser, which
   ADR-0088 prefers because it reads pages the keyless route cannot.
 - **Have the next run read the pages a stopped run had found.** A search asked again is what every run does
-  for an unknown that is not `CLOSED` (ADR-0127).
+  for an unknown that is not `CLOSED` (ADR-0127). [2026-12-27: no run reads them, but auto-collect writes the plan of the run
+  that Resume starts, and names them in it: ADR-0129, amended.]
 
 ## Trigger to revisit
 

@@ -243,7 +243,9 @@ The phase-2 review of the pages, the skills and the tests (2026-12-27), findings
   owns that file, and with a row from each builder the second cherry-pick conflicts in it. A builder or a fixer leaves its work in its
   worktree now, as the kit's own `AGENTS.md` has it, and the lead commits one unit at a time with its row. `SKILL.md`,
   `references/agent-briefs.md`, `references/careful-execution.md` and `references/run-ledger.md` say so, in the resume steps, the
-  ledger's evidence and the cleanup too. The kit note says who writes the row.
+  ledger's evidence and the cleanup too. The kit note says who writes the row. Both briefs and the discipline block say how a guard taken out
+  for a test is put back, from a copy: with nothing committed, `git checkout` gives back the commit the unit started from (the last review
+  before the push, 2026-12-27, finding 4).
 - **A base that moved comes into a pushed branch by a merge.** A rebased branch can be pushed by force alone, and the same page forbids
   that. auto-build's `SKILL.md`, `references/merge-protocol.md` and `scripts/pr-readiness.sh`, and lead-orchestrator's recovery table.
   The head such a merge makes needs its own approval, as any other does.

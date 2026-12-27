@@ -8,7 +8,7 @@ import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInD
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
 import { runResearch, planProblems } from '../lib/research-run.mjs';
-import { readCorpus, captureOf, appendRow, sectionOf } from '../lib/corpus.mjs';
+import { readCorpus, captureOf, appendRow, sectionOf, parseCapture } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -232,6 +232,28 @@ test('unknown-closure: what the stale line says collects the page again, with it
   assert.match(planProblems({ urls: [JSON.parse(asks)] }).join(), /expected P, S, or L/);
   ungraded.plan.urls = [ungraded.evidence[0].url];
   assert.match(staleLine(ungraded).detail, / - re-collect with --refresh-days 180$/);
+
+  // A refresh that found the page unchanged, whose row was never written or was deleted: a run fetches nothing and writes none, and the line came
+  // back. It names the capture and the row to write by hand, and followed so it ends (the last review before the push, 2026-12-27, finding 10).
+  const dir = makePassingProject(undefined, { date: '2020-01-01' });
+  const [{ file: first }] = snapshot(dir).captures.entries;
+  const same = { ...adapter, runScrape: (asked) => ({ ...adapter.runScrape(asked), markdown: parseCapture(readText(resolve(dir, first))).body }) };
+  const plan = { ...JSON.parse(readText(resolve(dir, PATHS.plan))), queries: [], urls: listed };
+  const refresh = () => runResearch(dir, { adapter: same, plan, refreshDays: 180, log: () => {} }).collected;
+  const rows = readText(resolve(dir, PATHS.evidence));
+  assert.equal(refresh(), 1);
+  writeText(resolve(dir, PATHS.evidence), rows);
+  assert.deepEqual([refresh(), readText(resolve(dir, PATHS.evidence))], [0, rows], 'the premise: a run writes the row');
+  const [, file] = /\(limit 180\) - (research\/raw\/\S+) is already a fresher capture of the same URL, and no evidence row names it: write its row in research\/EVIDENCE\.md by hand with the page's URL, the capture's date and that file in the Raw cell, then re-read it and move the citation$/
+    .exec(staleLine(snapshot(dir)).detail) ?? assert.fail(staleLine(snapshot(dir)).detail);
+  const [old, moved2] = [snapshot(dir), snapshot(dir)];
+  old.captures.byFile.get(file).retrieved = '2020-02-01';
+  moved2.evidence.push({ ...moved2.evidence[0], id: 'E-02', url: `${url}/moved`, raw: file });
+  for (const other of [old, moved2]) assert.match(staleLine(other).detail, / then re-collect with --refresh-days 180: /);
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-02', snapshot(dir).captures.byFile.get(file).retrieved, 'P', url, 'Limits', file]);
+  assert.match(staleLine(snapshot(dir)).detail, /E-02 is already a fresher capture of the same URL; re-read it and move the citation$/);
+  corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'E-02:'));
+  assert.deepEqual([staleLine(snapshot(dir)), others(snapshot(dir))], [undefined, []]);
 });
 
 test('unknown-closure: a KNOWN-UNKNOWN with no verification step fails', () => {

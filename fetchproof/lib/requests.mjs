@@ -673,7 +673,7 @@ export function settingsProblem(patch) {
       if (typeof value !== 'string' || value.length > 200) return 'topicsFolder must be a folder inside the repository';
       const v = value.trim().replace(/\\/g, '/');
       if (v && (v.startsWith('/') || /^[a-z]:/i.test(v) || v.split('/').some((s) => s === '..' || s === '.') || !/^[A-Za-z0-9._/-]+$/.test(v))) {
-        return 'topicsFolder is a path relative to the repository, such as "projects" - no "..", no drive, no leading slash';
+        return 'topicsFolder is a path relative to the repository, such as "research/topics" - no "..", no drive, no leading slash';
       }
       if (v.split('/').some((part) => part.toLowerCase() === '.git')) return 'topicsFolder cannot name Git metadata';
       continue;

@@ -23,13 +23,14 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from './programs.mjs';
-import { parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, ownIndex, notInFull, isInside, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
+import { PATHS, parseJson, readTextOrAbsent, today, urlKey, writeJson, envWithout, ownIndex, notInFull, isInside, askingGit, removeTree, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 import { collectionPolicy, ANY_CASE, tracksQuestion } from './machine.mjs';
 import { assertTablesWritable, readLedger } from './corpus.mjs';
-import { assertHeadersWritable } from './collect.mjs';
+import { assertHeadersWritable, DEFAULT_SOURCE_TYPE } from './collect.mjs';
 import { paidSearchers } from './transport.mjs';
 import { topicQueries } from './decompose.mjs';
 import { ACCOUNTS_SEARCHES } from './runtime.mjs';
+import { handOnState } from './installer.mjs';
 import {
   REQUESTS_DIR, REQUEST_ID, REQUEST_LIMITS, listRequests, requestProblemsResolved, requestPages, contractUnknownStatus, applyRequest, refuseRequestLinks, refuseResultLink, writeResult,
   readAutoCollect, reserveCollection, settleCollection, setPaused, recordTrustedResult, isTrustedResult, resultState, resultTrust,
@@ -180,6 +181,11 @@ const gitReason = (output) => {
   const cause = String(output ?? '').split(/\r?\n/).find((line) => /^(fatal|error):/.test(line));
   return cause === undefined ? lastLine(output) : tail(cause, 1000);
 };
+// Of a commit the kit's gate refused, its first line says why, with what the first finding says; the last is a way round the gate.
+const commitReason = (output) => {
+  const [, refusal, finding] = /^(research gate: BLOCKED.*)$(?:[^]*?^ {2}fail {2}\S+ {2}(.*)$)?/m.exec(String(output ?? '')) ?? [];
+  return refusal ? `${refusal}${finding ? ` (${finding})` : ''}` : gitReason(output);
+};
 // Of a push the remote refused, git's line on the branch says why; its error only that one was.
 const pushReason = (output) => /^ ! (\[.*\S)\s*$/m.exec(String(output ?? ''))?.[1].replace(/ +/g, ' ') ?? gitReason(output);
 const posix = (p) => p.split(path.sep).join('/');
@@ -196,6 +202,29 @@ function appendedLines(file, before) {
   return text.split(/\r?\n/).filter((line) => line.trim()).flatMap((line) => {
     try { return [JSON.parse(line)]; } catch { return []; }
   });
+}
+
+/** What each search of a run came to, by the lines appended to the usage log: null unless there is exactly one, so another run's is never taken for it. */
+const searchesSaid = (usage) => (usage.length === 1 && Array.isArray(usage[0]?.searchOutcomes) ? usage[0].searchOutcomes : null);
+const urlsOf = (list) => (Array.isArray(list) ? list.filter((url) => typeof url === 'string') : []);
+
+/**
+ * What a run that the credits stopped leaves of its `plan`: each question with no answer, and in place of an answered one the pages it found,
+ * marked as found, as a run in a terminal prints it (`restOfRun`). Resume ran the whole plan, and paid for every answer again (the last review
+ * before the push, 2026-12-27, finding 3; ADR-0129, amended). A page captured by now costs nothing, and is there to be named.
+ */
+function planLeft(plan, searches) {
+  const urls = [...(plan.urls ?? [])];
+  const named = new Set(urls.map((page) => urlKey(page?.url ?? page)));
+  const queries = (plan.queries ?? []).filter((entry) => {
+    const said = (searches ?? []).filter((o) => o?.query === entry?.q && Array.isArray(o.targets));
+    for (const url of said.flatMap((o) => [...urlsOf(o.targets), ...urlsOf(o.held)])) {
+      if (!named.has(urlKey(url))) urls.push({ url, type: DEFAULT_SOURCE_TYPE, why: entry.why, from: 'search' });
+      named.add(urlKey(url));
+    }
+    return !said.length;
+  });
+  return { ...plan, queries, urls };
 }
 
 /** Legacy diagnostic parser. Collection accounting never trusts human-readable logs. */
@@ -294,6 +323,8 @@ export function createAutoCollect({
   // its new files stood staged as deleted, for the operator's next commit to remove (round 9 of that review, 2026-12-24,
   // finding 3; ADR-0296). A commit, a pull or a push is given no such switch, which its hooks would inherit.
   let anyCase = false;
+  // Whether a plain `git push` goes to the upstream by a second remote's name (`makeWay`).
+  let bySecond = false;
   const gitEnv = (from = cycleEnv, args = []) => ({ ...askingGit(PATHSPEC_SWITCHES, from), ...(anyCase && args.includes('--') ? { GIT_ICASE_PATHSPECS: '1' } : {}) });
   const git = async (args, cwd) => {
     const r = await exec('git', args, { cwd, env: gitEnv(cycleEnv, args) });
@@ -451,11 +482,15 @@ export function createAutoCollect({
       const hasChanges = staged.code !== 0;
       if (hasChanges) {
         const c = await isolatedGit(['commit', '-m', report.subject, '-m', report.body]);
-        if (c.code !== 0) return `commit refused: ${gitReason(c.output)}`;
+        if (c.code !== 0) {
+          const refused = `commit refused: ${commitReason(c.output)}`;
+          stuck.set(dir, `a result is not committed (${refused}); each check tries again, and collects nothing until it is`);
+          return refused;
+        }
         const reset = await git(['reset', '--quiet', 'HEAD', '--', ...paths], top);
         if (reset.code !== 0) return `committed; could not refresh staged paths: ${gitReason(reset.output)}`;
       }
-      const pushed = await git(['push'], top);
+      const pushed = await push(top);
       if (pushed.code === 0) return hasChanges ? 'committed and pushed' : 'pushed';
       const failed = `push failed: ${pushReason(pushed.output)}`;
       stuck.set(dir, notPushed(failed));
@@ -538,6 +573,19 @@ export function createAutoCollect({
       return { problem: 'topic target is not the dated folder generated for this request' };
     }
     return safe;
+  }
+
+  /**
+   * Why the commit gate would refuse a topic's project at `at`, or '': asked of the gate itself, where git runs the kit's. While the gate of
+   * the project at the repository's top fails, it lets through what lies below its research/ alone, so a topic elsewhere was collected and
+   * paid for, and its commit refused at every check (the last review before the push, 2026-12-27, finding 1).
+   */
+  async function gateRefuses(top, at) {
+    const hooks = await git(['rev-parse', '--git-path', 'hooks'], top);
+    if (hooks.code !== 0 || handOnState({ previous: hooks.stdout.trim(), base: top }).state !== 'kit') return '';
+    if (fs.existsSync(path.join(top, PATHS.gateOff))) return '';   // off: asked, it would record a use no commit made
+    const judged = await kit('gate.mjs', ['--staged', `${at}/${PATHS.discovery}`], top);
+    return judged.code === 1 ? commitReason(judged.output) : '';
   }
 
   function collectionPaths(top, dir, target) {
@@ -655,6 +703,37 @@ export function createAutoCollect({
   }
 
   /**
+   * `{ second }` where a plain `git push` takes this branch to its upstream though `@{push}` names another ref, or none; else null. git's
+   * answer reads no `remote.<name>.push` that gives the branch as `HEAD` or by its short name, and it names a second remote of the same
+   * address, `second`, as another place. With either, nothing was collected (the last review before the push, 2026-12-27, finding 6). Read off
+   * git's settings: a dry run of the push starts the operator's own hook.
+   */
+  async function reachesUpstream(top) {
+    const ask = async (...args) => { const said = await git(args, top); return said.code === 0 && !said.truncated ? said.stdout.trim().split('\n') : []; };
+    const [branch] = await ask('symbolic-ref', '--quiet', 'HEAD');
+    if (!branch) return null;
+    const [refs = ''] = await ask('for-each-ref', '--format=%(upstream:remotename) %(push:remotename) %(upstream:remoteref)', branch);
+    const [from, to, upstream] = refs.split(' ');
+    const second = to !== from;
+    if (second) {
+      const at = [...await ask('remote', 'get-url', from), ...await ask('remote', 'get-url', '--push', from)];
+      if (!(await ask('remote', 'get-url', '--push', '--all', to)).some((address) => at.includes(address))) return null;
+    }
+    const whole = (ref) => (ref === 'HEAD' ? branch : ref.startsWith('refs/') ? ref : `refs/heads/${ref}`);
+    const specs = (await ask('config', '--get-all', `remote.${to}.push`)).map((spec) => spec.replace(/^\+/, '')).map((spec) => (spec === ':' ? 'HEAD' : spec).split(':'));
+    const [how] = await ask('config', '--get', 'push.default');
+    const sent = specs.length ? specs.filter(([name]) => whole(name) === branch).map(([name, as = name]) => whole(as)) : how === 'nothing' ? [] : [branch];
+    return sent.includes(upstream) ? { second } : null;
+  }
+
+  /** `git push`. By a second remote's name it does not move `@{u}`, by which the next delivery is judged: a fetch does. */
+  async function push(top) {
+    const pushed = await git(['push'], top);
+    if (pushed.code === 0 && bySecond) await git(['fetch'], top);
+    return pushed;
+  }
+
+  /**
    * '' where a result can go to its builder, else why not, asked before a check writes or pays for anything: a plain `git push` goes
    * to the upstream, and no commit is ahead of it. A delivery that waits there from an earlier check is pushed.
    *
@@ -665,17 +744,19 @@ export function createAutoCollect({
   async function makeWay(top, dir, heldTopic) {
     const goes = await git(['rev-parse', '--symbolic-full-name', '@{u}', '@{push}'], top);
     if (goes.truncated) return 'could not inspect upstream: Git output was truncated; deliver manually';
-    const [upstream, push] = goes.stdout.split('\n').map((ref) => /^refs\/(?:remotes\/|heads\/)?(.+)$/.exec(ref.trim())?.[1]);
+    const [upstream, to] = goes.stdout.split('\n').map((ref) => /^refs\/(?:remotes\/|heads\/)?(.+)$/.exec(ref.trim())?.[1]);
     if (!upstream) return `git names no upstream of this branch, so a result could not be pushed: ${gitReason(goes.output)}`;
-    if (goes.code !== 0 || push !== upstream) {
-      return `git push does not go to ${upstream} here, where the requests come from (${goes.code === 0 ? `it goes to ${push}` : gitReason(goes.output)}), so a result would not reach its builder. `
-        + 'git config --get-regexp push lists what sends it elsewhere; a branch named other than its upstream needs push.default=upstream';
+    const same = goes.code === 0 && to === upstream ? { second: false } : await reachesUpstream(top);
+    if (!same) {
+      return `git push is not known to go to ${upstream} here, where the requests come from (${goes.code === 0 ? `it goes to ${to}` : gitReason(goes.output)}), so a result might not reach its builder. `
+        + 'It goes there with push.default=upstream and none of remote.<name>.push, remote.pushDefault and branch.<name>.pushRemote set; git config --get-regexp push lists what is set';
     }
+    bySecond = same.second;
     const at = await standing(top, dir);
     if (at.problem) return at.problem;
     if (!at.own) return at.said ?? '';
     if (heldTopic && at.own.topic) return `delivery waits: ${heldTopic}`;
-    const pushed = await git(['push'], top);
+    const pushed = await push(top);
     if (pushed.code !== 0) return notPushed(`push failed: ${pushReason(pushed.output)}`);
     const key = cacheKey(dir, at.own.id);
     delivered.add(key);
@@ -916,6 +997,17 @@ export function createAutoCollect({
       }
     }
 
+    if (request.topic) {
+      const at = relTo(top, target);
+      const refusal = await gateRefuses(top, at);
+      if (refusal) {
+        const held = `a new topic waits: the commit gate would refuse ${at}/ - ${refusal}. It is collected once the gate lets that folder through${
+          resume || at.startsWith('research/') ? '' : ', or the folder for new topics is one below research/, such as research/topics'}`;
+        runs.set(cacheKey(dir, item.id), { status: 'waiting', detail: held, ...(resume ? { git: held } : {}) });
+        return;
+      }
+    }
+
     // Admitted before the first write (ADR-0152), after every check that reads only: the scaffold,
     // the contract row and the plans were written first, and a reservation refused after them - the
     // pause of another panel's run on this machine config, a lowered cap, the meter's lock - left them
@@ -1036,7 +1128,9 @@ export function createAutoCollect({
       // The plan written for this run, with what is left of its pages: read back, a reading another program
       // refused for a moment was `{}`, and the plan was written over with `{ maxScrapes }` alone, its searches
       // and pages gone (a candidate finding of round 3 of the phase-2 review of the locks, 2026-11-10; ADR-0252).
-      writeJson(path.join(target, applied.planFile), { ...applied.plan, maxScrapes: remainingPages });
+      let searches = null;
+      try { searches = searchesSaid(appendedLines(path.join(target, USAGE), usageBefore)); } catch { /* not told: the whole plan is run again */ }
+      writeJson(path.join(target, applied.planFile), { ...planLeft(applied.plan, searches), maxScrapes: remainingPages });
       const written = writeResult(dir, item.id, {
         status: 'partial',
         detail: redact(`credits ran out on ${stoppedOn}`),
@@ -1077,7 +1171,9 @@ export function createAutoCollect({
 
     let outcome;
     try {
-      outcome = runOutcome(target, { ledgerBefore, usageBefore }, request, spent);
+      // By the plan it ran, which is the request's, or what an earlier stop left of it.
+      const { urls = [], queries = [] } = applied.plan;
+      outcome = runOutcome(target, { ledgerBefore, usageBefore }, { urls: urls.map((page) => page?.url ?? page), queries: queries.map((entry) => entry?.q ?? entry) }, spent);
     } catch (err) {
       if (!waits(err)) throw err;
       // The ledger or the usage line that says what this run's fetches came to cannot be read. Read as none,
@@ -1153,9 +1249,7 @@ export function createAutoCollect({
     const entries = readLedger(target, { strict: true }).entries;
     const asked = (request.urls ?? []).filter((url) => typeof url === 'string');
     const askedKeys = new Set(asked.map((url) => urlKey(url)));
-    const usage = appendedLines(path.join(target, USAGE), usageBefore);
-    const searches = usage.length === 1 && Array.isArray(usage[0]?.searchOutcomes) ? usage[0].searchOutcomes : null;
-    const urlsOf = (list) => (Array.isArray(list) ? list.filter((url) => typeof url === 'string') : []);
+    const searches = searchesSaid(appendedLines(path.join(target, USAGE), usageBefore));
     const searchTargets = new Set((searches ?? []).flatMap((o) => urlsOf(o?.targets)).map((url) => urlKey(url)));
     const searched = (request.queries ?? []).length > 0;
     const ours = (entry) => askedKeys.has(urlKey(entry.url))

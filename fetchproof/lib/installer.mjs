@@ -126,6 +126,9 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
   // recording a gate git never set made a later `--uninstall` say the kit had not set it.
   const replaced = replacedFolder(machine.lines, state, { own: dir, gitPaths, cwd });
   const recorded = runGit(['config', '--global', '--get', PREVIOUS_HOOKS_KEY], gitPaths);
+  // Whether a line of the operator's own stands where the gate's goes, for the uninstall; over the kit's own line, what the install before it said.
+  const typed = runGit(['config', '--global', '--get', 'core.hooksPath'], gitPaths).out;
+  const wroteOver = [dir, state.hooksPath].some((gate) => ownGate(typed, gate, gitPaths)) ? state.wroteOver : typed !== undefined;
   const noted = setPreviousHooksPath(replaced, gitPaths);
   const set = noted.ok ? setHooksPath(dir, { scope: 'global', ...gitPaths }) : noted;
   // Asked again now the line is there: in a [core] section that holds nothing else, which git does not list, it stands higher than foreseen.
@@ -135,7 +138,7 @@ export function installCommitGate({ kitHome = KIT_HOME, env = process.env, dryRu
     if (noted.ok) setPreviousHooksPath(recorded.ok ? recorded.out : null, gitPaths);
     return { ok: false, reason: still ? `${still} - the commit gate was not installed` : set.missing ? gitFailure(set) : `git config --global failed: ${set.message}` };
   }
-  writeInstallState({ ...state, kitHome, hooksPath: dir, previousHooksPath: replaced }, env);
+  writeInstallState({ ...state, kitHome, hooksPath: dir, previousHooksPath: replaced, wroteOver }, env);
   return { ok: true, hooksPath: dir, previous, executable: hookExecutability(hook), displaced };
 }
 
@@ -284,21 +287,25 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
     // run that UNSET the installed gate was found on 2026-10-03 (outside audit) - `--dry-run`
     // was read after the uninstall had run.
     if (dryRun) return { ok: true, dryRun: true, restored: undefined, left: current ?? null };
-    writeInstallState({ ...state, hooksPath: null, previousHooksPath: null }, env);
+    writeInstallState({ ...state, hooksPath: null, previousHooksPath: null, wroteOver: undefined }, env);
     return { ok: true, restored: undefined, left: current ?? null };
   }
   const previous = replacedFolder(read.lines, state, { own, gitPaths });
   if (dryRun) return { ok: true, dryRun: true, restored: previous };
-  // The folder takes the gate's place where git does not run it once the gate's line is gone, and is not written over again where the
-  // file that names it still does.
-  const then = machineHooks(gitPaths, ours).lines.at(-1)?.value;
-  const back = previous === null || (then && ownGate(then, asGitReads(previous, gitPaths), gitPaths)) ? null : previous;
+  // The folder takes the gate's place where the install wrote over a line of the operator's own, and else where git does not run it once the
+  // gate's line is gone. What a conditional include says of the place this is typed in counts there only where the install is known to have
+  // written over none: taken for the machine's, it left the folder set in no other repository, and the uninstall said "restored" (the last
+  // review before the push, 2026-12-27, finding 5).
+  const others = read.lines.filter((line) => !ours(line));
+  const then = (others.length || state.wroteOver !== false ? others : machineHooks(gitPaths, ours).lines).at(-1)?.value;
+  const still = then === previous || (then && ownGate(then, asGitReads(previous, gitPaths), gitPaths));
+  const back = previous === null || (still && !state.wroteOver) ? null : previous;
   for (const { file } of gates) {
     const set = setHooksPath(file === gates.at(-1).file ? back : null, { file, ...gitPaths });
     if (!set.ok) return { ok: false, reason: `git config --global failed: ${set.message} - core.hooksPath still names the kit's gate, and the install state is unchanged` };
   }
   setPreviousHooksPath(null, gitPaths);
-  writeInstallState({ ...state, hooksPath: null, previousHooksPath: null }, env);
+  writeInstallState({ ...state, hooksPath: null, previousHooksPath: null, wroteOver: undefined }, env);
   return { ok: true, restored: previous };
 }
 
@@ -494,7 +501,9 @@ export function registeredPath(command) {
  * `kits` says it is the kit's: at the deployed kit's path or that of one of the `homes` it had, whatever version stands there, in a folder of
  * the kit's name, or by what the file says it is. Any other is somebody's own. By its name alone `~/.claude/hooks/edit-gate.mjs`, a
  * user's own, was the kit's, and an install and an uninstall each took it out without a word (Fable's review, 2026-12-24, F-90;
- * ADR-0063, amended). `plain` is the command the kit writes, and `gone` a file that is not there.
+ * ADR-0063, amended). `plain` is the command the kit writes, and `gone` a file that is not there. On Windows a path that begins with one slash
+ * is not judged - `/c/Users/...` is Git Bash's name of a file, and `/protect` an option - and a program may be named without its `.exe`: doctor
+ * said of a guard that ran that it is not there, and to take it out (the last review before the push, 2026-12-27, finding 7).
  */
 function namedHook(command, homes) {
   if (!namesGate(command)) return null;
@@ -505,7 +514,9 @@ function namedHook(command, homes) {
     || readText(file, '').split('\n').slice(0, 3).join('\n').includes(HOOK_MARK));
   const current = at(homes[0]) && name === EDIT_GATE_HOOK;
   const [first, ...rest] = wordsOf(command);
-  return { name, file, kits, current, plain: current && first === 'node' && rest.length === 1, gone: path.isAbsolute(file) && !/[$%]/.test(file) && !exists(file) };
+  const windows = process.platform === 'win32';
+  const judged = path.isAbsolute(file) && !/[$%]/.test(file) && !(windows && /^[\\/](?![\\/])/.test(file));
+  return { name, file, kits, current, plain: current && first === 'node' && rest.length === 1, gone: judged && !exists(file) && !(windows && exists(`${file}.exe`)) };
 }
 
 /** The entries of `PreToolUse` without the kit's hooks, and the hooks taken out and left. An entry goes only where the kit's was all it held. */

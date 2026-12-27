@@ -24,8 +24,12 @@ const folderOf = (entry) => (WINDOWS ? entry.replaceAll('"', '') : entry);
 /** Whether an entry names its folder in full: on Windows with its drive or share, as `\tools` is the drive's the project stands on. */
 const inFull = (entry) => path.isAbsolute(folderOf(entry)) && !(WINDOWS && /^[\\/](?![\\/])/.test(folderOf(entry)));
 
-/** The entries of the PATH `value` that name a folder in full, as they stand in it. */
-const fullEntries = (value, platform = process.platform) => (platform === 'win32' ? value.match(/(?:"[^"]*"?|[^;"])+/g) ?? [] : value.split(':')).filter(inFull);
+/**
+ * The entries of the PATH `value` that name a folder in full, as they stand in it. On Windows one that begins with a quote runs to the next
+ * quote, a `;` included, as Node reads it; a quote anywhere else is no such start: one stray at the end of an entry hid every folder after it,
+ * git's or the vendor CLI's (the last review before the push, 2026-12-27, finding 8).
+ */
+const fullEntries = (value, platform = process.platform) => (platform === 'win32' ? value.match(/"[^"]*(?:"[^;]*)?|[^;]+/g) ?? [] : value.split(':')).filter(inFull);
 
 /**
  * The folders a program is looked for in: those PATH names in full. An `env` without a PATH is searched as the system does: by

@@ -139,19 +139,31 @@ while one could not go there.** So at most one delivery is ever ahead. By what a
 | its own delivery is ahead, and the upstream has moved on | that one commit is put on top of the upstream (`git rebase --no-autostash`) and pushed |
 | git does not begin that, or stops in it: uncommitted work in the checkout, a conflict | the checkout is left as it was, and the check stops, BLOCKED, with the step: `git pull --rebase --autostash`, then `git push` |
 | any other commit is ahead, or more than one | BLOCKED: no commit of the operator's is pushed or moved |
+| a hook refuses the commit: the commit gate, or one of the operator's | BLOCKED, with the refusal's own words; the result stays uncommitted, and each check tries again before it collects anything |
 | the push fails | the result stays committed, and nothing more is collected; the next check pushes it before anything else |
-| there is no upstream, or a plain `git push` goes elsewhere or nowhere | BLOCKED before anything is collected, with the setting to look at |
+| the commit gate would refuse the project of a new topic | that request waits with the gate's reason, and nothing is paid for it; the others go on |
+| there is no upstream, or a plain `git push` is not known to go there | BLOCKED before anything is collected, with what to set |
 | the remote has a second address (`pushurl`) | as if it had one: git takes the two for one repository, and so does the kit |
+| `remote.<name>.push` sends the branch to its upstream, or the push goes to a second remote of the upstream's own address | as if nothing were set |
 | the mode is `off` | nothing is committed or pushed, and a result its builder has not got says so in its row (F14) |
 
 A delivery is known by its subject and by its files: this project's `research/`, or the new topic of that request. What stopped a
 check is shown as BLOCKED until the next one, which starts from what it finds.
+
+The two rows on the commit are of 2026-12-27 (the last review before the push, finding 1). While a project at the repository's top is
+unfinished, its gate lets through what lies below `research/` (ADR-0048), and the one example the kit gave for the topics folder was
+`projects`. A topic was paid for there and its commit refused at every check, and the panel showed the last line of the refusal, how to
+turn the gate off, and no BLOCKED. The gate itself is asked, for that folder, before a topic is reserved, where git runs the kit's hook.
+The example is `research/topics`.
 
 Rejected:
 
 - **`--autostash` in the loop.** Its last step can leave a conflict in the operator's own uncommitted work.
 - **A merge commit.** The loop's own results are the only history it writes.
 - **Pushing to the upstream by name, past the push settings.** The operator who set them has a reason the kit does not know.
+- **`git push --dry-run`, to ask where a push goes.** It starts the operator's own `pre-push` hook at every check. What git's settings
+  do not tell is said as such: that a push goes elsewhere was said of some that reach the upstream (the last review before the push,
+  2026-12-27, finding 6).
 - **Trying the push again in the same check.** The next one does, after a pull.
 
 ## Amendment, 2026-12-26 - a request has entries of its own, and an id nobody has used
