@@ -1605,14 +1605,21 @@ test('the suite rule stops a suite that does not finish, and says so', () => {
 // 2026-12-24, finding 10). The run's own count stands beside its seconds now: once the kit README's is more than half again above
 // it, the run is no measure any more. A run beside other work counts too: it is how that PC commits, and a budget that is too long
 // only tells of a hang later.
-const SLOWEST_MEASURED_SUITE = { seconds: 5470, tests: 3075 };   // the operator's PC, the hook of 2026-11-26
-test('the default suite budget is at least twice the slowest run measured on a supported host, and that run is of about this suite', () => {
+//
+// The pages give the same run, in minutes rounded up to five: they said 45 to 90 when a commit had taken 112 (the phase-2 review of
+// the pages, the skills and the tests, 2026-12-27, finding 19).
+const SLOWEST_MEASURED_SUITE = { seconds: 6737, tests: 3435 };   // the operator's PC, the hook of 2026-12-25
+test('the default suite budget is at least twice the slowest run measured on a supported host, that run is of about this suite, and the pages give it', () => {
   const { seconds, tests } = SLOWEST_MEASURED_SUITE;
   assert.ok(SUITE_TIMEOUT_MS >= 2 * seconds * 1000,
     `a ${SUITE_TIMEOUT_MS / 1000} s budget blocks a green suite that took ${seconds} s on the operator's PC`);
   const now = Number(/^(\d+) tests, offline/m.exec(readText(path.join(KIT_ROOT, 'README.md')))?.[1]);
   assert.ok(now <= 1.5 * tests, `fetchproof/README.md says ${now} tests, more than half again the ${tests} of the run the suite's budget goes by. `
     + 'Time a green run on a supported host and write its seconds and its count here; if twice its seconds is more than SUITE_TIMEOUT_MS in lib/gate.mjs, raise that, and GATE_TIMEOUT in githooks/pre-commit with it (ADR-0142)');
+  const upTo = `45 to ${Math.ceil(seconds / 300) * 5} minutes`;
+  for (const page of ['AGENTS.md', 'CONTRIBUTING.md']) {
+    assert.ok(readText(path.join(KIT_ROOT, '..', page)).replace(/\s+/g, ' ').includes(upTo), `${page} does not say that the suite takes a Windows PC ${upTo}`);
+  }
 });
 
 // The same day: FETCHPROOF_GATE_TIMEOUT reached the hook's watchdog and not the suite's budget,

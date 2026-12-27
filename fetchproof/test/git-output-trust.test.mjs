@@ -203,7 +203,9 @@ function keptApart(w, spell = (names) => names) {
 function operators(w, over = null, { inTree = false, ignores = '', tracks = [] } = {}) {
   const tree = over ?? tempDir('fp-git-trust-other-');
   const apart = over !== null && !inTree;
-  const store = apart ? tempDir('fp-git-trust-store-') : path.join(tree, '.git');
+  // By its real name, as the project's folder is (`world`): git's answer is looked up among the stores, and where TEMP is a short name, as on a
+  // hosted Windows runner, none but the project's own was found (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 2).
+  const store = apart ? fs.realpathSync.native(tempDir('fp-git-trust-store-')) : path.join(tree, '.git');
   const remote = tempDir('fp-git-trust-other-remote-');
   git(remote, w.env, ...fixtureInitArgs('--bare', '-b', 'main'));
   git(apart ? store : tree, w.env, ...fixtureInitArgs(...(apart ? ['--bare'] : []), '-b', 'main'));

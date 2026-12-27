@@ -584,6 +584,47 @@ process.stdout.write(JSON.stringify({ answers, outcomes }));
   assert.deepEqual(outcomes, ['error ERR_HTTP_INVALID_STATUS_CODE', 'error ERR_STAND_IN', '200']);
 });
 
+// The phase-2 review of the pages, the skills and the tests, 2026-12-27: an origin may close a connection it kept alive just as the guard sends a
+// request on it, and a page's script or image was then a 502, which a browser connected itself asks for again. A GET or a HEAD goes out once more,
+// on a connection of its own; any other request, which the origin may have acted on, does not, nor one the guard ends itself (ADR-0246, amended).
+test('a GET on a kept-alive connection that the origin closes is sent once more on a new one, and no request that may change something is', async () => {
+  const got = [];
+  const used = new Set();
+  // It answers the first request of a connection and closes it at the next, as an origin that has just given it up does.
+  const origin = http.createServer((req, res) => {
+    got.push(`${req.method} ${req.url}`);
+    if (req.url === '/silent') return;
+    if (used.has(req.socket) || req.url === '/never') { req.socket.destroy(); return; }
+    used.add(req.socket);
+    req.resume();
+    res.end('ok');
+  });
+  await new Promise((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  const guard = await startGuard({ allowInternal: true });
+  const send = (method, at, body = '') => new Promise((resolve) => {
+    const req = http.request({ host: '127.0.0.1', port: guard.port, path: `http://127.0.0.1:${origin.address().port}${at}`, method, headers: body ? { 'content-length': body.length } : {} },
+      (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', () => resolve('cut'));
+    req.end(body);
+  });
+  try {
+    for (const [method, at, body, status, times] of [['GET', '/again', '', 200, 2], ['HEAD', '/again', '', 200, 2], ['GET', '/never', '', 502, 2],
+      ['GET', '/body', 'x=1', 502, 1], ['POST', '/body', 'x=1', 502, 1], ['DELETE', '/bare', '', 502, 1]]) {
+      assert.equal(await send('GET', '/first'), 200);
+      assert.deepEqual([await send(method, at, body), got.filter((line) => line === `${method} ${at}`).length], [status, times], `${method} ${at}`);
+    }
+    // A new connection that ends so is the origin's answer: nothing had been given up.
+    assert.deepEqual([await send('GET', '/never'), got.filter((line) => line === 'GET /never').length], [502, 3]);
+    assert.equal(await send('GET', '/first'), 200);
+    const silent = send('GET', '/silent');
+    while (!got.includes('GET /silent')) await new Promise((resolve) => setTimeout(resolve, 5));
+    await guard.close();
+    assert.equal(await silent, 'cut');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(got.filter((line) => line === 'GET /silent').length, 1, 'a request the guard ended was sent again');
+  } finally { await guard.close(); origin.closeAllConnections(); await new Promise((resolve) => origin.close(resolve)); }
+});
+
 // #315 (2026-10-17, measured with Chrome 154 through the guard): an origin that declared
 // 100000 bytes and closed after 2000 left the guard's answer to the browser open - piped, the
 // cut-off answer never ended it - so the browser waited out its deadline and the transport
@@ -1692,8 +1733,9 @@ server.listen(0, '127.0.0.1', () => process.stdout.write('PORT ' + server.addres
   try {
     const at = (p, timeout) => browser.scrape(`http://127.0.0.1:${port}${p}`, { browserPath: chromium, env, allowInternalRedirects: true, timeout });
     // What it says of the download is not asked here: Chrome 154 prints a page that sent it a file, and then sometimes stays until it is
-    // killed, on any profile (2026-12-25), and its log names no answer then. browser-transport.test has the words.
-    const landing = at('/q3', 20_000);
+    // killed, on any profile (2026-12-25), and its log names no answer then. browser-transport.test has the words. 30 s, as the other renders of
+    // a real Chromium have at least: its deadline is ten less, and at ten a page that came late under load was an empty document.
+    const landing = at('/q3', 30_000);
     assert.deepEqual([landing.ok, landing.title], [true, 'Q3 report'], landing.error);
     assert.match(at('/q3.csv', 35_000).error, /^the response is a download \(text\/csv, Content-Disposition: attachment\), which the browser does not show/);
     // Where a Chromium on Linux or a Mac saves what its preferences do not refuse. On Windows the folder is the registry's, not the environment's.

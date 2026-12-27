@@ -1,7 +1,7 @@
 # ADR-0033 — The collector refuses rather than degrades, and inputs never reach a shell
 
 - **Date:** 2026-09-21
-- **Status:** accepted
+- **Status:** accepted; amended 2026-09-26, 2026-12-25 and 2026-12-27, below
 - **Area:** delivery, CI, credentials, input handling
 - **Implements:** ADR-0031 (Actions-first delivery) against ADR-0032 (the artifact contract)
 - **Depends on:** ADR-0020 (no data reaches a shell), ADR-0019, ADR-0010
@@ -342,3 +342,14 @@ Prompted by the review from six points of view, 2026-12-24, F-117, F-119, F-120 
 
 Rejected: **checking the marker for every transport**, which would ask a keyless dispatch for an environment it has no use
 for. What a stopped collection keeps is ADR-0301's. The rest of this record stands.
+
+## Amendment, 2026-12-27 - what a run prints gives the branch rule too, and the suite's Windows leg has the commit gate's own limit
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 5 and 19.
+
+1. **Whatever has somebody put a key in an environment has him admit `main` alone to it:** the six fixes that `collect.yml` and
+   `live-collection.yml` print, and the live test's table in `fetchproof/README.md`. Item 3 above gave the rule to the steps for
+   `research-collection` alone. A first run makes an empty environment with no rule, and its log said to put the key in there.
+2. **The suite's Windows leg has the commit gate's own limit,** `SUITE_TIMEOUT_MS`, until its own time is known, and a test holds the
+   two together. Item 4 above gave it 90 minutes by "up to 30" for the suite alone. The commit hook had taken a two-core Windows PC
+   up to 112 (ADR-0142, amended the same day).

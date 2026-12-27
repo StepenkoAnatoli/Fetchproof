@@ -1,6 +1,6 @@
 # ADR-0190 - The kit vendors lead-orchestrator 2.0, and break-test's parallel-shell lesson
 
-- **Date:** 2026-10-22 (amended 2026-12-23, 2026-12-24 and 2026-12-25, below)
+- **Date:** 2026-10-22 (amended 2026-12-23, 2026-12-24, 2026-12-25 and 2026-12-27, below)
 - **Status:** accepted
 - **Area:** `fetchproof/skills/lead-orchestrator/` (`SKILL.md` and its references),
   `fetchproof/skills/break-test/SKILL.md` and `references/probe-recipes.md`, one pointer in
@@ -231,5 +231,28 @@ Fable's review, 2026-12-24, F-75 to F-77.
   kit's note leaves deleting a branch to the owner and break-test leaves its own for review. They remove what the Mandate named.
 - gap-audit, subproject-discovery and break-test name the contract's `## Build intent` in the loop they give, as the gate asks for
   one (ADR-0208, amended that day).
+
+The files' notices, and `NOTICE`, name the change; the baselines recorded above stand.
+
+## Amendment, 2026-12-27 - eleven received files agree on who commits a unit, on a base that moved, and on what the owner approves
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 7, 12, 13, 15, 18, 22 and 23.
+
+- **A builder commits nothing, and the lead commits each unit.** lead-orchestrator had a builder commit each green step to its branch, and
+  the lead cherry-pick it. In a scaffolded project the commit gate refuses code without its row in `docs/ARCHITECTURE.md`, no builder
+  owns that file, and with a row from each builder the second cherry-pick conflicts in it. A builder or a fixer leaves its work in its
+  worktree now, as the kit's own `AGENTS.md` has it, and the lead commits one unit at a time with its row. `SKILL.md`,
+  `references/agent-briefs.md`, `references/careful-execution.md` and `references/run-ledger.md` say so, in the resume steps, the
+  ledger's evidence and the cleanup too. The kit note says who writes the row.
+- **A base that moved comes into a pushed branch by a merge.** A rebased branch can be pushed by force alone, and the same page forbids
+  that. auto-build's `SKILL.md`, `references/merge-protocol.md` and `scripts/pr-readiness.sh`, and lead-orchestrator's recovery table.
+  The head such a merge makes needs its own approval, as any other does.
+- **`scripts/pr-readiness.sh` ends by asking for the owner's reply that approves the head it printed.** It named the Mandate's
+  `GO MERGE`, which approves no head (ADR-0146, decision 6). Its notice names the change of 2026-10-06 to `--base` as well.
+- **The Mandate has a line for the run's other worktrees and branches,** in `references/mandate.md`, its standing section and
+  `assets/claude-md-auto-build-mandate.md`. Stage 8 removes what the Mandate named, and no line could name the builders' or break-test's.
+- gap-audit's `SKILL.md` has a builder collect nothing, where it said to stop: an audit has parts that need no collecting, and
+  auto-build's Stage 7 is this skill.
+- break-test's recipe sets the search route beside the fetch route: what it calls keyless had searched by the machine's own.
 
 The files' notices, and `NOTICE`, name the change; the baselines recorded above stand.

@@ -37,7 +37,7 @@ mandate - when any of these holds:
 | a secret, credential, token or personal data would be read, written, sent or logged | security and privacy |
 | a change touches authentication, permissions, CI, deploy, the gate or its hooks, branch protection, or another repository | the blast radius is beyond the task |
 | anything destructive: deleting data or branches, rewriting history, force-pushing, migrating data | it cannot be undone |
-| the kit's gate fails, the suite is red, `handoff` fails, `doctor` is not READY | a red result stops work |
+| `doctor` reports a blocker other than `preflight` and `ledger-missing`, or the suite is red; from Stage 2 on, also the kit's gate or `handoff` fails | a red result stops work |
 | break-test or an audit reports a Critical or S1 finding | the owner decides if it ships |
 | a research claim the design rests on proves wrong, or a fact is missing | the plan changed under the run |
 | the merge | the owner's word, for the exact head commit he saw (see Stage 8) |
@@ -82,11 +82,18 @@ node "$KIT/bin/handoff.mjs"      # did the corpus arrive whole (exit 0)
 node "$KIT/bin/brief.mjs" --state # authored, with both judged sections answered
 ```
 
+**While the project's own gate fails**, both gates let through `research/` and the scaffold's
+own files alone (ADR-0048). So a run that starts then keeps its folder at
+`research/orchestration/<YYYY-MM-DD>-<slug>/`, not `docs/orchestration/`, and a topic's own
+research project goes to `research/topics/<YYYY-MM-DD>-<topic>/`, not `docs/research/`.
+
 Also record the **kit version** (`doctor` prints it) and the **skill set that ran** (the
 names under the skill root), so the run can be compared under ADR-0145.
 
-An unresolved role or doctor blocker needs resolution. A chosen keyless collector
-does not need Firecrawl (ADR-0095); key presence alone is not a readiness verdict.
+An unresolved role or doctor blocker needs resolution. Two blockers do not: `preflight`
+and `ledger-missing` say that this project's research is unfinished, and the table below
+goes on from there. A chosen keyless collector does not need Firecrawl (ADR-0095); key
+presence alone is not a readiness verdict.
 Readiness also needs a classified MAP, rewritten extractor Findings and an authored
 brief with both judged sections present and answered. A stamped brief's inputs must
 match the current corpus; `brief.mjs --state` reports state/sections, not currency.
@@ -170,6 +177,11 @@ Any decision that set an alternative aside is written as a record with `adr-writ
   got-wrong line included.
 - `TRACEABILITY.md` links each requirement to its `E-##` row, then to the code, then to the
   test.
+
+## Stage 7: Audit
+
+**On a builder**, audit the project itself and collect nothing: a claim that no capture holds is
+`UNVERIFIED`, or a `fact-request`.
 
 ## Stage 8: Deliver and merge - stricter here
 

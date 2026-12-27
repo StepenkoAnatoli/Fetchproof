@@ -98,10 +98,12 @@ const sayLeft = () => {
   }
 };
 // A project is named by its research-first, or by its folder of skills where that one was left. A record that is new there is said: a commit of
-// what git tracks leaves it out, and another machine's install then takes skills nobody edited for edited ones.
+// what git tracks leaves it out, and another machine's install then takes skills nobody edited for edited ones. And when: the commit gate
+// refused that commit in a project in phase 1 (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 10; ADR-0048).
+const ONCE_IT_PASSES = "in a research project once its gate passes: until then the commit gate takes only research/ and the scaffold's files";
 const project = (at, set = 0) => {
   const skills = path.basename(at) === 'research-first' ? (set ? ` (+ ${set} set skills beside it)` : '') : ` (${set || 'its'} set skills; research-first was left)`;
-  return `${at}${skills}${result.newRecords.includes(at) ? `; commit its new ${RECORD} with the skills` : ''}\n`;
+  return `${at}${skills}${result.newRecords.includes(at) ? `; commit its new ${RECORD} with the skills, ${ONCE_IT_PASSES}` : ''}\n`;
 };
 
 if (result.dryRun) {

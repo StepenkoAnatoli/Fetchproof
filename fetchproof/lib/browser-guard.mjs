@@ -415,27 +415,36 @@ export async function startGuard({ allowInternal = false, allowMadeUpAddresses =
       res.writeHead(502, { 'content-type': 'text/plain' });
       res.end(`${target.host}: ${err.code ?? err.message}`);
     };
-    let upstreamRequest;
-    try {
-      upstreamRequest = http.request(options, (answer) => {
-        try { res.writeHead(answer.statusCode, answer.headers); } catch (err) { answer.destroy(); fail(err); return; }
-        done(entry, String(answer.statusCode));
-        // How the origin said where its body ends: a Content-Length or a chunked coding, or neither - the close of
-        // the connection, which a cut reads as too. The browser cannot tell: what is passed on is framed afresh here.
-        // A HEAD, a 204 or a 304 has no body to end (the phase-2 review of the transports, round 2, 2026-11-14, F8).
-        entry.framed = req.method === 'HEAD' || answer.statusCode === 204 || answer.statusCode === 304
-          || answer.headers['content-length'] !== undefined || /\bchunked\b/i.test(String(answer.headers['transfer-encoding'] ?? ''));
-        answer.pipe(res);
-        // A body the origin cut off is cut off for the browser too (#315): piped, the answer that
-        // never completed left the browser's response open, and the browser rendered what had
-        // arrived as the page once its deadline ran out. Closed, the browser names the error.
-        answer.on('close', () => { if (!answer.complete) res.destroy(); });
-      });
-    } catch (err) { fail(err); return; }
-    outgoing.add(upstreamRequest);
-    upstreamRequest.on('error', fail);
-    upstreamRequest.on('close', () => outgoing.delete(upstreamRequest));
-    req.pipe(upstreamRequest);
+    // An origin can close a connection it kept alive just as a request goes out on it, and nobody answers that request. A browser connected itself
+    // asks again; here it was a 502, for 30 of 800 requests spaced by the idle time of a node:http origin (the phase-2 review of the pages, the
+    // skills and the tests, 2026-12-27; ADR-0246, amended). So a GET or a HEAD without a body goes out again, on a connection of its own: a new
+    // one, so it is asked no third time.
+    const asksAlone = /^(?:GET|HEAD)$/.test(req.method) && req.headers['content-length'] === undefined && req.headers['transfer-encoding'] === undefined;
+    const forward = (through, again = false) => {
+      let sent;
+      try {
+        sent = http.request({ ...options, agent: through }, (answer) => {
+          try { res.writeHead(answer.statusCode, answer.headers); } catch (err) { answer.destroy(); fail(err); return; }
+          done(entry, String(answer.statusCode));
+          // How the origin said where its body ends: a Content-Length or a chunked coding, or neither - the close of
+          // the connection, which a cut reads as too. The browser cannot tell: what is passed on is framed afresh here.
+          // A HEAD, a 204 or a 304 has no body to end (the phase-2 review of the transports, round 2, 2026-11-14, F8).
+          entry.framed = req.method === 'HEAD' || answer.statusCode === 204 || answer.statusCode === 304
+            || answer.headers['content-length'] !== undefined || /\bchunked\b/i.test(String(answer.headers['transfer-encoding'] ?? ''));
+          answer.pipe(res);
+          // A body the origin cut off is cut off for the browser too (#315): piped, the answer that
+          // never completed left the browser's response open, and the browser rendered what had
+          // arrived as the page once its deadline ran out. Closed, the browser names the error.
+          answer.on('close', () => { if (!answer.complete) res.destroy(); });
+        });
+      } catch (err) { fail(err); return; }
+      outgoing.add(sent);
+      // Answered, or ended with the guard (`close`), is over: `ended` says so.
+      sent.on('error', (err) => { if (asksAlone && sent.reusedSocket && entry.ended === null) forward(new http.Agent(), true); else fail(err); });
+      sent.on('close', () => outgoing.delete(sent));
+      if (again) sent.end(); else req.pipe(sent);
+    };
+    forward(agent);
   });
 
   server.on('connect', async (req, client, head) => {

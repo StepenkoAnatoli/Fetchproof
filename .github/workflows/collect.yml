@@ -225,6 +225,7 @@ jobs:
             echo "read a key kept outside the environment. Move it to"
             echo "Settings > Environments > research-collection > Environment secrets, and"
             echo "delete the repository-level copy."
+            echo "Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
@@ -238,6 +239,7 @@ jobs:
             echo "Fix, in this order:"
             echo "  1. Settings > Environments > research-collection > Environment secrets"
             echo "     Add FIRECRAWL_API_KEY there."
+            echo "     Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             echo "  2. Settings > Secrets and variables > Actions > Repository secrets"
             echo "     DELETE FIRECRAWL_API_KEY."
             echo "  3. Re-run. This job will go green when the only copy is the scoped one."
@@ -370,6 +372,7 @@ jobs:
             echo "that name, with no secrets and no rules - or its variable is not set."
             echo "Fix: Settings > Environments > research-collection: add the secret FIRECRAWL_API_KEY"
             echo "     and the variable FETCHPROOF_COLLECTION_ENV = research-collection."
+            echo "     Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
@@ -387,6 +390,7 @@ jobs:
             echo "::error::FIRECRAWL_API_KEY is not set for the research-collection environment"
             echo "Without a key this collector refuses: no keyless route stands in for a missing credential."
             echo "Fix: Settings > Environments > research-collection > Environment secrets."
+            echo "Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             exit 1
           fi
           # Presence only. The value is never echoed, never written to a file, and never

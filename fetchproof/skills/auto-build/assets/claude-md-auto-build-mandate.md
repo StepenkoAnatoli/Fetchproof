@@ -1,9 +1,10 @@
-<!-- Modified by Fetchproof: ADR-0146 Mandate-wait correction and 2026-10-08 corrections to merge intent, budgets, unanswered questions and owner stops. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 Mandate-wait correction and 2026-10-08 corrections to merge intent, budgets, unanswered questions and owner stops. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-12-27 it has a line on the run's other worktrees and branches (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 ## Auto-build mandate
 - Default reply offered for bounded tasks: GO MERGE (merge intent; the run still waits for the owner's reply)
 - Architectural tasks: wait
 - Base branch: main; working branch pattern: auto/<slug>
-- Merge method: repository default; delete branch after merge: yes; wait for base CI: yes
+- Merge method: repository default; delete branch after merge: yes; remove this run's builder and
+  break-test worktrees and branches after merge: yes; wait for base CI: yes
 - Check timeout: 60 minutes
 - Research page budget proposed in the Mandate: 50; paid collection waits for the owner's authorization
 - Unanswered owner questions: wait

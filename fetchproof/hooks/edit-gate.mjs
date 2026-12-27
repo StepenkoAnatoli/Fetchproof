@@ -312,8 +312,12 @@ const cwdRoot = () => (cwdProject ??= projectRoot(cwd));
 // at is that bound, unknown, as a repository's top level can be. A file outside such a cwd stays the
 // posture's, as it was when the cwd's project was asked first: `false`, and the caller carries the cwd
 // as `unsure` - after the guards of the call's other targets, which the posture had come before.
+//
+// By its real path too: a file can be named so from a session that reached the folder by a link, a subst drive or a short name
+// (C:\Users\RUNNER~1), and `judgedWhereItLands` asks of one. It was no project's then, so code of a failing project got no question, and
+// `editGate.approve` approved nothing there (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 1; ADR-0298).
 function cwdBound(file) {
-  if (gatedState(cwd).gated !== null) return within(cwdRoot(), file) ? cwdRoot() : null;
+  if (gatedState(cwd).gated !== null) return [cwdRoot(), lands(cwdRoot())].find((root) => within(root, file)) ?? null;
   return within(cwd, file) ? cwd : false;
 }
 

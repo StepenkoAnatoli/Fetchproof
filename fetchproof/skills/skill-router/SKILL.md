@@ -41,7 +41,7 @@ this review (ADR-0150).
 
 | Role | State | Use |
 |---|---|---|
-| either | role unresolved or doctor reports a blocker | `resume-from-disk`; record the diagnosis and stop |
+| either | role unresolved, or doctor reports a blocker other than `preflight` and `ledger-missing`, which say that this project's research is unfinished | `resume-from-disk`; record the diagnosis and stop |
 | collector | gate failing, or no map yet | `research-first`, then `map-classifier`, `finding-rewriter`, `source-grader` |
 | collector | gate PASS, review incomplete or stamped brief stale | finish `map-classifier`, `finding-rewriter`, `brief-writer` as needed |
 | collector | handoff and gate pass, review complete and brief current under ADR-0138 | build: the task table below; before a release, `freshness-recheck` |
@@ -51,6 +51,10 @@ this review (ADR-0150).
 | builder | gate failing | `resume-from-disk`; report the failing check; use `fact-request` only for a missing external fact, and stop |
 | builder | handoff and gate pass, review complete and brief current under ADR-0138 | `build-from-brief` first, then the task table below |
 | either | interrupted session, unclear state | `resume-from-disk` |
+
+While the project's own gate fails, both gates let through `research/` and the scaffold's own
+files alone (ADR-0048): a research project a skill would scaffold under `docs/research/` goes to
+`research/topics/` then.
 
 A builder never runs a collecting skill: `research.mjs` and `decompose.mjs` refuse there
 (exit 2), and a page fetched another way is not evidence (ADR-0010). A missing fact is a

@@ -68,7 +68,7 @@ git diff --check
 The offline suite needs no vendor key or paid collection. Tests that exercise a
 local browser need Chromium or Chrome; the suite reports unavailable capabilities
 as `UNSUP`, with their reason. Include unsupported results when reporting a run.
-The full suite can take 45 to 90 minutes on a Windows PC. The normal commit
+The full suite can take 45 to 115 minutes on a Windows PC. The normal commit
 gate runs it when a commit touches `fetchproof/`; let that gate finish.
 
 A red suite stops work. Record the failing test and working directory, then fix

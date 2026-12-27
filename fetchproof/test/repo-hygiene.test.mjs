@@ -386,8 +386,10 @@ test('the index row of an ADR that another supersedes names the other', () => {
 
 // The phase-2 review of the docs, round 4, 2026-12-24, findings 21 and 9: four rows did not name a later ADR that had amended
 // their record, one of them still giving the rule the amendment changed; and two records whose Date line lists their
-// amendments left out the last. What an amendment is stands in the record's own head and headings, so both are read there.
-test('the index row of an ADR names every ADR its Status says amended it, and a Date line that lists amendments lists each', () => {
+// amendments left out the last. What an amendment is stands in the record's own head and headings, so both are read there. The row says
+// which record changed the rule, and not only its number: one named the ADR that had superseded it in part for something else, and gave
+// the old remedy (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 21).
+test('the index row of an ADR says which ADRs amended or superseded it, by its Status, and a Date line that lists amendments lists each', () => {
   const dir = path.join(path.resolve(KIT_ROOT, '..'), 'docs', 'adr');
   const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8').replace(/\r\n/g, '\n');
   const rows = new Map(read('README.md').split('\n').map((line) => [/^\| \[(\d{4})\]/.exec(line)?.[1], line]));
@@ -401,10 +403,11 @@ test('the index row of an ADR names every ADR its Status says amended it, and a 
     // What stands in brackets says what each amendment changed, and may name other records.
     let bare = head;
     for (let left = null; left !== bare;) { left = bare; bare = bare.replace(/\([^()]*\)/g, ''); }
-    for (const [, by] of bare.matchAll(/\bamended\b[^;:]*? by ([^;:]*)/gi)) {
+    const says = (rows.get(id) ?? '').split(/(?<=[.])\s/).filter((sentence) => /\b(?:amend|supersed)(?:ed|es|s)\b/i.test(sentence)).join(' ');
+    for (const [, by] of bare.matchAll(/\b(?:amended|superseded)\b[^;:]*? by ([^;:]*)/gi)) {
       for (const [, later] of by.matchAll(/ADR-(\d{4})/g)) {
         named += 1;
-        if (!new RegExp(`(?:ADR-|\\[)${later}\\b`).test(rows.get(id) ?? '')) wrong.push(`row ${id} does not name ADR-${later}`);
+        if (!says.includes(`ADR-${later}`)) wrong.push(`row ${id} does not say that ADR-${later} changed it`);
       }
     }
     const date = head.split('\n').find((line) => /^(?:- )?\*{0,2}Date:/.test(line)) ?? '';

@@ -482,6 +482,19 @@ test('whoever is told what a page costs on Firecrawl is told what a PDF costs', 
   assert.deepEqual(priced.filter(([, passage]) => !pdf.test(passage)), []);
 });
 
+// The phase-2 review of the pages, the skills and the tests, 2026-12-27, findings 8 and 7. An agent that followed the skill, an AGENTS.md or the
+// kit README ran decompose.mjs, four paid searches on Firecrawl, with nobody told; and break-test's recipe called its run free, and its
+// searches went by whatever route or key the machine's config holds.
+test('each page that has decompose.mjs run says that it spends credits and that --dry-run does not, and a keyless recipe searches keyless', () => {
+  const runs = SHIPPED().flatMap((rel) => passages(rel).map((passage, i, all) => [rel, passage, `${all[i - 1] ?? ''} ${passage}`]))
+    .filter(([, passage]) => /\bnode "?[^"`\s]*\/bin\/decompose\.mjs/.test(passage) && !/\bDrafted by\b/.test(passage));
+  assert.ok(runs.length >= 7, `found ${runs.length} pages that have it run - this test is looking in the wrong place`);
+  const keyless = SHIPPED().filter((rel) => readDoc(rel).includes('export FETCHPROOF_TRANSPORT=http-keyless'));
+  assert.deepEqual(keyless, ['fetchproof/skills/break-test/references/fetchproof.md']);
+  assert.deepEqual(keyless.filter((rel) => !readDoc(rel).includes('export FETCHPROOF_SEARCH_TRANSPORT=http-keyless')), [], 'these search by the route the machine\'s config names');
+  assert.deepEqual(runs.filter(([rel, , near]) => !keyless.includes(rel) && !(/\bspends credits\b/.test(near) && near.includes('--dry-run'))).map(([rel, passage]) => [rel, passage.slice(0, 120)]), []);
+});
+
 // Finding 5. On GitHub Free a private repository has no environments, and the collector takes its key and its marker from one.
 test('whoever is told to use a private repository is told which plans give it environments', () => {
   const told = passagesThat(/\buse a private repository\b/i);

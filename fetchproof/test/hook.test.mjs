@@ -2784,6 +2784,8 @@ test('a write that lands in research/raw/ or at research/GATE_OFF is refused, wh
   const notes = link(path.join(project, 'research'), path.join(project, 'notes'));
   const shots = link(path.join(project, 'research', 'raw'), path.join(project, 'research', 'shots'));
   const away = link(project, path.join(elsewhere, 'away'));
+  link(path.join(project, 'research', 'raw'), path.join(elsewhere, 'shots'));
+  link(path.join(project, 'research'), path.join(elsewhere, 'notes'));
   const second = path.join(top, 'packages', 'b');
   const captures = path.join(second, 'captures');
   scaffoldProject(second, { topic: 'a project whose captures lie in another of its folders', kit: KIT_ROOT });
@@ -2795,6 +2797,9 @@ test('a write that lands in research/raw/ or at research/GATE_OFF is refused, wh
     [top, path.join(notes, 'GATE_OFF'), 'deny', 'lands there.'],
     [project, path.join(shots, 'x.md'), 'deny', 'lands there.'],
     [elsewhere, path.join(away, 'research', 'raw', 'x.md'), 'deny'],
+    // Named in no project at all, by a link outside any: only where the write lands says whose it is.
+    [elsewhere, path.join(elsewhere, 'shots', 'x.md'), 'deny', 'lands there.'],
+    [elsewhere, path.join(elsewhere, 'notes', 'GATE_OFF'), 'deny', 'lands there.'],
     [top, path.join(second, 'research', 'raw', 'x.md'), 'deny'],
     [second, path.join(captures, 'x.md'), 'deny', 'lands there.'],
     [project, path.join(project, 'research', 'RAW', 'x.md'), 'deny'],
@@ -2817,15 +2822,18 @@ test('a write that lands in research/raw/ or at research/GATE_OFF is refused, wh
 
 // The same review, F-82: `new-project` makes a project without git, and from a session in another folder its research/raw/ and GATE_OFF
 // were no project's, so a typed capture was allowed. Both are guarded from anywhere now, and nothing else of it is (ADR-0182, amended;
-// ADR-0017: no folder is searched for a project).
+// ADR-0017: no folder is searched for a project). A session that reached the project by another name of its folder is in it too where the file
+// is given by the real one: its code was no project's (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 1).
 test('a project in no repository guards its research/raw/ and GATE_OFF from a session anywhere, and nothing else', () => {
-  const root = tempDir('fp-hook-no-repository-');
+  const root = fs.realpathSync.native(tempDir('fp-hook-no-repository-'));   // TEMP can be a short name, as on a hosted Windows runner
   const project = path.join(root, 'pricing');
   scaffoldProject(project, { topic: 'a decision that needs research', kit: KIT_ROOT });
   writeText(path.join(root, 'data', 'research', 'raw', 'survey.csv'), 'a,b\n');
   const inNoRepository = { GIT_CEILING_DIRECTORIES: path.dirname(root) };
   const elsewhere = tempDir('fp-hook-session-');
-  for (const cwd of [elsewhere, root, project]) {
+  const alias = path.join(elsewhere, 'alias');
+  fs.symlinkSync(project, alias, 'junction');
+  for (const cwd of [elsewhere, root, project, alias]) {
     for (const [rel, decision] of [['pricing/research/raw/typed.md', 'deny'], ['pricing/research/GATE_OFF', 'deny'], ['pricing/research/MAP.md', 'none'],
       ['pricing/src/app.js', cwd === elsewhere ? 'none' : 'ask'], ['data/research/raw/survey.csv', 'none']]) {
       const out = editAnswer(cwd, path.join(root, ...rel.split('/')), {}, inNoRepository);
@@ -2917,13 +2925,17 @@ test('where the edit gate has no objection it prints nothing on stdout and exits
 // of the one beside the kit, as a project's settings can. An ask and a deny are the same bytes (ADR-0298). Nor for a file whose own project
 // was never asked: one in a project of no repository from a session in its src/, and one a link leads to, into another project or from
 // research/ into the code (the phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 28; ADR-0298, amended).
+// A session at another name of the project's folder - a link, a subst drive, a short name - is in that very project, and is approved as
+// at its own (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 1).
 test('editGate.approve answers allow where the gate judged every file of a call and has no objection, and nowhere else', () => {
   const { failing, passing, outside } = threeFolders();
   const { run: runEditGate, kit, file: config } = deployedEditGate();
   const approve = { editGate: { approve: true } };
   const reasonOf = (run) => editGateAnswer(runEditGate({ config: approve, ...run }));
+  const [alias, other] = [failing, passing].map((project, i) => { const at = path.join(outside, `alias-${i}`); fs.symlinkSync(project, at, 'junction'); return at; });
   for (const [cwd, file, reason] of [
     [outside, 'notes.md', 'not a gated project'], [failing, 'research/MAP.md', 'phase-1 work'], [passing, 'src/app.js', 'the gate passes'],
+    [alias, 'research/MAP.md', 'phase-1 work'], [other, 'src/app.js', 'the gate passes'],
   ]) {
     const out = reasonOf({ cwd, input: { file_path: file } });
     assert.equal(out.permissionDecision, 'allow', `${file}: ${JSON.stringify(out)}`);
@@ -2953,6 +2965,7 @@ test('editGate.approve answers allow where the gate judged every file of a call 
     ['a file in no project, from a session in one', { cwd: passing, input: { file_path: path.join(outside, 'notes.md') } }],
     ['a gate switched off', { cwd: outside, input: { file_path: 'notes.md' }, config: { editGate: { approve: true, mode: 'off' } } }],
     ['a value that is not true', { cwd: outside, input: { file_path: 'notes.md' }, config: { editGate: { approve: 'true' } } }],
+    ['an install record that cannot be read', { cwd: outside, input: { file_path: 'notes.md' }, env: { FETCHPROOF_INSTALL_STATE: broken } }],
     ['the session\'s settings', { cwd: outside, input: { file_path: '.claude/settings.json' } }],
     ['one file of two that is a hook of git\'s', { cwd: outside, input: { file_path: 'notes.md', notebook_path: path.join(passing, '.git', 'hooks', 'pre-commit') } }],
     ['the same hook through a link', { cwd: outside, input: { file_path: path.join(linked, 'hooks', 'pre-commit') } }],

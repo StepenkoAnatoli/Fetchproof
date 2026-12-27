@@ -1,8 +1,9 @@
 // ADR-0006: --into binds only a project, and refusal precedes every deployment write.
 // ADR-0305: a file the kit did not write, or that was changed since, is left and named in every folder an install writes.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT, requireGit, requireSymlink, fixtureCommitArgs, fixtureInitArgs } from './harness.mjs';
-import { sha256, today, writeText } from '../lib/core.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, makeProject, makePassingProject, requireGit, requireSymlink, fixtureCommitArgs, fixtureInitArgs } from './harness.mjs';
+import { readText, sha256, today, writeText } from '../lib/core.mjs';
+import { evaluate, SCAFFOLDING } from '../lib/gate.mjs';
 import { boundDrift, deploy, deployedDrift, driftNote, shippedSkills } from '../lib/installer.mjs';
 import { RECORD, SKILLS_REVISION } from '../lib/shipped.mjs';
 
@@ -65,7 +66,7 @@ for (const dryRun of [false, true]) {
     const args = [path.join(KIT_ROOT, 'bin', 'install.mjs'), '--into', f.into];
     if (dryRun) args.push('--dry-run');
     const result = spawnSync(process.execPath, args, {
-      cwd: f.home, env: f.env, encoding: 'utf8', timeout: 30_000, windowsHide: true,
+      cwd: f.home, env: f.env, encoding: 'utf8', timeout: 60_000, windowsHide: true,
     });
     assert.equal(result.status, 2, result.stderr || result.stdout);
     assert.match(result.stderr, /install: refused/);
@@ -187,7 +188,8 @@ test('an edited personal research-first is left and named, and one nobody edited
 
 // Of a project a run told to take the set out does not reach it says what does take it out there, since no later install does; and it names
 // each project it writes into, one whose research-first is left too, and the record that is new there, which a commit of what git tracks
-// leaves out (the phase-2 review of the install, 2026-12-25, findings 24, 26 and 36).
+// leaves out (the phase-2 review of the install, 2026-12-25, findings 24, 26 and 36). It says when to commit that too, as README does: the
+// commit gate refuses it while the project's research is open (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 10).
 test('install says of an edited personal research-first what it says of a set skill, not to bind a project, and names each file it would keep or leave', () => {
   const f = fixture();
   const [older, edited] = projectsIn(f, ['older', 'edited']);
@@ -200,7 +202,7 @@ test('install says of an edited personal research-first what it says of a set sk
   writeText(path.join(f.kitHome, 'notes.txt'), 'mine\n');
   const preview = (...args) => {
     const said = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install.mjs'), '--dry-run', ...args],
-      { cwd: f.home, env: f.env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+      { cwd: f.home, env: f.env, encoding: 'utf8', timeout: 60_000, windowsHide: true });
     assert.equal(said.status, 0, said.stderr);
     return said;
   };
@@ -213,12 +215,18 @@ test('install says of an edited personal research-first what it says of a set sk
     `would leave 1 file(s) in ${f.kitHome} as they are: the kit did not write them, or they were changed since: notes.txt`,
     `would skip bound project ${bound(gone)}: ${path.dirname(gone)} is not reachable - kept in the bound projects, in case it is a drive or share that comes back; only install.mjs --skill-set off, run again, takes the set out there`,
   ]) assert.ok(said.stderr.split('\n').includes(line), `${line}\n--- in\n${said.stderr}`);
-  const commit = `; commit its new ${RECORD} with the skills`;
+  const commit = `; commit its new ${RECORD} with the skills, in a research project once its gate passes: until then the commit gate takes only research/ and the scaffold's files`;
   const bind = preview('--into', edited);
   for (const line of [
     `would bind into project -> ${path.dirname(bound(edited))} (${shippedSkills(KIT_ROOT).length} set skills; research-first was left)${commit}`,
     `would refresh bound project -> ${bound(older)}${commit}`,
   ]) assert.ok(bind.stdout.split('\n').includes(line), `${line}\n--- in\n${bind.stdout}`);
+  // The gate's own answer to that commit, in a project whose gate fails and in one whose gate passes: what the line says of it, and README.
+  const skills = ['research-first/SKILL.md', RECORD].map((name) => `.claude/skills/${name}`);
+  const takes = (project, ...stagedPaths) => evaluate(project, { gate: 'commit', stagedPaths, env: f.env, record: false }).allow;
+  assert.deepEqual([takes(makeProject(), ...skills), takes(makeProject(), 'research/MAP.md', ...SCAFFOLDING), takes(makePassingProject(), ...skills)], [false, true, true]);
+  const readme = readText(path.join(KIT_ROOT, '..', 'README.md')).replace(/\s+/g, ' ').replaceAll('`', '');
+  assert.ok(readme.includes(`Commit ${RECORD} with them${commit.split('with the skills')[1]}`), 'README says when to commit them otherwise than the install does');
 });
 
 // #328: ADR-0006 says re-running install.mjs updates every bound copy. A plain re-run updated the

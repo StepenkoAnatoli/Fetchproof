@@ -19,13 +19,14 @@ Record the verdict (`READY` or the blockers), the kit path, and the **machine ro
 prints. The role decides Phase 1b:
 
 A chosen keyless collector does not need Firecrawl (ADR-0095). Record an unresolved
-role or blocking diagnostic and resolve it before proceeding; key presence alone is
-not a READY verdict. Before building, require handoff and preflight to pass,
-classified MAP, rewritten extractor Findings, and an authored brief with both judged
-sections present and answered. A stamped brief needs current inputs; authored
-unstamped briefs retain approval with currency unknown (ADR-0138). These existing
-approval conditions apply on either role and qualify the SKILL.md's presence-only
-researcher-report summary.
+role or blocking diagnostic and resolve it before proceeding. Two need no resolving
+first: `preflight` and `ledger-missing` say that this project's research is unfinished,
+which is Phase 1b's work on a collector. Key presence alone is not a READY verdict.
+Before building, require handoff and preflight to pass, classified MAP, rewritten
+extractor Findings, and an authored brief with both judged sections present and
+answered. A stamped brief needs current inputs; authored unstamped briefs retain
+approval with currency unknown (ADR-0138). These existing approval conditions apply on
+either role and qualify the SKILL.md's presence-only researcher-report summary.
 
 - **collector** - Phase 1b runs as the skill says, following the `research-first` skill
   (deployed beside this one): decompose, contract, prior, collect, rewrite, gate, brief.
@@ -47,7 +48,8 @@ place one, scaffold it with
 `node "$HOME/.agents/fetchproof/bin/new-project.mjs" <dir> --topic "<question>"` and work
 from that directory (the kit's own repository puts them under `docs/decisions/<date>-<slug>/`,
 ADR-0030); otherwise ask the operator. Record it with the Fetchproof facts in "Orchestrator
-facts".
+facts". While the project's own gate fails, both gates let through `research/` and the
+scaffold's own files alone (ADR-0048), so `<dir>` is `research/topics/<date>-<topic>/` then.
 
 ## 2. Which skill
 
@@ -73,7 +75,10 @@ skill since 2.0 (ADR-0190). In a Fetchproof project the project's own convention
 first, as the SKILL.md allows: the facts section is `AGENTS.md`'s "Orchestrator facts",
 and a commit message follows the project's five-part report and the `commit-report`
 skill. The templates fill what the project does not prescribe. The run ledger, `RUN.md`
-(`references/run-ledger.md`), is the one auto-build keeps its stage table in.
+(`references/run-ledger.md`), is the one auto-build keeps its stage table in. A run that
+starts while the project's own gate fails keeps its folder at
+`research/orchestration/<date>-<slug>/`, for the reason section 1 gives; Phase R looks for
+one there too.
 
 ## 5. Briefs and reviewers in a Fetchproof project
 
@@ -87,7 +92,10 @@ A sub-agent sees only its brief, so the kit's research-to-code rules reach it on
   the definition of each research-derived constant, naming its `EVIDENCE.md` path when the
   project is not the repository root, since Phase 1b's projects (one per topic) repeat row
   IDs - and the `contract-tests` rule - one red-first test per claim the unit implements, named
-  `E-##: ...`, its fixtures from the quote.
+  `E-##: ...`, its fixtures from the quote. The builder commits nothing and writes no row in
+  `docs/ARCHITECTURE.md`: the commit gate refuses a change under the project's `codePaths` with
+  none beside it, no builder owns that file, and two builders' rows conflict there. The lead
+  writes the unit's row as it commits the unit.
 - **Research reviewer.** A fresh-context sub-agent, read-only on `research/`, that never sees
   the researcher's conversation. It runs where the corpus was collected (on a builder, Phase
   1b is `handoff` and `fact-request`, above): after preflight PASS, at Phase 1b's exit, before

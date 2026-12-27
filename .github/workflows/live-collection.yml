@@ -163,6 +163,7 @@ jobs:
             echo "with that name - or its variables are unset."
             echo "Fix: Settings > Environments > live-collection > add variable"
             echo "     FETCHPROOF_LIVE_ENV = live-collection, and add the secret FIRECRAWL_API_KEY."
+            echo "     Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             exit 1
           fi
           if [ "$DECLARED_ENV" != "$expected" ]; then
@@ -219,6 +220,7 @@ jobs:
           if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is not set for the live-collection environment."
             echo "Add it under Settings > Environments > live-collection, or run with transport=http-keyless."
+            echo "Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             exit 1
           fi
           echo "credential present: yes"

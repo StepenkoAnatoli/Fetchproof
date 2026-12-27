@@ -956,6 +956,10 @@ export function readInstallState(env = process.env, { strict = false } = {}) {
     const list = state.boundProjects ?? [];
     state.boundProjects = isPath(state.bound) && !list.some((p) => path.resolve(p) === path.resolve(state.bound)) ? [...list, state.bound] : list;
   }
+  if ('installedInto' in state) {
+    const paths = (list) => (Array.isArray(list) ? list.filter(isPath) : []);
+    state.installedInto = { settings: paths(state.installedInto?.settings), skillRoots: paths(state.installedInto?.skillRoots) };
+  }
   if ('skillSetHashes' in state) {
     const hashes = state.skillSetHashes;
     state.skillSetHashes = hashes && typeof hashes === 'object' && !Array.isArray(hashes)
@@ -989,6 +993,18 @@ function installStateValue(file) {
   throw err;
 }
 
+/**
+ * The install record with this run's settings file and skill roots among those it names (`installedInto`; a record of an older kit names
+ * none). CLAUDE_CONFIG_DIR has the kit use one folder today and another, or none, tomorrow, and a hook can run without it: an approval
+ * covered the hooks and skills of the folder an install had used, and an uninstall said nothing of the gate it left in another (the
+ * phase-2 review of the pages, the skills and the tests, 2026-12-27, findings 4 and 9; ADR-0063, amended).
+ */
+export function installingInto(state, env = process.env) {
+  const { settings = [], skillRoots: roots = [] } = state.installedInto ?? {};
+  const named = (before, now) => [...new Set([...before, ...now.map((p) => path.resolve(p))])];
+  return { ...state, installedInto: { settings: named(settings, [runtimePaths(env).settingsPath]), skillRoots: named(roots, skillRoots(env)) } };
+}
+
 export function writeInstallState(state, env = process.env) {
   const file = env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH;
   ensureDir(path.dirname(file));
@@ -1001,7 +1017,8 @@ export function writeInstallState(state, env = process.env) {
 /**
  * What `editGate.approve` does in the hook of the kit at `kit`: null where the machine config does not say `true`; '' where the edit gate
  * answers `allow` for an edit it has no objection to; else why it approves nothing, in words. The config beside that kit says so or none
- * does: the environment can name another, and a project's settings can set the environment.
+ * does: the environment can name another, and a project's settings can set the environment. An install record that is there and cannot
+ * be read approves nothing either: which folders an install used, and no approval may cover (`approvalCovers`), is not known then.
  */
 export function editApproval(kit, env = process.env) {
   const read = readMachineConfig(env);
@@ -1010,8 +1027,14 @@ export function editApproval(kit, env = process.env) {
   if (read.settings.editGate.mode === 'off') return 'editGate.mode is off';
   const beside = path.join(path.dirname(kit), path.basename(CONFIG_PATH));
   const [own, named] = [beside, read.source].map((file) => compared(landsAt(file)?.at ?? file));
-  return own === named ? '' : `it counts only in ${beside}, beside the kit, and the environment names another config`;
+  if (own !== named) return `it counts only in ${beside}, beside the kit, and the environment names another config`;
+  const unread = installRecords(env).find((file) => exists(file) && !recordAt(file));
+  return unread ? `the install record ${unread} cannot be read, so what an install used is not known` : '';
 }
+
+/** The install records an approval goes by: the one the environment names, as a project's settings can set that, and the default one. */
+const installRecords = (env) => [env.FETCHPROOF_INSTALL_STATE, INSTALL_STATE_PATH].filter(Boolean);
+const recordAt = (file) => readInstallState({ FETCHPROOF_INSTALL_STATE: file });
 
 /**
  * The names an approval never covers, in any folder and any letter case, with all that is below one. Claude Code's own list: it asks
@@ -1131,8 +1154,8 @@ function homesAndAbove(env) {
  * folder the session works in, or in the work tree of a git repository, and that folder is no home, none above one and no root. And none
  * that can change what the runtime allows or what the gates check: a protected name; a folder that is the user's or this project's
  * `.claude` by another name, or the file one of their settings is a link to; the kit that judges, the deployed one, its config, record and
- * skills; and git's hooks and config, of the file's repository and of the session's - each as spelled and where the write lands. What
- * cannot be told is not covered.
+ * skills; and git's hooks and config, of the file's repository and of the session's - each as spelled and where the write lands. What an
+ * install used counts too, by its record (`installingInto`). What cannot be told is not covered.
  */
 export function approvalCovers(file, { cwd = process.cwd(), env = process.env } = {}) {
   const spelled = path.resolve(cwd, file);
@@ -1151,12 +1174,16 @@ export function approvalCovers(file, { cwd = process.cwd(), env = process.env } 
   // The rest of the file's path from `place` on: '/' for the place itself, nothing where it is not below it.
   const from = (place) => [place, landsAt(place)?.at ?? place].map(compared)
     .flatMap((at) => names.filter((name) => name.startsWith(`${at}/`)).map((name) => name.slice(at.length)));
-  const claude = [path.join(homeDir(), '.claude'), env.CLAUDE_CONFIG_DIR, ...[cwd, session.top, env.CLAUDE_PROJECT_DIR].map((dir) => dir && path.join(dir, '.claude'))]
+  const records = installRecords(env).map(recordAt).filter(Boolean);
+  const used = records.flatMap(({ installedInto }) => installedInto ?? []);
+  const registered = used.flatMap(({ settings }) => settings);
+  const configured = registered.filter((settings) => path.basename(settings).toLowerCase() === 'settings.json').map((settings) => path.dirname(settings));
+  const claude = [path.join(homeDir(), '.claude'), env.CLAUDE_CONFIG_DIR, ...configured, ...[cwd, session.top, env.CLAUDE_PROJECT_DIR].map((dir) => dir && path.join(dir, '.claude'))]
     .filter(Boolean).flatMap((dir) => [dir, path.join(dir, 'settings.json'), path.join(dir, 'settings.local.json')]);
   if (claude.some((place) => from(place).some((rest) => PROTECTED_NAMES.test(`/.claude${rest}`)))) return false;
   const config = configPath(env);
-  const kit = [fileURLToPath(new URL('..', import.meta.url)), kitHome(env), readInstallState(env)?.kitHome, config, lastGoodPath(config),
-    env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH, runtimePaths(env).settingsPath, ...skillRoots(env)].filter(Boolean);
+  const kit = [fileURLToPath(new URL('..', import.meta.url)), kitHome(env), ...records.map((record) => record.kitHome), config, lastGoodPath(config),
+    ...installRecords(env), runtimePaths(env).settingsPath, ...registered, ...skillRoots(env), ...used.flatMap((places) => places.skillRoots)].filter(Boolean);
   return ![...kit, ...own.places, ...session.places].some((place) => from(path.resolve(cwd, place)).length > 0);
 }
 

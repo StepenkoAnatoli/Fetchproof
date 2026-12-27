@@ -5,6 +5,31 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Fixed: an edit from a session that reached its project by another name of the folder is judged, and approved, as the
+  project's own; `--uninstall` names each edit gate it leaves and how to take it out; and the skills keep to folders, commits and
+  pushes that the gates and GitHub take** (the phase-2 review of the pages, the skills and the tests, 2026-12-27; ADR-0033,
+  ADR-0063, ADR-0130, ADR-0142, ADR-0190, ADR-0246 and ADR-0298 amended).
+  - **What is asked about now:** the code of a project without git, from a session that reached it by a link, a `subst` drive or a
+    short name such as `C:\Users\RUNNER~1`, where the edit names the file by the folder's real name. The edit gate had nothing to
+    say of it, under `hard-block` too. With `editGate.approve`, what the gate has no objection to is approved there as well.
+  - With `CLAUDE_CONFIG_DIR` in use, `--uninstall` took the edit gate out of one folder and said nothing of another. Once the kit was
+    deleted, that one blocked every edit on a fail-closed machine. It names each one it leaves now, with the command. The install
+    record holds the folders from this version on: run both installs again for each. `editGate.approve` covers none of them, and
+    nothing at all while that record does not parse.
+  - Where `~/.claude/settings.json` itself sets `CLAUDE_CONFIG_DIR`, Claude Code runs no hook of that file, and `doctor` said
+    `pass`. It and `install-hooks.mjs` name the folder to install for.
+  - `install-hooks.mjs --edit-only` stops at an install record that does not parse, as the other installs do.
+  - `auto-build` and `lead-orchestrator`, started while a project's research is unfinished, keep the run's folder and a topic's
+    project below `research/`, where both gates let them write, and go on past the two blockers that only finished research removes.
+    Builders leave their work for the lead to commit. A base branch that moved is merged into a pushed branch: the rebase they
+    were told to do cannot be pushed. The Mandate has a line that lets a run remove its own worktrees.
+  - Each page that has an agent run `decompose.mjs` says that it spends credits and that `--dry-run` does not, and break-test's
+    keyless recipe searches keyless too. The logs of both collecting workflows say to admit `main` alone to an environment, where
+    they say to put a key in it.
+  - With the browser transport, a script or an image that a server left unanswered, as it closed an idle connection, is asked for
+    again, as a browser does by itself. The page had been rendered without it.
+  - `LICENSE`, `NOTICE` and `REUSE.toml` except the test fixtures that hold pages of others, which every install copies. The
+    install says that a bound project's skills are committed once its gate passes. Eight tests more, offline.
 - **Fixed: a run that fetched nothing no longer brings back a page you left out, nor ends an approval; a brief under headings of
   your own is kept when it is drafted over; the kit writes no character that it then refuses; and a quote, an id and a Build
   intent are read as GitHub shows them** (the phase-2 review of the reader, 2026-12-26; ADR-0026, ADR-0087, ADR-0148, ADR-0186,
@@ -137,7 +162,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
     names them.
   - The install keeps `.written-by-fetchproof.json`, a short hash of each file it wrote, in the kit's folder and beside the
     skills. Commit it with a bound project's skills: an install on another machine tells the kit's copies from edited ones
-    by it, and an older kit leaves what a newer one wrote.
+    by it. From this version on an older kit leaves what a newer one wrote; one of 0.9.5 or older does not, so update every
+    machine that installs into a project you share.
   - `install.mjs --skill-set off` takes the 24 skills of the set out again, of bound projects too, and no later install
     writes them until `--skill-set on`.
   - A first install that stopped part-way can be run again. It had been refused for files "the kit does not ship", and the
@@ -234,7 +260,7 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
     finds a topic that holds a quote.
   - Set up the collector's environment to admit `main` alone (README, step 3): any branch's workflow could name it and read
     the key. The live test gives its keys to `firecrawl-cli` alone, both workflows refuse a `max_pages` of more than two
-    digits, a `prior` that begins with `--` is no option, and the suite's Windows leg has 90 minutes.
+    digits, and a `prior` that begins with `--` is no option.
 
 - **Fixed: a map you worked on is no longer written over unasked; "Check now" collects nothing while Auto-collect is Off;
   a run's searches are capped, and priced before the first; a page that was paid for and has no evidence row gets one; and
@@ -334,8 +360,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   shell's was pulled at every check. A relative `FETCHPROOF_CONFIG` and doctor's gate section go by the same rule. On a
   disk that ignores letter case, git may spell a folder otherwise than the disk does: a delivery left the changed tables
   out and staged its new files as deleted, and the request was collected again. The commit gate allows the kit's suite
-  185 minutes, where it allowed 65 and three green commits had taken longer; its watchdog in the kit's checkout is
-  11220 s. Beyond that, the verdicts of preflight and of the gates move only under a shell that lays a second store over
+  225 minutes, where it allowed 65 and three green commits had taken longer; its watchdog in the kit's checkout is
+  13620 s. Beyond that, the verdicts of preflight and of the gates move only under a shell that lays a second store over
   the project's folder: where a relative `FETCHPROOF_CONFIG` meets it, and in `--strict`'s
   `gate-integrity/local-hooks-path`. Seven tests more, offline.
 - **Fixed: a search the kit refuses for its text is named to be reworded, under no command; a SerpAPI search that
@@ -3281,8 +3307,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
      it after the new one on every commit.
   2. Rename the three files the old kit kept beside it: `~/.agents/research-kit.config.json` to
      `~/.agents/fetchproof.config.json`, `~/.agents/research-kit.install.json` to
-     `~/.agents/fetchproof.install.json` (it records the projects the kit installed into; without it
-     the new install does not update them), and
+     `~/.agents/fetchproof.install.json` (it records the project bound last with `--into`; without it
+     the new install does not update that one), and
      `~/.agents/research-kit.autocollect.json` to `~/.agents/fetchproof.autocollect.json` (the
      auto-collect settings and daily meter); each file is there only if the old kit wrote it. Rename
      any `RESEARCH_KIT_*` variable you set to `FETCHPROOF_*`.
@@ -3292,7 +3318,8 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
      if it is there: it is the old kit's copy of its configuration, and the new kit keeps its own.
      If the install says it `left <project>/.claude/skills/research-first as it is`, that copy was
      changed since the old kit wrote it, and it keeps commands that name the deleted folder: rename
-     or remove it, then run `node fetchproof/bin/install.mjs --into <that project>`.
+     or remove it, then run `node fetchproof/bin/install.mjs --into <that project>`. Run that for each
+     other project you had bound too: the old record names only the last.
   4. In an MCP client's configuration, point the server at `~/.agents/fetchproof/bin/mcp-server.mjs`,
      and rename any `RESEARCH_KIT_*` key in its `env` block to `FETCHPROOF_*`: the server reads its
      token from `FETCHPROOF_GITHUB_TOKEN` or `GITHUB_TOKEN`, not `RESEARCH_KIT_GITHUB_TOKEN`.

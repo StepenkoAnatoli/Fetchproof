@@ -222,7 +222,7 @@ That file is `~/.agents/fetchproof.config.json`. The other keys it takes are und
 |---|---|
 | `~/.agents/fetchproof/` | the deployed kit, brought up to date by every `install.mjs`; a file of the kit's that you changed is first copied to `~/.agents/fetchproof.bak-<date>`, and one you added is left |
 | `~/.agents/fetchproof.config.json` | this machine's settings: transport, role, evidence policy; the kit keeps the last text of it that parsed beside it, as `fetchproof.config.json.last-good`. No command writes over one that does not parse or is not UTF-8: repair it by hand |
-| `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
+| `~/.agents/fetchproof.install.json` | the install record: where the kit was deployed from and to, each Claude Code settings file and skill folder an install used, the `core.hooksPath` it replaced (`--uninstall` puts it back) and the projects bound with `--into`; `doctor` judges the deployment and the commit gate by it |
 | `~/.claude/skills/` | `research-first`, and beside it the skill set, 24 more, which your agent is offered in every project on this machine, not only in research: `adr-writer`, `architecture-pass`, `auto-build`, `brainstorming`, `break-test`, `brief-writer`, `build-from-brief`, `careful-coding`, `cite-in-code`, `commit-report`, `contract-tests`, `day-one-tasks`, `fact-request`, `finding-rewriter`, `four-dimension-audit`, `freshness-recheck`, `gap-audit`, `improve-codebase-architecture`, `lead-orchestrator`, `map-classifier`, `resume-from-disk`, `skill-router`, `source-grader`, `subproject-discovery` |
 | `~/.claude/settings.json` | the edit-time gate, a Claude Code hook; the file as it was is kept beside it, as `settings.json.bak-<date>` |
 | git `core.hooksPath` | the commit gate, machine-wide, every agent and every human |
@@ -239,12 +239,14 @@ machine writes them until you say `--skill-set on`. A skill that holds a file of
 is named. `research-first` stays in any case.
 
 Pass `--into <project>` to `install.mjs` to also bind `research-first` and the skill set into
-that project's skill directory. Commit `.written-by-fetchproof.json` with them, so that an
-install on another machine can tell the kit's copies from edited ones; the older kit of two
-leaves what the newer one wrote, and says so. The install records each bound project, and every
-later run writes into each one that is still there: a set skill it deleted is written again, and
-a project deleted, or whose skill folder was removed by hand, is forgotten; one on a drive that
-is not there is kept and skipped.
+that project's skill directory. Commit `.written-by-fetchproof.json` with them, in a research
+project once its gate passes: until then the commit gate takes only `research/` and the scaffold's
+files. By it an install on another machine tells the kit's copies from edited ones and, from this
+version on, the older kit of two leaves what the newer one wrote, and says so. One of 0.9.5 or older
+does not: update that machine before it installs into a project that others share. The install
+records each bound project, and every later run writes into each one that is still there: a set
+skill it deleted is written again, and a project deleted, or whose skill folder was removed by
+hand, is forgotten; one on a drive that is not there is kept and skipped.
 
 **Update.** Pull and deploy again; that also refreshes every bound project. `doctor` reports
 when the deployed copy no longer matches the checkout - and, run inside a bound project,
@@ -264,8 +266,12 @@ it was, and with it an edit goes through when the gate crashes. `doctor` says so
 
 **Uninstall.** `node fetchproof/bin/install-hooks.mjs --uninstall` removes the two gates and
 sets `core.hooksPath` back to what it was. The kit, its skills, its config and the install
-record stay. To remove them too, run `node fetchproof/bin/install.mjs --skill-set off`, delete
-`research-first` and `.written-by-fetchproof.json` from `~/.claude/skills` and from the
+record stay. It takes the edit gate out of one Claude Code folder, the one `CLAUDE_CONFIG_DIR`
+names or `~/.claude`; where another still has it, it prints the command that takes it out there.
+Run that before you remove the rest: an edit gate whose kit is deleted fails at every edit, and on
+a machine set to fail closed it blocks each one. To remove the rest too, run
+`node fetchproof/bin/install.mjs --skill-set off`, once for each of those folders, delete
+`research-first` and `.written-by-fetchproof.json` from each one's `skills` and from the
 `.claude/skills` of each project bound with `--into`, and then everything under `~/.agents`
 whose name starts with `fetchproof`.
 
@@ -871,7 +877,7 @@ environment:
 | `FETCHPROOF_CONFIG` | this config file. Unset, the commands, the edit-time gate and the commit hook's posture reader read `fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names, else `~/.agents/fetchproof.config.json` |
 | `FETCHPROOF_INSTALL_STATE` | the install record, default `~/.agents/fetchproof.install.json` |
 | `FETCHPROOF_EDIT_GATE_SETTINGS` | the Claude Code settings file `install-hooks.mjs` registers the edit-time gate in and `doctor` looks for it in, before `editGate.settingsPath` |
-| `CLAUDE_CONFIG_DIR` | Claude Code's own: the folder it reads in place of `~/.claude`. `editGate.settingsPath` and `skillRoots` default to its `settings.json` and `skills`, so run the installs and `doctor` with the value your Claude Code starts with (ADR-0063) |
+| `CLAUDE_CONFIG_DIR` | Claude Code's own: the folder it reads in place of `~/.claude`. `editGate.settingsPath` and `skillRoots` default to its `settings.json` and `skills`, so run the installs and `doctor` with the value your Claude Code starts with (ADR-0063). It takes the variable from the `env` of its `settings.json` as well; the kit does not, and there `install-hooks.mjs` and `doctor` name the folder. A value that is not a full path is passed over |
 
 `doctor` reads the files these name, and its `READY` is about them. `FETCHPROOF_HOME` moves
 the kit and the config the commands and both gates read, not the install record, the Claude

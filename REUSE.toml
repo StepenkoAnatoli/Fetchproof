@@ -6,7 +6,12 @@
 version = 1
 
 [[annotations]]
-path = ["research/raw/**", "docs/decisions/*/research/raw/**"]
+path = [
+  "research/raw/**",
+  "docs/decisions/*/research/raw/**",
+  "fetchproof/test/fixtures/firecrawl-*.json",
+  "fetchproof/test/fixtures/serpapi-*.json",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "the owner of each captured page - see NOTICE"
 SPDX-License-Identifier = "LicenseRef-Captured-Page"

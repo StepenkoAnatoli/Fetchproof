@@ -2,7 +2,7 @@
 // bin/install-hooks.mjs - install, repair, or remove the two gates; declare the role.
 
 import '../lib/require-node.mjs';
-import { parseFlags, refuseUnknownFlags, checkFlagValues, readMachineFile, writeFailure, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, readMachineFile, writeFailure, kitCommand, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { inProject } from '../lib/gate.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, kitHomes, ON_FAILURE_SINCE } from '../lib/installer.mjs';
 import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, repoTopLevel, runtimePaths, shownHooksPath, INSTALL_STATE_PATH } from '../lib/machine.mjs';
@@ -90,7 +90,7 @@ try {
   const record = readMachineFile(process.env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH).refusal;
   const settings = readMachineFile(runtimePaths().settingsPath).refusal;
   if (settings && wantCommit) settings.message += ' The commit gate alone: --git-only.';
-  const refusal = flags.uninstall ? null : (wantCommit && record) || (wantEdit && settings);
+  const refusal = flags.uninstall ? null : record || (wantEdit && settings);
   if (refusal) throw refusal;
   if (Object.keys(patch).length) saveConfig(patch, process.env, { dryRun });
   if (role !== undefined) {
@@ -114,6 +114,9 @@ try {
     }
     process.stdout.write(`edit gate: ${would}remove${dryRun ? '' : 'd'} ${result.edit.removed ?? 0} registration(s)${result.edit.ok ? '' : ` - ${printableLine(result.edit.reason)}`}\n`);
     if (result.edit.left) process.stdout.write(`  ${printableLine(result.edit.left)}\n`);
+    for (const { file, how } of result.elsewhere) {
+      process.stdout.write(`  ${would}le${dryRun ? 'ave' : 'ft'} the one in ${printableLine(file)} - to take it out, run this ${printableLine(how)}: ${kitCommand('install-hooks.mjs', '--uninstall')}\n`);
+    }
     process.exit(result.commit.ok && result.edit.ok ? 0 : 1);
   }
 
@@ -145,7 +148,7 @@ try {
     const before = settingsState();
     // The posture this run leaves, which a dry run does not save: its preview names the registration
     // the real run writes - on a fail-closed machine, with onFailure "block" and a timeout (ADR-0245).
-    // The real run saved it above, before anything was written; the installer writes the settings file alone.
+    // The real run saved it above, before anything was written; the installer writes the install record and the settings file alone.
     const result = installEditGate({ dryRun, mode, failOpen, homes });
     const blocks = result.registration?.onFailure === 'block'
       ? ` - onFailure "block", timeout ${result.registration.timeout} s: a hook that fails or runs past it blocks the edit (Claude Code ${ON_FAILURE_SINCE} or later)`

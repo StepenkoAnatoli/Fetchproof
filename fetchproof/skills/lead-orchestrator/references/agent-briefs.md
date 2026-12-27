@@ -1,6 +1,6 @@
 # Sub-agent Brief Templates
 
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the researcher brief and its resume clause say what a second run pays for again, and the brief names what the scaffold wrote among what is committed (ADR-0190, amended). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the researcher brief and its resume clause say what a second run pays for again, and the brief names what the scaffold wrote among what is committed (ADR-0190, amended). Modified by Fetchproof on 2026-12-27: a builder and a fixer commit nothing, and are resumed from the worktree (ADR-0190, amended). -->
 
 Sub-agents start without any knowledge of the conversation, the plan, prior decisions or this
 skill. A brief must therefore be complete on its own: real file paths, real commands, real
@@ -116,7 +116,7 @@ CONTEXT      Contracts: <paths / commit>. Related code: <paths>. Discovery notes
              claims and evidence rows this unit implements: <E-nn list>.
 SCOPE        Owned files: <list>. All other files are read-only.
              Worktree: <path>. Branch: <name>. Temporary directory: <path>.
-             Commit only to your branch, and commit each time a step is green.
+             Commit nothing: leave the work uncommitted in the worktree. The lead commits it.
 PRE-MORTEM   This unit most likely fails review because: <line 1>; <line 2>. Test for both.
 ACCEPTANCE   <criteria>. Tests must exist for: <cases, including the pre-mortem cases>.
 DISCIPLINE   <paste careful-execution.md section 1 here, verbatim>
@@ -143,8 +143,8 @@ VERIFICATION <gate commands for affected files>. Baseline: <known failures>; pas
              failures outside the baseline. Full suite is not required; the lead runs it at
              integration.
 REPORT       Maximum 400 words. A report missing any item below is returned:
-             - Working directory, branch and commit ID
-             - Commit body in the project format (default in report-templates.md)
+             - Working directory, the commit it started from, and the files changed
+             - Commit body, for the lead's commit, in the project format (default in report-templates.md)
              - Commands run, each with its observed result (counts, not "passed")
              - For each new test: the guard it names, and the removal of that guard that
                made it fail on the test's own input
@@ -158,14 +158,15 @@ REPORT       Maximum 400 words. A report missing any item below is returned:
 OBJECTIVE    Resolve finding <ID> (severity <S1/S2>) in unit <ID>.
 PROBLEM      <observed behaviour, with the reviewer's reproduction>
 EXPECTED     <correct behaviour>
-SCOPE        <minimum set of files required>. Worktree: <path>. Branch: <name>.
+SCOPE        <minimum set of files required>. Worktree: <path>. Branch: <name>. Commit
+             nothing: the lead commits the fix.
 ACCEPTANCE   The reproduction passes. A test exists that fails on the previous code and
              fails again with the guard it names removed, on its own input. A test that
              touches the filesystem follows the builder brief's cross-platform rule.
              The gate for affected files is clean against the baseline. Never patch a test
              until a red CI leg happens to pass.
 DISCIPLINE   <paste careful-execution.md section 1 here, verbatim>
-REPORT       Maximum 200 words: working directory and commit; root cause in one sentence; the
+REPORT       Maximum 200 words: working directory and files changed; root cause in one sentence; the
              fix; verification performed; any similar defects observed elsewhere (list them,
              do not fix them); Verified / Untested / Mistakes / Open risks.
 ```
@@ -293,17 +294,14 @@ REPORT       Maximum 250 words: working directory and commit; files changed; che
 ## 12. The resume clause
 
 When a sub-agent is re-launched after an interruption, its original brief is reused with this
-section inserted after SCOPE. It is filled from the disk, not from memory: read the branch's log
-and `git status` in the worktree first.
+section inserted after SCOPE. It is filled from the disk, not from memory: read `git status` and
+the diff in the worktree first.
 
 ```
 RESUME       This unit was started and interrupted. Do not start over.
-             Branch <name> (worktree <path>) exists with commits:
-               <sha> <subject>
-               <sha> <subject>
+             The worktree <path> holds its work, uncommitted: <files, or "none">. It is an
+             unverified draft - read it, keep what the tests prove, discard the rest.
              Present and passing: <tests or files>. Present and failing: <...>.
-             Uncommitted at interruption: <files, or "none">; treat as unverified draft -
-             read it, keep what the tests prove, discard the rest.
              Remaining: <which acceptance criteria are still open>.
              First action: run <key test command> and report its state before changing
              anything.

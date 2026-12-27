@@ -77,7 +77,8 @@ names the set exactly, is enough).
    match; `Architectural tasks: proceed` withdrawn), `assets/claude-md-auto-build-mandate.md`
    (the same), `references/merge-protocol.md` (the merge command pins the approved head
    with `--match-head-commit`), and `scripts/pr-readiness.sh` (the usage line drops
-   `--timeout-minutes`, which the parser never accepted). Left as received, the shipped
+   `--timeout-minutes`, which the parser never accepted, and `--base` refuses a missing or
+   option-like value, which this list left out until 2026-12-27). Left as received, the shipped
    skill contradicted the kit note that governs it, and an agent reading only `SKILL.md`
    could build without an approval or merge a head nobody approved. Rejected: leaving the
    files as received and relying on the kit note alone - the reviewer showed `SKILL.md` did

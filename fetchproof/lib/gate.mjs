@@ -406,14 +406,14 @@ export const SUITE_RULE = 'suite-green-before-commit';
 
 /**
  * The suite's budget (ADR-0142) is a backstop for a hang, never a forecast of a run. The default
- * is twice the slowest honest run measured on a supported host - 5470 s, the operator's Windows
- * PC, 2026-11-26 - rounded up to five minutes. It was 20 minutes, and that PC's green suite met
- * it on every commit touching fetchproof/: a budget below an honest run blocks a green tree,
- * and the only way through it is the override the rule exists to make rare. Then 65 minutes, by a
- * run of half as many tests, and three of that PC's green runs took longer (the phase-2 review of
- * the tests and harness, round 9, 2026-12-24, finding 10).
+ * is twice the slowest honest run measured on a supported host, the operator's Windows PC
+ * (`SLOWEST_MEASURED_SUITE` in test/gate.test.mjs), rounded up to five minutes. It was 20 minutes,
+ * and that PC's green suite met it on every commit touching fetchproof/: a budget below an honest
+ * run blocks a green tree, and the only way through it is the override the rule exists to make rare.
+ * Then 65 minutes, by a run of half as many tests, and three of that PC's green runs took longer (the
+ * phase-2 review of the tests and harness, round 9, 2026-12-24, finding 10).
  */
-export const SUITE_TIMEOUT_MS = 185 * 60_000;
+export const SUITE_TIMEOUT_MS = 225 * 60_000;
 
 /**
  * The rest of the gate's allowance: what the hook's own default watchdog gives a gate that runs

@@ -15,7 +15,7 @@ import { verdictContext, runPreflight } from './preflight.mjs';
 import { isGated, gatedState, isProject, inProject, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
-import { settingsReport, hooksOff, leftInOldFolder, deployedDrift, driftNote, handOnState, replacedFolder, hooksOutranked, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS, oldNameConfig } from './installer.mjs';
+import { settingsReport, hooksOff, readsInstead, installThere, leftInOldFolder, deployedDrift, driftNote, handOnState, replacedFolder, hooksOutranked, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS, oldNameConfig } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
 import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
@@ -586,9 +586,10 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
   }
 
   const runtime = runtimePaths(env);
-  const { state: registered, error, off, gone } = settingsReport({ env });
+  const { state: registered, error, off, instead, gone } = settingsReport({ env });
   const repair = kitCommand('install-hooks.mjs', '--edit-only');
-  if (registered === 'current' && off) out.push(f('warn', 'gate-edit', `${hooksOff(runtime.settingsPath)}: no edit is judged`, `take "disableAllHooks" out of ${runtime.settingsPath}`));
+  if (instead && ['current', 'none'].includes(registered)) out.push(f('warn', 'gate-edit', readsInstead(runtime.settingsPath, instead), installThere(instead)));
+  else if (registered === 'current' && off) out.push(f('warn', 'gate-edit', `${hooksOff(runtime.settingsPath)}: no edit is judged`, `take "disableAllHooks" out of ${runtime.settingsPath}`));
   else if (registered === 'current') out.push(editRegistrationFinding(runtime.settingsPath, { env, repair }));
   else if (registered === 'foreign') {
     out.push(f('fail', 'gate-edit',

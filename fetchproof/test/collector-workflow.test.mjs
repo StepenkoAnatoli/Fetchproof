@@ -17,6 +17,7 @@
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
 import { spawnSync } from 'node:child_process';
 import { DEPTH_SCRAPES } from '../lib/research-run.mjs';
+import { SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
 
 describe('collector-workflow');
 
@@ -80,6 +81,28 @@ test('a missing or auto-created environment stops the run BEFORE it spends', () 
   const spends = lineOf(body, /bin\/research\.mjs/);
   assert.ok(marker !== -1 && spends !== -1 && marker < spends,
     'the environment check must run before the first step that can spend a credit');
+});
+
+// The phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 5: the README's steps admit main alone to the environment
+// that holds the key. What a run prints to somebody whose environment is empty did not, and nor did the live test's table: a key put there
+// by them is read by whoever can push a branch (ADR-0033, amended).
+test('whatever has somebody put a key in an environment has him admit main alone to it', () => {
+  const silent = [];
+  let fixes = 0;
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => /\.ya?ml$/.test(file))) {
+    // What a step prints before it stops the run.
+    for (const step of fs.readFileSync(path.join(WORKFLOWS, name), 'utf8').split(/^\s*exit 1$/m)) {
+      const printed = step.split('\n').filter((line) => /^\s*echo "/.test(line)).join('\n');
+      if (!printed.includes('Settings > Environments >')) continue;
+      fixes += 1;
+      if (!/Settings > Environments >[^]*Set its Deployment branches and tags to main alone/.test(printed)) silent.push(`${name}: ${printed.trim().split('\n')[0]}`);
+    }
+  }
+  assert.ok(fixes >= 6, `found ${fixes} fixes that name an environment - this test is looking in the wrong place`);
+  const tables = fs.readFileSync(path.join(KIT_ROOT, 'README.md'), 'utf8').split(/^\| in environment /m).slice(1).map((text) => text.split(/^#/m)[0]);
+  assert.equal(tables.length, 2, 'the kit README describes the environments of the collector and of the live test');
+  silent.push(...tables.filter((text) => !/Admit `main` alone under[^.]*\*\*Deployment branches and tags\*\*/i.test(text)).map((text) => text.split('\n')[0]));
+  assert.deepEqual(silent, []);
 });
 
 // The phase-2 review of the docs, round 3, 2026-12-23, finding 6: the environment step's fix ended "and add the required
@@ -767,11 +790,12 @@ test('every job in every workflow has its own time limit', () => {
         `${name}: job "${job.name}" has no timeout-minutes, so it may run for GitHub's default six hours`);
     }
   }
-  // The suite takes a two-core Windows PC up to 30 minutes, the limit its Windows leg had for the suite and all it runs beside
-  // it: one no faster is cancelled with no test failing (the review from six points of view, 2026-12-24, F-124).
+  // A Windows leg no faster than the two-core PC the gate's own limit was measured on is cancelled with no test failing, so it has that
+  // limit until its own time is known. It had 30 minutes, then 90 by a figure the measure had passed (the review from six points of view,
+  // 2026-12-24, F-124; the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 19).
   const [, windows, others] = jobsOf(fs.readFileSync(path.join(WORKFLOWS, 'offline-suite.yml'), 'utf8')).find(({ name }) => name === 'platform').body
     .match(/^ {4}timeout-minutes: \$\{\{ contains\(matrix\.os, 'windows'\) && (\d+) \|\| (\d+) \}\}$/m) ?? [];
-  assert.ok(Number(windows) >= 60 && Number(others) >= 60, `the platform legs have ${windows} and ${others} minutes`);
+  assert.ok(Number(windows) >= SUITE_TIMEOUT_MS / 60_000 && Number(others) >= 60, `the platform legs have ${windows} and ${others} minutes, and the gate gives the suite ${SUITE_TIMEOUT_MS / 60_000}`);
 });
 
 test('no failure elsewhere can cancel a platform leg, the Windows one included', () => {

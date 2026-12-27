@@ -3,7 +3,8 @@
 - **Date:** 2026-09-27
 - **Status:** accepted; amended 2026-12-25 (the installer takes out the kit's own edit hook alone, and `install-hooks` refuses two
   flags of which one would not be done), and again that day (a registration is known by the program it runs, and stands where Claude
-  Code reads its settings); which recorded folder it restores is ADR-0112's rule, amended the same day
+  Code reads its settings), and 2026-12-27 (the install record names each folder an install used, and the uninstall names each gate it
+  leaves); which recorded folder it restores is ADR-0112's rule, amended 2026-12-25
 - **Area:** `lib/installer.mjs` (`removeCommitGate`, `installEditGate`, `removeEditGate`), `bin/install-hooks.mjs`
 
 ## Context
@@ -81,3 +82,24 @@ The freeze (ADR-0117) is lifted for doctor's new findings and for item 3 by the 
 
 Rejected: **take out every registration whose file is gone.** A drive may be away, and the hook may be the operator's. **Remove what stands
 in `~/.claude` when the variable is set.** Two accounts of Claude Code on one machine are what the variable is for.
+
+## Amendment, 2026-12-27 - the install record names each folder an install used, and the uninstall names each gate it leaves
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 4, 9 and 16. The freeze (ADR-0117) is lifted for the
+record's new field and for doctor's warning by the owner's decision of 2026-12-24 that everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+1. **The install record has one field more, `installedInto`:** each settings file and each skill root that an install on this machine used.
+   Entries are added and never taken out. A record without the field, which is every one of an older kit, reads as before. An install of
+   the edit gate writes the record now too, so it refuses one that cannot be read or does not parse, in the words the other installs have,
+   with nothing written.
+2. **`--uninstall` names each settings file it leaves the kit's edit gate in:** of those the record names, and of `~/.claude/settings.json`,
+   each with the environment in which the same command takes it out. By item 3 above it reads one file, the one `CLAUDE_CONFIG_DIR` leads
+   to. The registration in another stayed with nothing said, and README has the operator delete the hook it names, which on a fail-closed
+   machine blocked every edit of that account. It still takes nothing out of another folder, for the reason above.
+3. **Where the settings file's own `env` sets `CLAUDE_CONFIG_DIR` to another folder, doctor warns in place of a pass, and `install-hooks`
+   says so,** both with the folder to install for. Claude Code 2.1.331 takes hooks and skills from that folder alone: an edit went
+   through that the same gate, installed there, refused (run 2026-12-26). The kit does not follow the file by itself. It would then write
+   into a folder that neither the command's environment nor the machine config names.
+
+Rejected: **an uninstall of every folder the record names.** The other account may want its gate.

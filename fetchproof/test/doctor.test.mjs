@@ -1538,8 +1538,10 @@ test('a settings file another program will not let the installer read is neither
 });
 
 // The same review, finding 32: `"disableAllHooks": true` in the settings file turns every hook in it off, and doctor passed the gate's
-// registration there. It warns, and an install says so in its own line (ADR-0063, amended).
-test('a settings file that turns every hook off is said by the install, and is no pass in doctor', () => {
+// registration there. It warns, and an install says so in its own line (ADR-0063, amended). And one whose `env` sets CLAUDE_CONFIG_DIR to
+// another folder: Claude Code reads that folder in its place, so the gate ran at no edit (the phase-2 review of the pages, the skills and the
+// tests, 2026-12-27, finding 16).
+test('a settings file that turns every hook off, or has Claude Code read another folder, is said by the install, and is no pass in doctor', () => {
   const { dir, env, settingsFile } = machine({ settings: { disableAllHooks: true } });
   const off = `${settingsFile} sets "disableAllHooks": true, which turns every hook in it off, the gate's too`;
   const doctor = () => find(gateHealth(makeProject(), { env, gitPaths: { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } }, record: false }), 'gate-edit');
@@ -1551,6 +1553,22 @@ test('a settings file that turns every hook off is said by the install, and is n
   writeText(settingsFile, JSON.stringify({ disableAllHooks: false, hooks }));
   assert.equal(doctor().severity, 'pass');
   assert.equal(installEditGate({ kitHome: KIT_ROOT, env, dryRun: true }).off, '');
+  const other = path.join(dir, 'account-b');
+  const instead = `${settingsFile} sets CLAUDE_CONFIG_DIR to ${other} in its env, so Claude Code takes its hooks and skills from there and runs none of this file`;
+  const there = `run install.mjs and install-hooks.mjs with CLAUDE_CONFIG_DIR set to ${other}, and doctor.mjs too`;
+  for (const registered of [{ hooks }, {}]) {
+    writeText(settingsFile, JSON.stringify({ env: { CLAUDE_CONFIG_DIR: other }, ...registered }));
+    const said = doctor();
+    assert.deepEqual([said.severity, said.detail, said.fix], ['warn', instead, there]);
+    assert.equal(installEditGate({ kitHome: KIT_ROOT, env, dryRun: true }).off, `${instead} - ${there}`);
+  }
+  // Its own folder, by a link too, and a value that is no full path, which the kit passes over in the environment too.
+  const link = path.join(tempDir('fp-own-folder-'), 'claude');
+  fs.symlinkSync(dir, link, 'junction');
+  for (const CLAUDE_CONFIG_DIR of [dir, link, 'account-b', '~/account-b', '', 7]) {
+    writeText(settingsFile, JSON.stringify({ env: { CLAUDE_CONFIG_DIR }, hooks }));
+    assert.deepEqual([doctor().severity, installEditGate({ kitHome: KIT_ROOT, env, dryRun: true }).off], ['pass', ''], String(CLAUDE_CONFIG_DIR));
+  }
 });
 
 test('gateHealth reports the edit gate in three states', () => {
@@ -1700,6 +1718,10 @@ test('doctor says when the edit gate approves edits, and when a config that says
     writeText(m.configFile, '{ "editGate": { "approve": true }');
     return {};
   }).detail, `${nothing}the config that says so cannot be read`);
+  // Nor is it known what an install used, which no approval covers, where its record cannot be read (ADR-0298, amended 2026-12-27).
+  let record = '';
+  assert.equal(line({ editGate: { approve: true } }, (m) => { record = m.env.FETCHPROOF_INSTALL_STATE; writeText(record, '{ "installedInto": '); return {}; }).detail,
+    `${nothing}the install record ${record} cannot be read, so what an install used is not known`);
 });
 
 // The phase-2 review of the gates and hooks (2026-11-10), F5: a fail-closed machine that registered the edit hook

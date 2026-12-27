@@ -3612,6 +3612,18 @@ test('install-hooks asks for each file it writes back whole before it writes any
     const goes = run('install-hooks.mjs', args, { root: home, env });
     assert.equal(goes.status, 0, goes.all);
   }
+  // The install record too, for either gate: an install of the edit gate writes it as well (ADR-0063, amended 2026-12-27).
+  fs.writeFileSync(settings, '{}');
+  fs.writeFileSync(env.FETCHPROOF_INSTALL_STATE, Buffer.from('{"note":"caf\u00e9"}', 'latin1'));
+  const held = files();
+  for (const gate of ['--git-only', '--edit-only']) {
+    const refused = run('install-hooks.mjs', [gate, '--role', 'builder'], { root: home, env });
+    assert.deepEqual([refused.status, refused.out, files()], [2, '', held], refused.all);
+  }
+  fs.writeFileSync(env.FETCHPROOF_INSTALL_STATE, '{ "kitHome": ');
+  const unparsed = run('install-hooks.mjs', ['--edit-only'], { root: home, env });
+  assert.deepEqual([unparsed.status, files()], [1, held], unparsed.all);
+  assert.match(unparsed.err, /^edit gate: .*install\.json does not parse .* The edit gate was not installed\.$/m, unparsed.all);
 });
 
 // The same review, finding 16: the home a kit had before its folder was moved stands in the install record alone, here as its hooks folder, and
@@ -3647,6 +3659,42 @@ test('doctor names a kit left in ~/.claude where CLAUDE_CONFIG_DIR names another
   fs.writeFileSync(settings, text);
   assert.deepEqual(said({ CLAUDE_CONFIG_DIR: moved }), [['info', `CLAUDE_CONFIG_DIR is set, so Claude Code reads ${moved}. The kit's own in ${settings} and ${skill} counts only for one started without it, and is left as it is`]]);
   assert.deepEqual([said({}), said({ CLAUDE_CONFIG_DIR: path.dirname(settings) }), fs.readFileSync(settings, 'utf8')], [[], [], text]);
+}, { periods: 2 });
+
+// The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 9 and 4: an uninstall takes out the registration in the one
+// folder it reads, and said nothing of another, whose hook README then has the operator delete; and with the approval on, the hooks of a
+// folder an install had used were edited unasked where the hook was not given CLAUDE_CONFIG_DIR. The install record names both (ADR-0063, amended).
+test('an uninstall names each registration it leaves in another folder and how to take it out, and no approval covers a folder an install used', () => {
+  const home = fs.realpathSync.native(tempDir('fp-two-accounts-'));
+  const work = path.join(home, 'work');
+  const [first, second] = [path.join(home, '.claude'), path.join(work, 'account-b')];
+  const env = { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_CONFIG: path.join(home, 'c.json'), GIT_CONFIG_GLOBAL: path.join(home, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const under = { ...env, CLAUDE_CONFIG_DIR: second };
+  fs.mkdirSync(work);
+  for (const each of [env, under]) assert.equal(run('install-hooks.mjs', ['--edit-only'], { root: work, env: each }).status, 0);
+  // Asked as the hook asks, without the variable; and where the environment names another record than the install's, as a project's settings can.
+  const files = ['notes.md', 'account-b/hooks/guard.sh', 'account-b/skills/x/SKILL.md', 'account-b/settings.json'].map((rel) => path.join(work, ...rel.split('/')));
+  const ask = `import { approvalCovers } from ${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}; console.log(${JSON.stringify(files)}.map((file) => approvalCovers(file)).join());`;
+  const records = [{}, { FETCHPROOF_INSTALL_STATE: path.join(work, 'no-record.json') }];
+  for (const over of records) {
+    const said = spawnSync(process.execPath, ['--input-type=module', '-e', ask], { cwd: work, env: { ...process.env, ...env, ...over }, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+    assert.equal(said.stdout.trim(), 'true,false,false,false', said.stderr);
+  }
+  const left = (args, each) => {
+    const r = run('install-hooks.mjs', ['--uninstall', ...args], { root: work, env: each });
+    assert.equal(r.status, 0, r.all);
+    return r.out.split('\n').filter((line) => line.includes('to take it out')).map((line) => line.trim().split(': node ')[0]);
+  };
+  // The default folder's is named without a record of it too: an older kit's names none.
+  for (const over of records) assert.deepEqual(left(['--dry-run'], { ...under, ...over }), [`would leave the one in ${path.join(first, 'settings.json')} - to take it out, run this without CLAUDE_CONFIG_DIR`]);
+  // Where the machine config names the settings file, neither is reached by that variable.
+  const named = path.join(home, 'named.json');
+  fs.writeFileSync(named, JSON.stringify({ editGate: { settingsPath: path.join(home, 'third', 'settings.json') } }));
+  assert.deepEqual(left(['--dry-run'], { ...env, FETCHPROOF_CONFIG: named }), [first, second].map((dir) => path.join(dir, 'settings.json'))
+    .map((file) => `would leave the one in ${file} - to take it out, run this with FETCHPROOF_EDIT_GATE_SETTINGS set to ${file}`));
+  assert.deepEqual(left([], env), [`left the one in ${path.join(second, 'settings.json')} - to take it out, run this with CLAUDE_CONFIG_DIR set to ${second}`]);
+  assert.equal(fs.existsSync(path.join(second, 'settings.json')), true, 'it took out more than it was run for');
+  assert.deepEqual([left([], under), fs.existsSync(path.join(second, 'settings.json'))], [[], false]);
 }, { periods: 2 });
 
 test('install-hooks --dry-run answers what the real run answers, deployed or not', () => {

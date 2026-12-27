@@ -15,7 +15,7 @@ import {
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, SKILL_NAME,
-  RUNTIME_ANCHORS, movedRuntimeFolder, machineHooks, hooksReadAfter, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, sameHooksFolder, shownHooksPath, runtimePaths, skillRoots, readInstallState, writeInstallState,
+  RUNTIME_ANCHORS, movedRuntimeFolder, machineHooks, hooksReadAfter, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, sameHooksFolder, shownHooksPath, runtimePaths, skillRoots, readInstallState, installingInto, writeInstallState,
   loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH, askedOf, configPath,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
@@ -351,6 +351,19 @@ const unwalked = (file, error) => `${file} is in a state the installer does not 
 export const hooksOff = (file) => `${file} sets "disableAllHooks": true, which turns every hook in it off, the gate's too`;
 
 /**
+ * The folder a settings file has Claude Code read in place of its own, by CLAUDE_CONFIG_DIR in its `env`, or ''. Claude Code took hooks and
+ * skills from that folder alone (2.1.331, run 2026-12-26), so a gate registered in the file that names it ran at no edit, and doctor passed it
+ * (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 16; ADR-0063, amended). A value that is no full path names
+ * none, as in the environment (`movedRuntimeFolder`).
+ */
+function namesInstead(settings, file) {
+  const folder = typeof settings.env?.CLAUDE_CONFIG_DIR === 'string' ? movedRuntimeFolder(settings.env) : null;
+  return folder && !sameFolder(folder, path.dirname(file)) ? folder : '';
+}
+export const readsInstead = (file, folder) => `${file} sets CLAUDE_CONFIG_DIR to ${folder} in its env, so Claude Code takes its hooks and skills from there and runs none of this file`;
+export const installThere = (folder) => `run install.mjs and install-hooks.mjs with CLAUDE_CONFIG_DIR set to ${folder}, and doctor.mjs too`;
+
+/**
  * Takes from each backup beside the settings file the rights the file does not give: its `env` can hold a key, and an older kit's backups were
  * open to every account (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25, finding 7).
  */
@@ -516,7 +529,8 @@ function withoutKitHooks(settings, homes) {
  * better than the config does: `install-hooks --dry-run --fail-closed` saves nothing, and its
  * preview must still show the registration the real run writes. Unset, the config decides.
  *
- * It writes the runtime's settings file and its backup, and nothing else: the mode is saved by its caller, before
+ * It writes the runtime's settings file and its backup, before them the install record, which names that file (`installingInto`), and
+ * nothing else: the mode is saved by its caller, before
  * anything is written (`install-hooks`, with the role and the posture). Saved here after the settings file, a config
  * another program would not let the save read refused the run halfway - the commit gate installed, the settings file
  * rewritten with the new mode's registration, the config keeping the old mode, and "Nothing was written to it" said
@@ -528,6 +542,8 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   // Refused before the dry run answers, as the real run refuses it: nothing is written, no backup either (ADR-0252).
   if (read.refusal) return { ok: false, dryRun, reason: read.refusal };
   if (read.state === 'unfamiliar') return { ok: false, dryRun, reason: unwalked(file, read.error), error: read.error };
+  const { state, refusal: unread } = installState(env);
+  if (unread) return { ok: false, dryRun, reason: `${unread} The edit gate was not installed.` };
 
   // The hook must exist before anything names it: a registration pointing at a missing
   // file makes every Edit run a hook that crashes (found 2026-09-27, kit not deployed). The
@@ -542,7 +558,9 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   const command = hookCommand(kitHome);
   const { kept, removed: kits, left } = withoutKitHooks(read.settings, homes);
   const removed = [...new Set(kits.filter((hook) => !hook.plain).map((hook) => hook.file))];
-  const notes = { removed, note: retiredRepairNote(removed), left: leftNote(left, file), off: read.settings.disableAllHooks === true ? hooksOff(file) : '' };
+  const instead = namesInstead(read.settings, file);
+  const off = instead ? `${readsInstead(file, instead)} - ${installThere(instead)}` : read.settings.disableAllHooks === true ? hooksOff(file) : '';
+  const notes = { removed, note: retiredRepairNote(removed), left: leftNote(left, file), off };
   // A fail-closed machine's registration carries `onFailure` and `timeout`; any other keeps the
   // two keys it always had (ADR-0245). Rewritten whole on every install, so a re-install after
   // the posture changed leaves the registration the new posture asks for, and doctor names one
@@ -558,6 +576,7 @@ export function installEditGate({ kitHome = KIT_HOME, env = process.env, dryRun 
   const next = { ...read.settings, hooks: { ...(read.settings.hooks ?? {}), PreToolUse: kept } };
   if (dryRun) return { ok: true, dryRun: true, file, would: command, registration, ...notes, repaired: read.state === 'repairable' };
 
+  writeInstallState({ ...installingInto(state, env), kitHome: state.kitHome ?? kitHome }, env);
   if (read.state !== 'absent') {
     const was = fs.statSync(file);
     const backup = `${file}.bak-${today()}`;
@@ -630,11 +649,12 @@ export function settingsState(given) {
 
 /**
  * What doctor says of the settings file: `state` (`settingsState`), `error`, why the installer does not walk an `unfamiliar` one, `off`, whether it
- * turns every hook off, and `gone`, each hook registered under the gate's name whose file is not there, but for the deployed kit's own and
- * the one a `dangling` state says.
+ * turns every hook off, `instead`, the folder it has Claude Code read in place of its own, and `gone`, each hook registered under the gate's
+ * name whose file is not there, but for the deployed kit's own and the one a `dangling` state says.
  */
 export function settingsReport({ env = process.env, kitHome = KIT_HOME } = {}) {
-  const read = readSettings(runtimePaths(env).settingsPath);
+  const file = runtimePaths(env).settingsPath;
+  const read = readSettings(file);
   const named = hooksOf(read.settings).map((hook) => namedHook(String(hook.command ?? ''), kitHomes(env, kitHome))).filter(Boolean);
   const kits = named.filter((hook) => hook.kits);
   const ours = kits.filter((hook) => hook.name === EDIT_GATE_HOOK);
@@ -642,7 +662,7 @@ export function settingsReport({ env = process.env, kitHome = KIT_HOME } = {}) {
   // that name the file and why (ADR-0252).
   const state = read.state === 'unfamiliar' ? 'unfamiliar' : ours.some((hook) => hook.current) ? 'current'
     : ours.length ? (exists(ours[0].file) ? 'foreign' : 'dangling') : kits.length ? 'retired' : 'none';
-  return { state, error: read.error ?? '', off: read.settings.disableAllHooks === true, gone: state === 'dangling' ? [] : named.filter((hook) => hook.gone && !hook.current).map((hook) => hook.file) };
+  return { state, error: read.error ?? '', off: read.settings.disableAllHooks === true, instead: namesInstead(read.settings, file), gone: state === 'dangling' ? [] : named.filter((hook) => hook.gone && !hook.current).map((hook) => hook.file) };
 }
 
 /** What of the kit's stands in ~/.claude while CLAUDE_CONFIG_DIR has Claude Code read another folder. */
@@ -650,9 +670,29 @@ export function leftInOldFolder({ env = process.env, kitHome = KIT_HOME } = {}) 
   if (!movedRuntimeFolder(env)) return [];
   const { settingsPath, skillRoots: roots } = RUNTIME_ANCHORS;
   const same = (a, b) => spelled(a) === spelled(b);
-  const hooks = same(settingsPath, runtimePaths(env).settingsPath) ? [] : hooksOf(readSettings(settingsPath).settings).filter((hook) => namedHook(String(hook.command ?? ''), kitHomes(env, kitHome))?.kits);
+  const hooks = !same(settingsPath, runtimePaths(env).settingsPath) && registersKit(settingsPath, kitHomes(env, kitHome));
   const skills = roots.map((root) => path.join(root, SKILL_NAME)).filter((skill) => isDirectory(skill) && !skillRoots(env).some((root) => same(root, path.dirname(skill))));
-  return [...(hooks.length ? [settingsPath] : []), ...skills];
+  return [...(hooks ? [settingsPath] : []), ...skills];
+}
+
+/** Whether a settings file registers an edit hook of the kit's. */
+const registersKit = (file, homes) => hooksOf(readSettings(file).settings).some((hook) => namedHook(String(hook.command ?? ''), homes)?.kits);
+
+/**
+ * The settings files that register an edit gate of the kit's beside the one a run of the uninstaller reads: those the install record names
+ * (`installingInto`) and the default one; each with the environment in which the same command takes it out. An uninstall under
+ * CLAUDE_CONFIG_DIR took out one of two registrations and said nothing of the other, whose hook README then has the operator delete, and on
+ * a fail-closed machine that one blocked every edit of the other account (the phase-2 review of the pages, the skills and the tests,
+ * 2026-12-27, finding 9; ADR-0063, amended).
+ */
+function registeredElsewhere({ env, homes }) {
+  const files = [...(readInstallState(env)?.installedInto?.settings ?? []), RUNTIME_ANCHORS.settingsPath];
+  const reads = (settings, file) => sameFolder(runtimePaths(settings).settingsPath, file);
+  return files.filter((file, i) => !reads(env, file) && files.findIndex((one) => sameFolder(one, file)) === i && registersKit(file, homes)).map((file) => {
+    const folder = path.dirname(file);
+    return { file, how: reads({ ...env, CLAUDE_CONFIG_DIR: '' }, file) ? 'without CLAUDE_CONFIG_DIR' : reads({ ...env, CLAUDE_CONFIG_DIR: folder }, file) ? `with CLAUDE_CONFIG_DIR set to ${folder}`
+      : `with FETCHPROOF_EDIT_GATE_SETTINGS set to ${file}` };
+  });
 }
 
 /**
@@ -938,7 +978,7 @@ function checkoutRefusal(plan, env) {
       + 'Nothing was changed. Commit them or move them out of it first, or point FETCHPROOF_HOME at a folder of its own.';
 }
 
-/** Whether two paths name one folder, by real path. */
+/** Whether two paths name one folder, or one file, by real path. */
 function sameFolder(a, b) {
   const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
   return path.relative(real(a), real(b)) === '';
@@ -1072,7 +1112,7 @@ export function deploy({ from = KIT_ROOT, kitHome = KIT_HOME, env = process.env,
     // forgets no project bound by one that had it.
     const hashes = Object.entries(state.skillSetHashes ?? {}).filter(([folder]) => !exists(path.join(path.dirname(folder), RECORD)));
     const next = {
-      ...state, kitHome, deployedFrom: from, skills, skillSet: off ? 'off' : undefined, skillSetHashes: hashes.length ? Object.fromEntries(hashes) : undefined,
+      ...installingInto(state, env), kitHome, deployedFrom: from, skills, skillSet: off ? 'off' : undefined, skillSetHashes: hashes.length ? Object.fromEntries(hashes) : undefined,
     };
     if (exists(path.join(from, 'skill'))) {
       const same = (a, b) => path.resolve(a) === path.resolve(b);
@@ -1110,7 +1150,7 @@ export function uninstall({ kitHome = KIT_HOME, env = process.env, gitPaths = {}
   const homes = kitHomes(env, kitHome);   // before the commit gate's half writes the record over
   const commit = removeCommitGate({ kitHome, env, gitPaths, dryRun });
   const edit = removeEditGate({ kitHome, env, dryRun, homes });
-  return { commit, edit, dryRun };
+  return { commit, edit, elsewhere: registeredElsewhere({ env, homes }), dryRun };
 }
 
 export { ROLES, readJson };

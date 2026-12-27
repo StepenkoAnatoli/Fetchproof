@@ -1,7 +1,7 @@
 # ADR-0298 — An edit the gate has no objection to is the runtime's to decide, and the gate approves one only where the machine's config says so
 
 - **Date:** 2026-12-24
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 and 2026-12-27, below
 - **Area:** `hooks/edit-gate.mjs` (`noObjection`, `approves`), `lib/machine.mjs` (`editGate.approve`, `editApproval`,
   `approvalCovers`), `bin/install-hooks.mjs` (`--approve`), `lib/doctor.mjs` (`gate-edit-approve`),
   `test/harness.mjs` (`editGateAnswer`)
@@ -124,3 +124,17 @@ The phase-2 review of the gates, the config and the install, round 6 (2026-12-25
    drive's.
 3. **Decision 4: `research/kit.json` is protected by name,** beside `research/GATE_OFF`. It says which code the map rule guards, and an
    edit of it was approved as phase-1 work.
+
+## Amendment, 2026-12-27 - a session at another name of its project's folder is in that project, and what an install used is protected
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 1 and 4.
+
+1. **Decision 2: a file named by the real name of its folder is in the project of a session that reached the folder by another.** A link, a
+   `subst` drive and a short name, `C:\Users\RUNNER~1`, are such names. Of a project in no git repository the gate found none for that
+   file. With the key on it approved nothing there. Without the key it had nothing to say of code that it asks about, or refuses, under
+   the session's own name for the same folder: that answer is new. In a repository git names the folder, and nothing changes.
+2. **Decision 4: the settings files and skill roots an install used are protected, by its record** (ADR-0063, amended that day), beside
+   those that the hook's own environment names. Claude Code can start a hook without `CLAUDE_CONFIG_DIR`, and the gate approved a hook
+   script, a skill and an agent in the folder that variable names. The folder of a `settings.json` in the record counts as a `.claude` one.
+   Both the record that the environment names and the default one are read, as a project's settings can set the environment. Where one is
+   there and cannot be read, nothing is approved, and `doctor` and `install-hooks` say so: what an install used is not known.

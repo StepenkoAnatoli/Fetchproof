@@ -1,6 +1,6 @@
 # Fetchproof in a break test
 
-<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186); this file was received as references/research-kit.md. Modified by Fetchproof on 2026-12-23: the last section gives preflight's own exit codes; on 2026-12-25: the machine's own config is named, the project spells the kit's standard place, and a quote may run over a line end (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186); this file was received as references/research-kit.md. Modified by Fetchproof on 2026-12-23: the last section gives preflight's own exit codes; on 2026-12-25: the machine's own config is named, the project spells the kit's standard place, and a quote may run over a line end; on 2026-12-27: the searches are keyless too (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 How the kit was actually used on 2026-10-03 to close the facts the probes could not observe, with the parts that cost time written down so they cost it once. The kit's own `README.md` and the `research-first` skill it installs are the reference for anything not covered here.
 
@@ -12,6 +12,7 @@ How the kit was actually used on 2026-10-03 to close the facts the probes could 
 export FETCHPROOF_HOME=/path/to/Fetchproof/fetchproof   # the kit folder inside the checkout
 export FETCHPROOF_CONFIG="$HOME/.agents/fetchproof.config.json"  # this machine's role and policy; without it, the defaults
 export FETCHPROOF_TRANSPORT=http-keyless                      # free; no key on this machine
+export FETCHPROOF_SEARCH_TRANSPORT=http-keyless               # and searches too, whatever route or key that config holds
 node "$FETCHPROOF_HOME/bin/doctor.mjs"                        # from the repository root
 ```
 

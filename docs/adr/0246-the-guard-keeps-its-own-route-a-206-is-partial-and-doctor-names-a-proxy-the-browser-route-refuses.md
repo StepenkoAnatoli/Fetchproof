@@ -357,3 +357,15 @@ A CLI that exits 0 and says neither phrase is anonymous as before. The CLI print
 
 Rejected: **asking a second command.** `--status` is the one that answers without a charge. The freeze (ADR-0117) is lifted for
 the search side's refusal by the owner's decision of 2026-12-24 (`fetchproof-audit-rest-owner-decisions.md`).
+
+## Amendment, 2026-12-27 - a GET that a closed connection left unanswered goes out once more
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27) saw one such 502 and did not look into it. An origin closes a
+connection it kept alive once it has been idle for long enough, and a request the guard sends on it at that moment is answered by
+nobody. The guard gave the browser a 502, and the page was rendered without that script or image: 30 of 800 requests that were spaced
+by the idle time of a `node:http` origin. Connected itself, Chromium asks again where a used connection gave no answer
+(`ShouldResendRequest` in its `net/http/http_network_transaction.cc`, read 2026-12-27).
+
+A GET or a HEAD without a body goes out once more, where the connection had been used before and gave no answer. It goes on a
+connection of its own, to the address that was judged. No other request does, as the origin may have acted on it before it closed, and a
+second failure is the 502 as before. A bug fix under ADR-0117.

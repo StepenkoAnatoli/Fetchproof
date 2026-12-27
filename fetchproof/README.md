@@ -98,7 +98,9 @@ one that collects.
 
 The project is the **current working directory**. The kit takes no project argument.
 
-The canonical shape, then phase 0, the map of the project's topic with its statuses blank:
+The canonical shape, then phase 0, the map of the project's topic with its statuses blank. On
+Firecrawl the second command spends credits, for four searches or up to six: add `--dry-run` and it
+lists them and spends nothing:
 
 ```
 node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<topic>"
@@ -108,7 +110,7 @@ node "$HOME/.agents/fetchproof/bin/decompose.mjs"
 Then **you** mark every row COVERED, DISMISSED or GAP, and write the build intent and the unknowns into
 `research/DISCOVERY.md` and the queries and urls into `research/plan.json`. Registering what you
 expect is optional, and only possible now, before the first page. The second line collects, and
-spends credits:
+spends credits too:
 
 ```
 node "$HOME/.agents/fetchproof/bin/prior.mjs" "<what you expect>"
@@ -445,8 +447,9 @@ still work" and "collect this, for a person" have different approvers):
 | **variable** `FETCHPROOF_LIVE_ENV=live-collection` | proves the environment exists (since 2026-09-26) |
 | **secret** `SERPAPI_API_KEY` *(optional)* | present, a run on `firecrawl-cli` searches SerpAPI and Firecrawl merged, which is what exercises `lib/serpapi.mjs` |
 
-Without the variable a metered run refuses before it reads the key or spends anything. The two
-free transports, `http-keyless` and `browser`, need neither, and a run on one is given no key.
+Admit `main` alone under this one's **Deployment branches and tags** too. Without the variable a
+metered run refuses before it reads the key or spends anything. The two free transports,
+`http-keyless` and `browser`, need neither, and a run on one is given no key.
 
 **A missing credential refuses; it never degrades.** A keyless corpus would be a measurably
 worse one under the same artifact name. An account that runs out of credits mid-run is
@@ -646,7 +649,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3499 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3507 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

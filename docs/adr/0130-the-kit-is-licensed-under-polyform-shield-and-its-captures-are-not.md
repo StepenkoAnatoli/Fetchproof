@@ -1,6 +1,6 @@
 # ADR-0130: The kit is licensed under PolyForm Shield 1.0.0; its captured pages are not
 
-Date: 2026-10-02 (amended 2026-12-25, below)
+Date: 2026-10-02 (amended 2026-12-25 and 2026-12-27, below)
 Status: accepted
 Evidence: `docs/decisions/2026-10-02-licence-and-captured-pages/` (U-01..U-07)
 
@@ -82,3 +82,16 @@ A test holds the licence of each copy and the two credits in `NOTICE`.
 
 Rejected: a `license` key in each skill's front matter, which changes every received file and carries no notice; a copy of `NOTICE`
 in the deployed kit, most of which is about captured pages, and those are not deployed.
+
+## Amendment, 2026-12-27 - the fixtures that hold captured text are excluded by name, in the deployed kit too
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), finding 6. The last words above are not so. An install copies the
+kit's tests, and seven of their fixtures are answers of Firecrawl and SerpAPI as they came: two hold a whole page of docs.firecrawl.dev,
+whose repository names no licence, one a page of Google results, and four the passages that a search brought. `LICENSE` claimed the
+tests, and it, `NOTICE` and `REUSE.toml` excepted `research/raw/` alone.
+
+- `LICENSE`, `NOTICE` and `REUSE.toml` name those fixtures beside `research/raw/`, and no licence is granted over them either.
+- `NOTICE` is still not deployed. `LICENSE`, which is, names the files itself and gives the address of `NOTICE`.
+- A test holds that every recorded answer among the fixtures is named in the three.
+
+Rejected: cutting the fixtures to the lines the tests read. The adapters are then tested on a text that no vendor sent.

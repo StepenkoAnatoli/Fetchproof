@@ -4,7 +4,7 @@ description: Rigorous, answer-only audit of an existing project to find the gaps
 metadata:
   version: "1.0"
 ---
-<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the `new-project.mjs` command is on one line; on 2026-12-25: a builder stops here, a page the kit did not fetch is no evidence, and the contract's intent is named (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the `new-project.mjs` command is on one line; on 2026-12-25: a builder stops here, a page the kit did not fetch is no evidence, and the contract's intent is named; on 2026-12-27: a builder goes on, and collects nothing (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 # Gap Audit
 
@@ -79,7 +79,7 @@ Check it is available first:
 node "$HOME/.agents/fetchproof/bin/doctor.mjs"
 ```
 
-`doctor` must end with `READY`. Where that line says `role=builder`, stop: a builder does not collect, and a fact that is missing is a `fact-request`. If the kit is not installed or not ready, say so in the report; what the environment's own fetch and search tools bring is not evidence, and a claim that rests on it is `UNVERIFIED`. Do not install the kit into the user's project or machine without asking.
+`doctor` must end with `READY`. Where that line says `role=builder`, collect nothing: a fact that is missing is a `fact-request`, and a claim that no capture holds is `UNVERIFIED`. If the kit is not installed or not ready, say so in the report; what the environment's own fetch and search tools bring is not evidence, and a claim that rests on it is `UNVERIFIED`. Do not install the kit into the user's project or machine without asking.
 
 Keep the corpus out of the project root. Scaffold a nested research project and run every kit command from inside it, and tell the user what will be written before writing it:
 

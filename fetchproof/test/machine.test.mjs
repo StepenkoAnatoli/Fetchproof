@@ -62,7 +62,7 @@ test('install state keeps typed paths, arrays and skill hashes without changing 
     for (const key of paths) assert.equal(state[key], undefined, `${key}: ${JSON.stringify(value)}`);
   }
   const raw = { ...Object.fromEntries(paths.map((key) => [key, '/valid/path'])), skills: ['/a', 42, '', '/b'],
-    boundSet: ['/c', false, null], skillSetHashes: { '/a': 'hash', '/b': 42 }, at: 'saved-time' };
+    boundSet: ['/c', false, null], skillSetHashes: { '/a': 'hash', '/b': 42 }, installedInto: { settings: ['/s', 7], skillRoots: '/r' }, at: 'saved-time' };
   writeText(file, JSON.stringify(raw));
   const before = readText(file);
   const state = readInstallState(env);
@@ -70,6 +70,7 @@ test('install state keeps typed paths, arrays and skill hashes without changing 
   assert.deepEqual(state.skills, ['/a', '/b']);
   assert.deepEqual(state.boundSet, ['/c']);
   assert.deepEqual(state.skillSetHashes, { '/a': 'hash' });
+  assert.deepEqual(state.installedInto, { settings: ['/s'], skillRoots: [] });
   assert.equal(state.at, 'saved-time');
   assert.equal(readText(file), before);
 });
@@ -1167,7 +1168,8 @@ test('a repository core.hooksPath naming the machine-wide folder is no displacem
 // so an approval covers a project's files alone, and of those none that decides what it allows or what the gates check. By name: Claude
 // Code's own protected paths. By place: what those names stand for under another one, the kit, its config and record, and git's hooks and
 // config - each as spelled and where the write lands. What cannot be told is not covered. The free rows are the healthy setups the rule
-// must leave alone.
+// must leave alone. What an install used counts as well, by its record: a hook is not always given the CLAUDE_CONFIG_DIR the install had (the
+// phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 4).
 test('an approval covers a project\'s files and no other, and none that decides permissions or the gates, by any of its names', () => {
   requireGit("git's own answer for its hooks and its config files");
   const { approvalCovers } = machineLib;
@@ -1201,6 +1203,7 @@ test('an approval covers a project\'s files and no other, and none that decides 
   fs.mkdirSync(at('other', 'settings-kept-here'), { recursive: true });
   fs.symlinkSync(at('other', 'settings-kept-here'), at('other', '.claude'), 'junction');
   writeText(at('conf', 'fp.json'), '{}');
+  writeText(at('conf', 'record.json'), JSON.stringify({ kitHome: at('kit-of-last-week'), installedInto: { settings: [at('claude-of-last-week', 'settings.json'), at('conf', 'given.json')], skillRoots: [at('skills-of-last-week')] } }));
   fs.linkSync(at('conf', 'fp.json'), at('second-name.json'));
   fs.symlinkSync(at('inc'), path.join(project, 'out'), 'junction');
 
@@ -1210,6 +1213,8 @@ test('an approval covers a project\'s files and no other, and none that decides 
   const held = ['.claude/settings.json', '.CLAUDE/skills/x/SKILL.md', '.claude/worktrees/one/.claude/settings.json', '.claude/worktrees/one/.git', path.join(homeDir(), '.claude', 'settings.json'),
     path.join(homeDir(), '.claude.json'), path.join(homeDir(), '.bashrc'), '.mcp.json', '.vscode/tasks.json', '.husky/pre-commit', '.npmrc', 'research/GATE_OFF', 'research/kit.json', 'src/../.git/config',
     at('claude-of-another-name', 'settings.json'), at('to-claude', 'settings.json'), at('to-claude', 'skills', 'x', 'SKILL.md'), at('other', '.claude', 'settings.json'),
+    ...['settings.json', 'hooks/guard.sh', 'agents/a.md', 'CLAUDE.md'].map((rel) => at('claude-of-last-week', ...rel.split('/'))), at('skills-of-last-week', 'x', 'SKILL.md'), at('conf', 'given.json'),
+    at('kit-of-last-week', 'hooks', 'edit-gate.mjs'),
     path.join(kit, 'hooks', 'edit-gate.mjs'), at('conf', 'fp.json.last-good'), at('conf', 'record.json'), at('conf', 'settings-elsewhere.json'),
     global, at('inc', 'read.cfg'), at('inc', 'not-read.cfg'), at('template', 'hooks', 'pre-commit'), at('hooks-before', 'pre-commit'),
     'tools/hooks/pre-commit', at('apart.gd', 'hooks', 'pre-commit'), at('apart.gd', 'config'), at('apart.gd', 'info', 'attributes'), at('shop.git', 'hooks', 'pre-receive'),
