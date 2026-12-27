@@ -53,7 +53,7 @@ the full offline suite runs on that platform in CI on every commit — see
 [the support policy](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/README.md#supported-platforms) for why the distinction is worded
 that way and what it has already caught. Needs Node 22.22.1+ or 24.13.1+ (22, 24 and 26 are each
 tested on every commit; 22.13.0 to 22.22.0 and 24.0.0 to 24.13.0 decode windows-1252 pages as
-Latin-1, ADR-0159, and `doctor` says so), Git, and Python 3.11+ for the cross-language conformance runners.
+Latin-1, ADR-0159, and `doctor` says so), Git, and Python 3.11+ for three tests of the suite.
 
 New here? [Run it on a real project](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/README.md#run-it-on-a-real-project) is one ordered path
 from nothing to a `preflight` verdict, and
@@ -154,12 +154,6 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 | `install.mjs` | deploy (`--dry-run`, `--into <project>`, `--skill-set <on\|off>`) |
 | `install-hooks.mjs` | the two gates and the machine's role and posture |
 | `panel.mjs` | the desktop panel: a page on 127.0.0.1 for keys, doctor, update, the topic and the builder hand-off (`--project`, `--port`, `--no-open`); collects only a builder's request, by auto-collect, on a collector (ADR-0147, ADR-0148) |
-| `researcher-release.mjs` | release evidence (`validate`, `conform`, `fi-validate`), read-only but for `fi-validate --report` |
-| `path-authority.mjs` | Git-origin path-authority snapshots (`conform`, `validate`), read-only |
-| `ledger-conformance.mjs` + `.py` | qualification-ledger vectors, in two languages |
-| `fi-sidecar-conformance.mjs` + `.py` | FI sidecar and manifest vectors, in two languages |
-| `property-vector-conformance.mjs` + `.py` | exported property vectors, in two languages |
-| `property-replay.mjs` | replay a captured property failure deterministically |
 | `evidence-context.mjs` | what one unknown rests on (`--unknown U-5`, `--all`, `--json`), read-only |
 | `artifact.mjs` | the portable package: `create` (derives authorization, never takes it), `validate` (offline, read-only) and `partial` (what a stopped run had collected, as files) |
 | `collect-remote.mjs` | run the collector on GitHub and bring the result back (`--repository`, `--topic`, `--query`, `--url`, `--prefer`, `--prior`, `--json`) |
@@ -542,93 +536,8 @@ reserve training on what is sent (C-6, re-checked 2026-09-28). A Firecrawl scrap
 Everything the protocol needs: the corpus, the chain, the thirteen checks, the verdict,
 both gates, all three transports, phase 0, the brief, the audit and its bundle.
 
-And, since 2026-09-20, the **release-evidence validator layer** — which this file said
-was "not built, deliberately" until it was. It was deferred by
-[ADR-0022](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/docs/adr/0022-build-the-protocol-kit-first-defer-the-release-evidence-validators.md)
-because the sealed records and fixtures it validates were unavailable; they turned out to
-be on this machine, and it was ported module by module under
-[ADR-0029](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/docs/adr/0029-the-validator-layer-arrives-as-a-source-not-a-donor.md).
-
-| Validator | Answers |
-|---|---|
-| `release-validator.mjs` | R28–R32 release evidence: envelope, predecessor, role, visibility, promotion, path containment → `PASS` / `INCOMPLETE` / `FAIL` / `REOPEN` |
-| `path-authority-validator.mjs` | Git-origin path-authority snapshots: schema, self-excluding envelope hashes, root containment, required origin proof |
-| `fi-validator.mjs` | FI bundles: evidence manifest, sign-off sidecars, workbook projection |
-| `r29-workbook-linkage-validator.mjs` | the R29 reviewer-workbook register: cross-task links, duplicate identities, pointer readiness |
-| `ledger-conformance.mjs` | canonical-JSON, self-excluding, chain-hash and Ed25519 vectors |
-| `fi-sidecar-conformance.mjs` | FI sidecar and manifest vectors: valid / malformed / tampered |
-| `property-vector-conformance.mjs` | the property suite's findings, exported as fixed vectors |
-| `property-replay.mjs` | capture a failing property seed once; replay it deterministically |
-
-Every one of them is **read-only and offline**. No validator opens a socket, spawns a
-shell, calls `eval`, or reads an environment variable — so none of them can use a
-credential even by accident. Two writes exist, each deliberate and narrow. `fi-validate
---report` writes its report where you say. And the property suite, when a seed fails, writes
-that seed with `flag: 'wx'` (`O_EXCL`), so a second failure on it cannot overwrite the first;
-`property-replay` only reads it back.
-
-```
-node fetchproof/bin/researcher-release.mjs validate --root <records> --package R29 …
-node fetchproof/bin/researcher-release.mjs conform --root <dir> --schema <schema.json>
-node fetchproof/bin/researcher-release.mjs fi-validate --root … --workbook … [--report out.json]
-node fetchproof/bin/path-authority.mjs          conform | validate
-node fetchproof/bin/ledger-conformance.mjs      --vectors <packet.json> --json
-node fetchproof/bin/fi-sidecar-conformance.mjs  --vectors <packet.json> --json
-node fetchproof/bin/property-vector-conformance.mjs --vectors <packet.json> --json
-node fetchproof/bin/property-replay.mjs         --case <property-regression.json> [--json]
-node fetchproof/bin/property-replay.mjs         --all [--directory <property-regressions>] [--json]
-```
-
-Status maps to exit code — `PASS` 0, `FAIL`/`REOPEN` 1, `INCOMPLETE` 2, `BLOCKED` 3 — and
-`--json` output is byte-deterministic across runs. The only command that writes anything
-is `fi-validate --report <file>`, and only when you name the file.
-
-`property-replay --all` requires the regression directory to exist; a missing
-directory is `INCOMPLETE` (exit 2), with its path and a `--directory` remedy. An
-existing empty directory reports `PASS (0): no regressions captured under <path>`.
-JSON directory results include `directory` and `regressionCount`.
-
-**`validate` checks a package, not a file, so start from the worked example** rather than
-from the schemas — the schemas give you the shape of each file but not how they refer to
-each other:
-
-```
-node fetchproof/examples/release-evidence/run-example.mjs
-```
-
-[`examples/release-evidence/`](examples/release-evidence/README.md) is six synthetic
-packages: the smallest one that passes, four that fail one way each with the error code
-named, and one that **passes** in order to show that a record the registry does not list
-is never validated at all. All offline, no credential, and a test asserts they still
-behave as their README says.
-
-### Two languages, one answer
-
-Three of the conformance runners ship **twice**, in Node and in Python:
-
-```
-bin/ledger-conformance.mjs          bin/ledger_conformance.py
-bin/fi-sidecar-conformance.mjs      bin/fi_sidecar_conformance.py
-bin/property-vector-conformance.mjs bin/property_vector_conformance.py
-```
-
-They read the same vector packets and must agree per vector, which the suite asserts.
-The Python runners are **standard library only** — `ledger_conformance.py` implements
-Ed25519 verification by hand rather than importing a crypto package, which is why it is
-about twice Node's length. Two independent implementations agreeing is a stronger
-claim than one implementation tested twice.
-
-Report hashes are *not* compared across languages, and deliberately: `reportSha256`
-covers `implementation.runtime`, so it is a within-runtime determinism check. Equivalence
-is asserted per vector.
-
-### Two files that are deliberately absent
-
-`trap-register.schema.json` and `dashboard-status-vectors.json` exist in the tree this
-layer was ported from and are **not here**. Nothing ported references either — no module,
-binary, test or fixture names them. Under ADR-0029 rule 4 nothing enters ahead of its
-dependents, and a schema no code validates against is a file that will drift silently
-until someone trusts it. They come with the code that needs them, or not at all.
+The release-evidence validators that stood here from 2026-09-20 were removed on 2026-12-27:
+[ADR-0310](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/docs/adr/0310-the-release-evidence-tool-is-removed.md).
 
 ## Credentials
 
@@ -637,9 +546,7 @@ until someone trusts it. They come with the code that needs them, or not at all.
 reads one from the environment or `~/.agents/fetchproof.config.json`, never from the
 repository, and `--transport http-keyless` runs the whole collector with no key at all.
 
-The validator layer needs none of this. `selftest.mjs`, `preflight.mjs` and every
-validator CLI run offline with no credential — which is the point of a conformance suite
-that a reviewer has to be able to re-run.
+`selftest.mjs` and `preflight.mjs` run offline and need no key.
 
 ## Tests
 
@@ -650,7 +557,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3511 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+3369 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
 child process the quote-search and lock-attempt tests wait for is given half of one, in whole

@@ -74,7 +74,7 @@ export function listTree(root, { limit = Infinity, only = () => true } = {}) {
     try { names = fs.readdirSync(dir); } catch { return; }        // a file, a refusal, a vanished folder
     for (const name of names) {
       if (out.length >= limit) return;                            // the caller asked for a few
-      // `__pycache__` is CPython's byproduct of the conformance runners the suite spawns: not the kit, and until 2026-10-04 deployed
+      // `__pycache__` is CPython's byproduct of the Python files older kits held: not the kit, and until 2026-10-04 deployed
       // anyway, after which `deployedDrift` counted it as a stale file on every machine that ran the suite (break-test pass 4, F1).
       if (name === 'node_modules' || name === '.git' || name === '__pycache__' || name === RECORD || name.startsWith(`.${RECORD}.tmp-`)) continue;
       const abs = path.join(dir, name);

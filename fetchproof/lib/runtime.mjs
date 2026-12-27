@@ -6,7 +6,7 @@
 // says "your Node is too old".
 //
 // Deliberately NOT a single gate that demands everything. Python is needed by the
-// cross-language conformance runners and by nothing else, and a command that only reads
+// tests that read a package with its zipfile and by nothing else, and a command that only reads
 // the corpus has no business refusing to run because a language it never calls is absent.
 // Each entrypoint asks for what it actually uses.
 
@@ -24,9 +24,8 @@ export { checkNode, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-flo
  */
 const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24.13.1+';
 /**
- * The oldest Python the conformance runners are promised to work on, and the one CI pins
- * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
- * 3.11 is the oldest of those still maintained. README and CI must name this same number.
+ * The oldest Python the test suite is promised to work with, and the one CI pins (ADR-0078):
+ * two test files read the kit's packages with its zipfile. README and CI must name this same number.
  */
 export const REQUIRED_PYTHON = { major: 3, minor: 11 };
 const PYTHON_FLOOR = `${REQUIRED_PYTHON.major}.${REQUIRED_PYTHON.minor}`;
@@ -698,7 +697,7 @@ export function checkGit({ run = spawnSync } = {}) {
 }
 
 /**
- * `{ ok, detail, exe }` - ok when a python new enough for the conformance runners answers;
+ * `{ ok, detail, exe }` - ok when a python new enough for the test suite answers;
  * `exe` names it (`python3` or `python`), so a caller can run the one this chose.
  */
 export function checkPython({ run = spawnSync } = {}) {
@@ -733,14 +732,14 @@ export function checkPython({ run = spawnSync } = {}) {
     }
     rejected ??= {
       ok: false,
-      detail: `${exe} ${match[0]}; the conformance runners need ${REQUIRED_PYTHON.major}.${REQUIRED_PYTHON.minor}+`,
+      detail: `${exe} ${match[0]}; the test suite needs ${REQUIRED_PYTHON.major}.${REQUIRED_PYTHON.minor}+`,
       fix: `install Python ${PYTHON_FLOOR}+ from python.org, then reopen the terminal`,
     };
   }
   return rejected ?? {
     ok: false,
     detail: 'no python on PATH',
-    fix: `install Python ${PYTHON_FLOOR}+ from python.org; only the cross-language conformance runners need it`,
+    fix: `install Python ${PYTHON_FLOOR}+ from python.org; only the test suite needs it`,
   };
 }
 

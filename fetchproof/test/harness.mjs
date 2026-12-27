@@ -238,7 +238,7 @@ function lookForPython() {
 }
 
 /**
- * The Python interpreter the conformance runners need on this host, or null: whichever
+ * The Python interpreter the tests need on this host, or null: whichever
  * `checkPython` chooses - `python3` first, then `python`, each only at 3.11 or newer. Stock
  * Ubuntu and macOS ship only `python3`, and three conformance tests that called `python` by
  * name went red there (break-test, 2026-09-27); the fix took the first that answered, so an
@@ -272,7 +272,7 @@ export function gitsOwnShell(name, { run = spawnSync, platform = process.platfor
 
 /**
  * The interpreter to run, or UNSUPPORTED (it blocks) naming what could not be checked - and
- * what WAS found: "python3 3.8.10; the conformance runners need 3.11+" sends the operator to
+ * what WAS found: "python3 3.8.10; the test suite needs 3.11+" sends the operator to
  * the right place, "no python on this host" sent them to the wrong one when a too-old or
  * broken interpreter was on PATH (break-test pass 4, F2, 2026-10-04). The detail is
  * checkPython's own, so the suite and the kit describe the host in the same words.
@@ -547,7 +547,7 @@ export function equalWork(make, run, { size, parts = 8, bound = 4, apartMs = 5_0
 export { assert };
 
 /**
- * The two helpers the ported validator tests use that this harness lacked (ADR-0029).
+ * Two helpers that came with the ported validator tests (ADR-0029), which are gone (ADR-0310); others use them now.
  *
  * They come from the tree those tests were written in. Reproduced here rather than
  * imported, because that tree is not a dependency of this one and must not become one -

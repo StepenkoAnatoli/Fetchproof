@@ -27,8 +27,8 @@ reproduction. Use disposable fixtures and remove credentials from the report.
 
 ## Set up a checkout
 
-Use Node **22.22.1+ or 24.13.1+**, Git, and Python **3.11+** for the cross-language
-conformance tests. See [requirements](README.md#requirements) and
+Use Node **22.22.1+ or 24.13.1+**, Git, and Python **3.11+** for three tests that read the
+kit's packages with Python's ZIP reader. See [requirements](README.md#requirements) and
 [supported platforms](README.md#supported-platforms) for the maintained scope.
 The kit uses plain Node with no package install step.
 
@@ -115,7 +115,7 @@ limitations. Wait for the required CI jobs and respond to review comments.
 
 [offline-suite](https://github.com/StepenkoAnatoli/Fetchproof/actions/workflows/offline-suite.yml)
 runs on pull requests and `main` pushes. It checks Linux and Windows, supported
-Node lines, cross-language conformance, the root preflight, archive behavior and
+Node lines, the root preflight, archive behavior and
 whether verification leaves the checkout clean. Its `suite` job summarizes the
 required results.
 

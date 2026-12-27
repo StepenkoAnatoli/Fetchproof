@@ -1,8 +1,7 @@
 // The JSON Schema subset the shipped schemas actually use.
 //
-// Extracted from release-validator.mjs on 2026-09-20. The release contract deliberately
-// has no runtime dependency on Ajv or a package manager, so this implements the small,
-// deterministic vocabulary the checked-in schemas need - and nothing more, because a
+// The kit has no dependencies, so no Ajv: this implements the small, deterministic vocabulary
+// the checked-in schemas need - and nothing more, because a
 // keyword that is silently unimplemented accepts everything, which is the failure mode
 // that matters in a validator.
 import { canonicalJson, same } from './canonical.mjs';
@@ -11,7 +10,7 @@ export function schemaError(errors, code, message, schemaPath = '') {
 }
 
 
-/** Validate the JSON Schema keywords used by the shipped release schemas. */
+/** Validate the JSON Schema keywords the shipped schemas use. */
 export function validateJsonSchema(value, schema, { path: valuePath = '$', errors = [], rootSchema = schema } = {}) {
   if (!schema || typeof schema !== 'object') {
     schemaError(errors, 'SCHEMA-INPUT', 'schema must be an object', valuePath);
@@ -74,7 +73,7 @@ export function validateJsonSchema(value, schema, { path: valuePath = '$', error
   }
   // additionalProperties judges every member `properties` does not list: `false` refuses it,
   // a schema must match it, `true` allows it. Only `false` beside `properties` was applied,
-  // so the externalRoots maps two shipped schemas declare as hashes accepted any value (#335).
+  // so a map declared to hold hashes alone accepted any value (#335).
   const additional = schema.additionalProperties;
   if ((additional === false || (additional && typeof additional === 'object')) && value && typeof value === 'object' && !Array.isArray(value)) {
     const listed = schema.properties ?? {};

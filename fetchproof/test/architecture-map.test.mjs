@@ -46,7 +46,7 @@ test('every lib/ module has an ownership entry in the map', () => {
 test('every bin/ entrypoint has an ownership entry in the map', () => {
   const text = map();
   const bin = fs.readdirSync(path.join(KIT_ROOT, 'bin'))
-    .filter((name) => name.endsWith('.mjs') || name.endsWith('.py'));
+    .filter((name) => name.endsWith('.mjs'));
   const missing = bin.filter((name) => !text.includes(name));
   assertEqual(missing.length, 0,
     `these bin/ entrypoints exist but the map never names them:\n  ${missing.join('\n  ')}`);
@@ -63,10 +63,6 @@ test('the map names no module that does not exist', () => {
     ...fs.readdirSync(path.join(KIT_ROOT, 'bin')),
     ...fs.readdirSync(path.join(KIT_ROOT, 'test')),
     ...fs.readdirSync(path.join(KIT_ROOT, 'hooks')),
-    // The map legitimately names the example pack's scripts. Omitting this directory
-    // made the first run of this test report build.mjs and run-example.mjs as phantoms -
-    // the test was wrong, not the map.
-    ...fs.readdirSync(path.join(KIT_ROOT, 'examples', 'release-evidence')),
   ]);
   const phantom = [...claimed].filter((name) => !onDisk.has(name));
   assertEqual(phantom.length, 0,
@@ -75,7 +71,7 @@ test('the map names no module that does not exist', () => {
 
 // The phase-2 review of the docs, round 2, 2026-12-23, finding 13: the map called lib/release/canonical.mjs optional, and
 // without it artifact.mjs, collect-remote.mjs and mcp-server.mjs do not load.
-test('the release files the map calls required are those a command outside the release layer loads', () => {
+test('the map names who loads each file of lib/release/, and none stands there that no command loads', () => {
   const importsOf = (file) => {
     const code = fs.readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
     // Static imports, and the list bin/gate.mjs loads inside its try.
@@ -88,14 +84,15 @@ test('the release files the map calls required are those a command outside the r
     return [...seen].map((file) => path.relative(path.join(KIT_ROOT, 'lib'), file).split(path.sep).join('/'));
   };
   const commands = ['bin', 'hooks'].flatMap((dir) => fs.readdirSync(path.join(KIT_ROOT, dir)).filter((name) => name.endsWith('.mjs'))
-    .map((name) => ({ name, loads: loadedBy(path.join(KIT_ROOT, dir, name)) }))).filter(({ loads }) => !loads.includes('release-validator.mjs'));
+    .map((name) => ({ name, loads: loadedBy(path.join(KIT_ROOT, dir, name)) })));
   const who = (file) => commands.filter(({ loads }) => loads.includes(file)).map(({ name }) => name);
   assert.ok(commands.length >= 20 && who('gate.mjs').includes('gate.mjs'), `walked ${commands.length} commands - this test is looking in the wrong place`);
 
   const text = map().replace(/\r\n/g, '\n');
-  const required = text.slice(text.indexOf('Release validation is a **separate path**')).split('The rest is')[0];
+  const required = text.slice(text.indexOf('`lib/release/` holds four files')).split('\n\n')[0];
   const named = [...new Set([...required.matchAll(/lib\/(release\/\w+\.mjs)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(named, libModules().filter((file) => file.startsWith('release/') && who(file).length).sort());
+  assert.deepEqual(named, libModules().filter((file) => file.startsWith('release/')).sort());
+  assert.deepEqual(named.filter((file) => !who(file).length), [], 'a file of lib/release/ that no command loads');
   assert.deepEqual(who('release/order.mjs').length, commands.length, 'the map says every command loads release/order.mjs');
   assert.deepEqual(commands.map(({ name }) => name).filter((name) => !who('release/json.mjs').includes(name)), ['disclosure.mjs']);
   assert.deepEqual(who('release/schema.mjs').filter((name) => !required.includes(`\`${name}\``)), [], 'the map does not name who loads release/schema.mjs');
@@ -114,9 +111,8 @@ test('the inventory counts match the filesystem', () => {
     assertEqual(claimed, actual, `the inventory says ${claimed} for "${label}"; the filesystem says ${actual}`);
   };
   expect('`lib/` modules', libModules().length);
-  expect('`bin/` entrypoints', fs.readdirSync(path.join(KIT_ROOT, 'bin')).filter((n) => /\.(mjs|py)$/.test(n)).length);
+  expect('`bin/` entrypoints', fs.readdirSync(path.join(KIT_ROOT, 'bin')).length);
   expect('`schemas/`', fs.readdirSync(path.join(KIT_ROOT, 'schemas')).filter((n) => n.endsWith('.json')).length);
-  expect('vector packets', fs.readdirSync(path.join(KIT_ROOT, 'conformance')).filter((n) => n.endsWith('.json')).length);
   expect('checks in the registry', CHECKS.length);
 });
 
@@ -164,67 +160,6 @@ test('history was moved and linked, not deleted', () => {
   for (const marker of ['10,005 arguments', 'quadratic, no output', 'O_EXCL', 'core.autocrlf', 'unreadable']) {
     assert(narratives.includes(marker), `the moved history no longer contains "${marker}"`);
   }
-});
-
-test('the map does not contradict itself about exit codes', () => {
-  // This is the test that should have existed already.
-  //
-  // The map stated the corrected invariant - "usage errors return 2 from every
-  // subcommand" - in one section while a paragraph two hundred lines away still said
-  // "a usage error exits 2 for validate and conform but 4 for fi-validate; no test pins
-  // either". Both claims were in the current map at once, and the second was doubly
-  // false: the code IS 2 everywhere, and a test DOES pin it.
-  //
-  // Finding it took an external reader. A document is not trustworthy because someone
-  // read it carefully once; it is trustworthy when disagreeing with the code is a test
-  // failure. So every exit-code claim the map makes is checked against the CLI.
-  const text = map();
-  const cli = fs.readFileSync(path.join(KIT_ROOT, 'bin', 'researcher-release.mjs'), 'utf8');
-
-  // What the CLI actually does with a usage error, read from its source.
-  const usageCodes = new Set(
-    cli.split('\n')
-      .filter((line) => /console\.error\(usage\(\)\)/.test(line))
-      .map((line) => line.match(/return\s+(\d)/)?.[1])
-      .filter(Boolean),
-  );
-  assertEqual(usageCodes.size, 1,
-    `the CLI returns more than one code for a usage error (${[...usageCodes].join(', ')}), `
-    + 'so no single claim in the map can be true');
-  const usage = [...usageCodes][0];
-
-  // Any sentence in the map that talks about a usage error and names a digit must agree.
-  //
-  // EVERY standalone digit in such a sentence is checked, not only one following an
-  // "exits"/"returns" verb. The first version of this test looked only after those verbs
-  // and so missed the exact sentence it was written for:
-  //
-  //   "a usage error exits 2 for validate and conform but 4 for fi-validate"
-  //
-  // It captured the 2, found it correct, and passed - while the 4 sat two words later. I
-  // verified that by reintroducing the sentence and watching the test stay green, which
-  // is the only reason I know it was broken.
-  // Only the CLAUSE about the usage error is read, not the whole line. A line that
-  // mentions a usage error usually also lists the status codes beside it - 0, 1, 2, 3,
-  // and 4 for an unrecognised status - and reading the whole line flagged every one of
-  // them. That was this test's second false start: too narrow first, then too wide.
-  const clauseAbout = (line) => {
-    const start = line.search(/usage error/i);
-    if (start < 0) return null;
-    const rest = line.slice(start);
-    const end = rest.search(/[.;]\s|,\s+(?:and|printing)\b/);
-    return end < 0 ? rest : rest.slice(0, end);
-  };
-
-  const wrong = text.split('\n').filter((line) => {
-    const clause = clauseAbout(line);
-    if (!clause) return false;
-    const claimed = [...clause.matchAll(/(?<![\w.`])`?(\d)`?(?![\w.`])/g)].map((m) => m[1]);
-    return claimed.some((code) => code !== usage);
-  });
-  assertEqual(wrong.length, 0,
-    `the map claims a usage-error exit code other than ${usage}, which is what the CLI `
-    + `returns:\n  ${wrong.map((l) => l.slice(0, 160)).join('\n  ')}`);
 });
 
 test('the module table states ownership, not chronology', () => {

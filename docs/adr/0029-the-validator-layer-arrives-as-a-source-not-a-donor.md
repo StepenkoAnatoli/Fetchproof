@@ -1,10 +1,15 @@
 # ADR-0029 — The validator layer arrives as a source, not a donor
 
 - **Date:** 2026-09-20
-- **Status:** accepted
+- **Status:** superseded by ADR-0310 (2026-12-27: the layer is removed)
 - **Area:** release-evidence validation, provenance, porting
 - **Discharges:** ADR-0022's deferral, for the four modules named below
 - **Depends on:** ADR-0007 (the map moves with the code), ADR-0028 (the map has no exception)
+
+## Status update, 2026-12-27 — the layer is removed
+
+What was ported under this record is out of the kit again: [ADR-0310](0310-the-release-evidence-tool-is-removed.md).
+The text below is left as written.
 
 ## Context
 

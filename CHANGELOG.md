@@ -28,6 +28,8 @@ What an update from 0.9.5 asks of you; the entries below give the reasons and th
 9. Commit `.written-by-fetchproof.json` with the skills of a project bound with `--into`.
 10. A skill that is a link to a folder of your own is no longer updated through it. To get the kit's copy, remove the link and
     install again.
+11. If a script of yours calls `researcher-release`, `path-authority`, `property-replay` or a conformance runner, keep a checkout of
+    commit 872b4e1 for it: they are no longer in the kit.
 
 **A project that passed can fail now.** Run `preflight` in each; a finding names the file, the line and the step that ends it. The
 usual causes: a Build intent that is still the scaffold's words or opens with `TODO`; a quote that is part of a longer word or
@@ -37,6 +39,14 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Removed: the release-evidence tool** (Fable's review, 2026-12-24, 18 findings; ADR-0310, which reverses ADR-0029).
+  - The commands `researcher-release`, `path-authority`, `property-replay`, `ledger-conformance`, `fi-sidecar-conformance` and
+    `property-vector-conformance` are gone, with their Python twins, eleven schemas, the vector packets and the worked examples.
+    They judged the release records of a benchmark programme; no part of the research kit called them.
+  - Two of their faults were serious: `fi-validate` printed `PASS` for a bundle in which every case had failed, and the list of who may
+    sign a release was bound to nothing. Do not rely on a verdict that an older kit's `researcher-release` gave.
+  - `install.mjs` takes the files out of an installed kit. Collecting, the gates, the brief and the portable package are as they were.
+- **Changed: the suite's Windows job on GitHub has 60 minutes, not 225** (Fable's review, F-11 and F-124; ADR-0033, amended). It took 23.
 - **Fixed: a builder's request for a new topic is not paid for while the commit gate would refuse its project, and Resume pays for
   no search twice** (the last review before the push, 2026-12-27; ADR-0063, ADR-0087, ADR-0112, ADR-0129, ADR-0148, ADR-0190,
   ADR-0193, ADR-0240 and ADR-0295 amended).

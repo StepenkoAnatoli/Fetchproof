@@ -452,7 +452,7 @@ test('requirePython names the interpreter it rejected, not only its absence', ()
     : { error: Object.assign(new Error(`spawn ${exe} ENOENT`), { code: 'ENOENT' }) });
   assert.equal(requirePython('the probe', { run: hosts({ python3: '3.12.1' }) }), 'python3', 'a usable interpreter is returned as before');
   assert.throws(() => requirePython('the probe', { run: hosts({ python3: '3.8.10' }) }),
-    (err) => err.name === 'Unsupported' && err.code === 'PYTHON-NOT-FOUND' && /python3 3\.8\.10; the conformance runners need 3\.11\+/.test(err.reason) && /the probe cannot be checked/.test(err.reason));
+    (err) => err.name === 'Unsupported' && err.code === 'PYTHON-NOT-FOUND' && /python3 3\.8\.10; the test suite needs 3\.11\+/.test(err.reason) && /the probe cannot be checked/.test(err.reason));
   assert.throws(() => requirePython('the probe', { run: hosts({}) }),
     (err) => err.name === 'Unsupported' && /no python on PATH/.test(err.reason));
 });

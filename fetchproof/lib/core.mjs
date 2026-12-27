@@ -36,7 +36,7 @@ export const KIT_VERSION = '0.9.5';
 
 /**
  * The one order for identifiers - slugs, file names, ids, ISO dates: by UTF-16 code unit
- * (`lib/release/order.mjs`, so the ported validators may use it too). `localeCompare` with no
+ * (`lib/release/order.mjs`). `localeCompare` with no
  * locale named reads the machine's, and the order then differed from machine to machine
  * (break-test PR #185, 2026-10-01).
  */
@@ -1210,8 +1210,8 @@ export function removeRetrying(dir, { rm = removeTree, sleep = sleepSync, platfo
 // among the DOS device names and says a colon after one is ignored ("RtlIsDosDeviceName_U function", 2023-08-30):
 // `--out CONOUT$` said "wrote", and `--out NUL:` reached the scratch file, where Windows answered the rename EINVAL
 // and the command ended in a Node stack (round 3, 2026-11-14, finding 1; ADR-0267, amended 2026-11-14). The last
-// name only: the writers this reaches are the ones that write a name the operator gives - export-warc --out,
-// researcher-release fi-validate --report and artifact create --output - and, of the names the kit derives, a
+// name only: the writers this reaches are the ones that write a name the operator gives - export-warc --out
+// and artifact create --output - and, of the names the kit derives, a
 // request's plan and result files, named by its id, which REQUEST_ID lets be nul, con, aux, prn, com0 to com9 or
 // lpt0 to lpt9. `[$]` is a dollar sign, not the end of the name. Exported for the ZIP reader's `checkEntryName`, whose
 // set of its own lacked CONIN$ and CONOUT$ (round 3's finding 1 said to mirror the set there; ADR-0197, amended).
@@ -1421,8 +1421,8 @@ const holdsNameTooLongForWindows = (where) => path.win32.normalize(String(where)
 
 // The same for a character Windows refuses in a name - < > " | ? * or a control character: it answers such a name with
 // the same ENOENT, from open, rename and a recursive mkdir, and no such name can exist there either. So `export-warc
-// --out <folder>/a?b.warc.gz` still reached the top as a Node stack and exit 1, `researcher-release fi-validate
-// --report a?b.json` lost its verdict line to one, and new-project into a folder `p?q` blamed a link; cmd and Windows
+// --out <folder>/a?b.warc.gz` still reached the top as a Node stack and exit 1, and new-project into a folder `p?q`
+// blamed a link; cmd and Windows
 // PowerShell 5.1 hand `--out "E:\my exports\"` on as a name ending in a double quote (the phase-2 review of the tests
 // and harness, round 2, 2026-11-13, finding 2; ADR-0267). The long-path and device prefixes are no name - their `?`
 // and `.` are the prefix's - and a colon is left out: past the drive it names a stream, and Windows answers it EINVAL.
@@ -1641,8 +1641,8 @@ export function sha256File(p) {
  * break-test). Depth is a property of the input; it must not be able to end the run.
  *
  * The rendering is byte-for-byte what the recursive form produced, corners included,
- * because every hash in the ledger and in the conformance vectors depends on that
- * staying true. The corners are: keys sorted at every depth; an object key whose value is
+ * because every hash in the ledger depends on that staying true. The corners are: keys
+ * sorted at every depth; an object key whose value is
  * `undefined` dropped; and a member `JSON.stringify` cannot encode rendered as an empty
  * string inside an ARRAY but as the four letters "undefined" inside an OBJECT - which is
  * what `join(',')` and a template literal respectively did, and which a rewrite has to

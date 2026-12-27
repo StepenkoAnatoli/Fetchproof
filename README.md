@@ -172,7 +172,7 @@ bound or more, and names the value to set (ADR-0220).
 |---|---|---|
 | Node 22.22.1+ or 24.13.1+ | everything | Node 22, 24 and 26 are each tested on every commit; 22.13.0 to 22.22.0 and 24.0.0 to 24.13.0 decode windows-1252 pages as Latin-1 (ADR-0159), and `doctor` says so. On Node 16 to 20.11 every command stops and names the one it needs |
 | Git | everything | projects are git repositories; the commit gate is a git hook |
-| Python 3.11+ | the test suite only | the cross-language conformance runners; without it the suite blocks rather than passing |
+| Python 3.11+ | the test suite only | three tests read the kit's packages with Python's own ZIP reader; without it the suite blocks rather than passing |
 | Firecrawl CLI 1.25.3 and a Firecrawl account | metered collection | `npm install -g firecrawl-cli@1.25.3`, then `firecrawl login`. Free tier: 1,000 credits a month, no card |
 | Claude Code v2.1.295+ | the edit-time gate on a fail-closed machine | there `install-hooks.mjs` registers the gate with `onFailure: "block"` and a 120 s timeout, a field the Claude Code hooks reference says needs v2.1.295 or later; what an older Claude Code does with it is unverified (ADR-0245) |
 | Chromium or Chrome | the `browser` transport | free; reads pages built by JavaScript |
@@ -814,7 +814,7 @@ Every command runs from inside the project folder. The main ones:
 | `install-hooks.mjs` | install the gates and declare the machine's role |
 | `selftest.mjs` | the whole suite, offline |
 
-The full table, including the release-evidence validators and the artifact format, is in
+The full table and the artifact format are in
 [`fetchproof/README.md`](fetchproof/README.md#every-command).
 
 **Reading a verdict.** `preflight` exits 0 on `PASS` and 1 on `FAIL`, with or without
@@ -827,16 +827,6 @@ build was established. A gate marker it cannot look at - a `research/` this user
 an I/O error - is not "none": preflight names the folder, the marker and the error on stderr,
 prints nothing on stdout, and exits 2, as audit, brief, export-warc, measure, prior and timeline
 do (ADR-0235).
-
-The release-evidence validators ([listed in the kit reference](fetchproof/README.md#what-is-built))
-map their status to an exit code, and exit 2 when they are called wrongly:
-
-| Status | Exit | Means |
-|---|---:|---|
-| `PASS` | 0 | the command's checked conditions passed |
-| `FAIL` / `REOPEN` | 1 | one or more checked conditions failed |
-| `INCOMPLETE` | 2 | could not be checked, which is not the same as wrong |
-| `BLOCKED` | 3 | refused to start |
 
 Other commands have codes of their own: `collect-remote`'s are under
 [Run the collector on GitHub](#run-the-collector-on-github), and `artifact`'s in the
@@ -904,7 +894,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 | `preflight` or `handoff` fails with `ledger-missing` | `research/raw/.fetches.jsonl` did not travel; zip and sync tools drop dotfiles | on the collector: `git add -f research/raw/.fetches.jsonl` and push |
 | the run stops with `credits ran out` and exits 2 | the account it names is empty; `doctor` shows Firecrawl's balance | top up, or add `--fallback` to finish on the free transports, and do the run that the stopped one names |
 | `research.mjs` or `decompose.mjs` exits 2 with "builder" | this machine is declared a builder | collect on the collector, or `install-hooks.mjs --role collector` |
-| tests print `UNSUP PYTHON-NOT-FOUND` and block | no Python 3.11+ | install it; a green suite without it would claim two languages agree while testing one |
+| tests print `UNSUP PYTHON-NOT-FOUND` and block | no Python 3.11+ | install it; a green suite without it would claim another ZIP reader agrees and ask none |
 | Windows: `git clone`, `checkout` or `add` fails with `Filename too long` | `MAX_PATH` (260): the clone's folder plus the repository's longest paths, under `docs/decisions/`, pass it | clone into a short folder, or `git clone -c core.longpaths=true ...`; in an existing clone, `git config core.longpaths true` |
 | the commit gate blocks with "is not staged with them" | in this repository, a declared code path changed without `docs/ARCHITECTURE.md` | update the map in the same commit |
 
@@ -922,7 +912,7 @@ one thing: the full offline suite runs on that platform in CI on every commit
 macOS is excluded on purpose
 ([ADR-0101](docs/adr/0101-macos-is-best-effort-and-has-no-ci-leg.md)): a CI leg nobody
 intends to fix teaches people to ignore red. Requirements: Node 22.22.1+ or 24.13.1+ and Git, with
-Python 3.11+ for the conformance runners in the test suite. Node 22.13.0 to 22.22.0 and 24.0.0 to
+Python 3.11+ for three tests of the suite. Node 22.13.0 to 22.22.0 and 24.0.0 to
 24.13.0 decode windows-1252 pages as Latin-1 (ADR-0159), and behind an HTTPS proxy the kit's own requests
 need Node 22.21+ or 24+; `doctor` says so when yours cannot do either.
 
@@ -938,9 +928,7 @@ fetchproof/              the kit: what install.mjs deploys
   template/              what new-project.mjs writes into a project
   recipes/               domain dimensions decompose.mjs adds with --recipe
   panel/                 the page panel.mjs serves
-  schemas/               JSON schemas: the portable artifact's and the release evidence's
-  conformance/           the cross-language test vectors
-  examples/              worked release-evidence packages, passing and failing
+  schemas/               the portable artifact's JSON schema
   test/                  the offline suite
   README.md              the reference: every command, the artifact format, the transports
   START_HERE.md          the operator page a deployed kit carries

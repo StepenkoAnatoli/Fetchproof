@@ -6,9 +6,8 @@
 // dashes and underscores are ignored, so `a-b` and `ab` compare EQUAL and their order falls
 // to whatever readdirSync gave - undefined. `audit --list` printed that order, so two machines
 // disagreed about one corpus. Identifiers - slugs, file names, ids, ISO dates - are compared
-// by UTF-16 code unit now: a total order, the same everywhere, and what the Python
-// conformance runners already use (`sorted(key=utf-16-be)`) and `canonicalJson` already
-// hashes by.
+// by UTF-16 code unit now: a total order, the same everywhere, and what `canonicalJson`
+// already hashes by.
 
 import { test, describe, assert, fs, path, KIT_ROOT } from './harness.mjs';
 import { compareText } from '../lib/core.mjs';
