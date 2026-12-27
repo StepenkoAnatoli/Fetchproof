@@ -3,13 +3,18 @@
 
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { test, describe, assert, tempDir, fs, path, os, KIT_ROOT, requireGit } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, os, KIT_ROOT, requireCapability, requireGit, requireSymlink } from './harness.mjs';
+import * as coreLib from '../lib/core.mjs';
 import { writeText, readText, homeDir } from '../lib/core.mjs';
 import {
   readMachineConfig, loadConfig, saveConfig, posture, machineRole, collectionPolicy, readInstallState, configPath,
-  collectionRefusal, evidencePolicy, runtimePaths, skillLocations, retiredEnvNotes,
+  collectionRefusal, evidencePolicy, runtimePaths, skillLocations, retiredEnvNotes, localHooksPathOverride,
   RUNTIME_ANCHORS, RETIRED_ENV_VARS, RETIRED_CONFIG_KEYS, DEFAULTS, ROLES,
 } from '../lib/machine.mjs';
+// Read off the namespace, so a helper the module lacks fails its own test, not the file.
+import * as machineLib from '../lib/machine.mjs';
+import { gateHealth } from '../lib/doctor.mjs';
+import { installCommitGate } from '../lib/installer.mjs';
 
 describe('machine');
 
@@ -22,6 +27,31 @@ test('install state refuses JSON that is not an object', () => {
   }
 });
 
+// Round 5 of the phase-2 review of the locks (2026-11-13), F1: the installer's reading (`strict`) answered "no state"
+// for a state that does not parse, and the installer wrote it back without what it recorded. It refuses one now,
+// INSTALL_STATE_UNPARSED, naming the file - an empty one too - and reads no file as none (ADR-0252, amended
+// 2026-11-13). Doctor's reading, above, is unchanged.
+test('the installer\'s reading of the install state refuses one that does not parse to an object, and reads none as none', () => {
+  const file = path.join(tempDir('fp-state-strict-'), 'install.json');
+  const env = { FETCHPROOF_INSTALL_STATE: file };
+  assert.equal(readInstallState(env, { strict: true }), null, 'no file');
+  for (const [text, problem] of [
+    ['', /does not parse \(/], ['{"previousHooksPath":"/opt/myhooks","kitHo', /does not parse \(/],
+    ['null', /is JSON null, not an object\./], ['[]', /is a JSON array, not an object\./], ['42', /is a JSON number, not an object\./],
+  ]) {
+    writeText(file, text);
+    let refusal = null;
+    try { readInstallState(env, { strict: true }); } catch (err) { refusal = err; }
+    assert.equal(refusal?.code, 'INSTALL_STATE_UNPARSED', `${JSON.stringify(text)}: ${refusal?.message ?? 'read as no state'}`);
+    assert.equal(refusal.file, path.resolve(file));
+    assert.match(refusal.message, problem, text);
+    assert.match(refusal.message, /install\.json .*It is the installer's record/, text);
+    assert.equal(readText(file), text, 'the state was written');
+  }
+  writeText(file, '{"kitHome":"/k"}');
+  assert.equal(readInstallState(env, { strict: true }).kitHome, '/k');
+});
+
 test('install state keeps typed paths, arrays and skill hashes without changing the file', () => {
   const file = path.join(tempDir('fp-state-fields-'), 'install.json');
   const env = { FETCHPROOF_INSTALL_STATE: file };
@@ -32,7 +62,7 @@ test('install state keeps typed paths, arrays and skill hashes without changing 
     for (const key of paths) assert.equal(state[key], undefined, `${key}: ${JSON.stringify(value)}`);
   }
   const raw = { ...Object.fromEntries(paths.map((key) => [key, '/valid/path'])), skills: ['/a', 42, '', '/b'],
-    boundSet: ['/c', false, null], skillSetHashes: { '/a': 'hash', '/b': 42 }, at: 'saved-time' };
+    boundSet: ['/c', false, null], skillSetHashes: { '/a': 'hash', '/b': 42 }, installedInto: { settings: ['/s', 7], skillRoots: '/r' }, at: 'saved-time' };
   writeText(file, JSON.stringify(raw));
   const before = readText(file);
   const state = readInstallState(env);
@@ -40,6 +70,7 @@ test('install state keeps typed paths, arrays and skill hashes without changing 
   assert.deepEqual(state.skills, ['/a', '/b']);
   assert.deepEqual(state.boundSet, ['/c']);
   assert.deepEqual(state.skillSetHashes, { '/a': 'hash' });
+  assert.deepEqual(state.installedInto, { settings: ['/s'], skillRoots: [] });
   assert.equal(state.at, 'saved-time');
   assert.equal(readText(file), before);
 });
@@ -100,7 +131,6 @@ test('unreadable with nothing to hold makes the ROLE unknown, and unknown does n
   const policy = collectionPolicy(env);
   assert.equal(policy.mayCollect, false);
   assert.match(policy.reason, /cannot be established/);
-  assert.match(policy.remedy, /--role collector\|builder/);
 });
 
 test('a role the kit does not know is unknown too - a misspelling is not a default', () => {
@@ -202,10 +232,19 @@ test('an ill-typed posture key resolves to its restrictive state, and is named',
   assert.deepEqual(readMachineConfig(envWith(null).env).illTypedKeys, [], 'an absent config names nothing');
 
   // A retired key is still read as before (ADR-0075 lineage): a valid claudeGate is honoured
-  // and reported retired; an ill-typed one is dropped and reported retired, not ill-typed.
+  // and reported retired; an ill-typed one was dropped and reported retired, not ill-typed.
+  // It is now both: `"hard_block"` under the retired key had read as `ask`, with nothing named, and a save made that the
+  // file's (Fable's review, 2026-12-24, F-86; ADR-0121, amended).
   const retiredValid = readMachineConfig(envWith(JSON.stringify({ claudeGate: 'hard-block' })).env);
   assert.equal(retiredValid.settings.editGate.mode, 'hard-block');
   assert.deepEqual([retiredValid.retiredKeys, retiredValid.illTypedKeys], [['claudeGate'], []]);
+  for (const claudeGate of ['hard_block', null, 1]) {
+    const { env, file } = envWith(JSON.stringify({ claudeGate }));
+    const retiredTypo = readMachineConfig(env);
+    assert.deepEqual([retiredTypo.settings.editGate.mode, retiredTypo.retiredKeys, retiredTypo.illTypedKeys], ['hard-block', ['claudeGate'], ['editGate.mode']], JSON.stringify(claudeGate));
+    saveConfig({ role: 'builder' }, env);
+    assert.deepEqual(JSON.parse(readText(file)), { role: 'builder', editGate: { mode: 'hard-block' } }, 'a save relaxed the gate');
+  }
   // The snapshot path shapes the same way: a held config with an ill-typed key is closed too.
   const held = readMachineConfig(envWith('{"failOpen": fal', { snapshot: '{"failOpen": "false"}' }).env);
   assert.equal(held.settings.failOpen, false);
@@ -228,6 +267,7 @@ test('a non-posture key present with the wrong type keeps its default, and is na
     [{ maxAgeDays: '90' }, 'maxAgeDays', (s) => assert.equal(s.maxAgeDays, DEFAULTS.maxAgeDays)],
     [{ editGate: { settingsPath: 42 } }, 'editGate.settingsPath', (s) => assert.equal(s.editGate.settingsPath, DEFAULTS.editGate.settingsPath)],
     [{ skillRoots: ['/ok', 42] }, 'skillRoots', (s) => assert.deepEqual(s.skillRoots, ['/ok'])],
+    [{ editGate: { approve: 'true' } }, 'editGate.approve', (s) => assert.equal(s.editGate.approve, false)],
   ];
   for (const [config, key, check] of cases) {
     const read = readMachineConfig(envWith(JSON.stringify(config)).env);
@@ -238,9 +278,9 @@ test('a non-posture key present with the wrong type keeps its default, and is na
   // Well-typed values, and the empty settingsPath the installer itself writes, name nothing.
   const fine = readMachineConfig(envWith(JSON.stringify({
     skillRoots: ['/one'], transport: 'http-keyless', searchTransport: '', serpapiKey: 'k', searxngUrl: '',
-    browserPath: '', projectSkillDir: '.agent/skills', maxAgeDays: 30, editGate: { mode: 'ask', settingsPath: '' },
+    browserPath: '', projectSkillDir: '.agent/skills', maxAgeDays: 30, editGate: { mode: 'ask', settingsPath: '', approve: true },
   })).env);
-  assert.deepEqual(fine.illTypedKeys, []);
+  assert.deepEqual([fine.illTypedKeys, fine.settings.editGate.approve], [[], true]);
 });
 
 test('a config that parses to something other than an object is unreadable, not an empty config (#310)', () => {
@@ -320,6 +360,80 @@ test('a relative FETCHPROOF_CONFIG names the same file from every folder of a re
   }
 });
 
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 3: git was asked for the top level with the names
+// its shell sets, so from a shell set up for a dotfiles repository, whose work tree is the folder above, a relative value was
+// looked for there: a declared builder, fail-closed, was read as a collector, and its panel collected. The names of another
+// repository are left out of the question. Those of the project's own store, which only its shell names, are not: without
+// them its config was looked for at the top of a repository around it, or in the folder asked from (ADR-0296, amended
+// 2026-12-24).
+test("a relative FETCHPROOF_CONFIG is read in the project's own repository, whichever one the shell names", () => {
+  requireGit('a repository top level');
+  const base = fs.realpathSync.native(tempDir('fp-relative-config-shell-'));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(base, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (args, cwd, more = {}) => {
+    const r = spawnSync('git', ['-c', 'init.templateDir=', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, env: { ...env, ...more }, encoding: 'utf8', windowsHide: true });
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+  };
+  const project = (...at) => {
+    const dir = path.join(base, ...at);
+    writeText(path.join(dir, 'fp.json'), '{"role":"builder"}');
+    writeText(path.join(dir, 'docs', 'a.txt'), 'a\n');
+    return dir;
+  };
+  /** A repository whose store is kept apart from its work tree `tree`, which holds `file`, as the names a shell gives it by. */
+  const apart = (name, tree, file) => {
+    const names = { GIT_DIR: path.join(base, name), GIT_WORK_TREE: tree };
+    fs.mkdirSync(names.GIT_DIR);
+    run(['init', '-q', '--bare'], names.GIT_DIR);
+    run(['add', file], tree, names);
+    run(['commit', '-q', '-m', 'one'], tree, names);
+    return names;
+  };
+  const own = project('home', 'project');
+  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) run(args, own);
+  const plain = project('home', 'plain');
+  writeText(path.join(base, 'home', '.profile'), 'x\n');
+  const dotfiles = apart('dotfiles.git', path.join(base, 'home'), '.profile');
+  const kept = project('around', 'kept');
+  run(['init', '-q'], path.join(base, 'around'));
+  const store = apart('kept.git', kept, 'docs/a.txt');
+  // A second store laid over a project whose repository tracks it, below that one's top: it is the nearer, and not the project's
+  // (round 9, 2026-12-24, finding 9).
+  const below = project('mono', 'app');
+  writeText(path.join(base, 'mono', 'fp.json'), '{"role":"builder"}');
+  writeText(path.join(below, 'research', 'DISCOVERY.md'), '# A contract\n');
+  for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', 'one']]) run(args, path.join(base, 'mono'));
+  const second = apart('second.git', below, 'docs/a.txt');
+  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => { process.stdout.write(m.configPath({ FETCHPROOF_CONFIG: 'fp.json' })); });`;
+  for (const [shell, names, cwd, dir] of [
+    ['a dotfiles shell', dotfiles, own, own],
+    ['a dotfiles shell, one folder down', dotfiles, path.join(own, 'docs'), own],
+    ["another repository's GIT_DIR alone, one folder down", { GIT_DIR: dotfiles.GIT_DIR }, path.join(own, 'docs'), own],
+    ['a dotfiles shell, for a project in no repository', dotfiles, plain, plain],
+    ["the shell that names the project's own store, in a repository around it", store, kept, kept],
+    ['the same shell, one folder down', store, path.join(kept, 'docs'), kept],
+    ['one that names it by GIT_DIR alone', { GIT_DIR: store.GIT_DIR }, kept, kept],
+    ['one that names it by a relative path', { ...store, GIT_DIR: path.relative(kept, store.GIT_DIR) }, kept, kept],
+    ["the shell of a second store over the project's folder", second, below, path.join(base, 'mono')],
+    ['the same shell, one folder down', second, path.join(below, 'docs'), path.join(base, 'mono')],
+  ]) {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', cwd, windowsHide: true, env: { ...env, ...names } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout, path.join(dir, 'fp.json'), shell);
+  }
+  // Nor does it need a commit yet where its work tree is this very folder: the hooks folder it is given displaces the gate.
+  const fresh = { GIT_DIR: path.join(base, 'fresh.git'), GIT_WORK_TREE: plain };
+  fs.mkdirSync(fresh.GIT_DIR);
+  run(['init', '-q', '--bare'], fresh.GIT_DIR);
+  run(['config', 'core.hooksPath', '.husky'], plain, fresh);
+  assert.equal(localHooksPathOverride(plain, { env: { ...env, ...fresh } }), '.husky');
+  // Another repository's displaces nothing here: one whose work tree is the folder above, or that a GIT_DIR alone names.
+  run(['config', 'core.hooksPath', '.dotfiles-hooks'], path.join(base, 'home'), dotfiles);
+  for (const [dir, names] of [[plain, dotfiles], [own, dotfiles], [own, { GIT_DIR: dotfiles.GIT_DIR }]]) {
+    assert.equal(localHooksPathOverride(dir, { env: { ...env, ...names } }), null, `${path.basename(dir)}, by ${Object.keys(names).join(' and ')}`);
+  }
+}, { periods: 2 });
+
 // The retired flat `"claudeGate": "hard-block"`, renamed by hand to `"editGate": "hard-block"`,
 // has no mode to read; it resolved to `ask` with nothing named (ADR-0121, ADR-0180).
 test('an editGate that is not an object is the mode ill-typed: hard-block, and named', () => {
@@ -331,6 +445,16 @@ test('an editGate that is not an object is the mode ill-typed: hard-block, and n
   }
   const withRetired = readMachineConfig(envWith(JSON.stringify({ editGate: 'off', claudeGate: 'off' })).env);
   assert.deepEqual([withRetired.settings.editGate.mode, withRetired.retiredKeys], ['hard-block', ['claudeGate']]);
+  // And a save of another key of it keeps that mode: `--approve on` wrote `{ approve: true }`, and the gate asked (ADR-0298).
+  for (const config of [{ editGate: 'hard-block' }, { editGate: null }, { editGate: 'off', claudeGate: 'off' }]) {
+    const { env } = envWith(JSON.stringify(config));
+    saveConfig({ role: 'builder' }, env);
+    assert.equal(readMachineConfig(env).settings.editGate.mode, 'hard-block', JSON.stringify(config));
+    saveConfig({ editGate: { approve: true } }, env);
+    assert.deepEqual(readMachineConfig(env).settings.editGate, { mode: 'hard-block', approve: true, settingsPath: '' }, JSON.stringify(config));
+    saveConfig({ editGate: { mode: 'ask' } }, env);
+    assert.equal(readMachineConfig(env).settings.editGate.mode, 'ask', 'a save that names the mode sets it');
+  }
   assert.equal(readMachineConfig(envWith(JSON.stringify({ editGate: { mode: 'off' } })).env).settings.editGate.mode, 'off');
 });
 
@@ -365,6 +489,26 @@ test('a read whose config was replaced under it does not overwrite the newer sna
   assert.equal(JSON.parse(readText(`${file}.last-good`)).role, 'builder', 'the stale read replaced the newer snapshot');
   writeText(file, '{"role":"builder"');
   assert.equal(machineRole(env), 'builder', 'a config that later breaks is held to the role the operator saved');
+});
+
+// Independent audit 2026-11-04, FP-002 (A-2): deriving a package's state read the machine config and
+// wrote its last-good snapshot, a write as a side effect of a read. A read that only judges asks for
+// none (ADR-0221); it still holds a snapshot already there, and every other read still refreshes it (#370).
+test('a read that asks not to refresh the last-good snapshot reads the config and writes nothing', () => {
+  const { env, file } = envWith(JSON.stringify({ evidencePolicy: 'strict', role: 'builder' }));
+  const read = readMachineConfig(env, { refreshLastGood: false });
+  assert.equal(read.state, 'readable');
+  assert.equal(read.settings.evidencePolicy, 'strict');
+  assert.equal(loadConfig(env, { refreshLastGood: false }).role, 'builder');
+  assert.equal(fs.existsSync(`${file}.last-good`), false, 'a read that only judges wrote the snapshot');
+
+  writeText(`${file}.last-good`, JSON.stringify({ evidencePolicy: 'strict' }));
+  writeText(file, '{"evidencePolicy": "plur');
+  assert.equal(readMachineConfig(env, { refreshLastGood: false }).settings.evidencePolicy, 'strict', 'a broken config is still held to its snapshot');
+
+  writeText(file, JSON.stringify({ evidencePolicy: 'pluralist' }));
+  readMachineConfig(env);
+  assert.equal(JSON.parse(readText(`${file}.last-good`)).evidencePolicy, 'pluralist', 'an ordinary read no longer refreshes the snapshot');
 });
 
 test('posture carries where its answer came from, so no consumer has to guess', () => {
@@ -404,30 +548,158 @@ test('an unrelated config save preserves the role the operator actually typed', 
   assert.equal(JSON.parse(readText(file)).role, 'collector');
 });
 
-test('a broken config without a usable snapshot refuses an unrelated save and permits a role repair', () => {
-  for (const snapshot of [null, '[]', 'null']) {
-    const original = '{"role":"bui';
-    const { env, file } = envWith(original, { snapshot });
-    assert.throws(() => saveConfig({ failOpen: true }, env), /does not parse.*--role/);
-    assert.equal(readText(file), original, 'a refusal must keep the operator\'s only copy');
-    if (snapshot === null) assert.equal(fs.existsSync(`${file}.last-good`), false);
-    else assert.equal(readText(`${file}.last-good`), snapshot);
-    saveConfig({ role: 'collector' }, env);
-    assert.equal(JSON.parse(readText(file)).role, 'collector');
-    assert.notEqual(JSON.parse(readText(file)).failOpen, false, 'no fallback-closed setting is persisted');
+// Fable's review (2026-12-24), F-16: a save over a config that did not parse was written from the last-good snapshot, or with none
+// `--role` alone - the remedy the refusals printed. One trailing comma, and a builder that was strict and fail-closed was a
+// fail-open collector, its file's own text gone and nothing said. No save writes over what it could not read: whatever is saved and
+// whatever the snapshot holds, the config is refused by the place of its fault and nothing is written (ADR-0303).
+test('a save refuses a config that does not parse or is no object, and writes nothing', () => {
+  const strict = '{\n  "role": "builder",\n  "failOpen": false,\n}\n';
+  for (const [text, problem] of [[strict, 'does not parse (at line 4, column 1)'], ['', 'does not parse (at line 1, column 1)'], ['[1,2]', 'is a JSON array, not an object'],
+    ['"x"', 'is a JSON string, not an object'], ['null', 'is JSON null, not an object']]) {
+    for (const snapshot of [null, '{"role":"builder"}', '[]']) {
+      for (const patch of [{ role: 'collector' }, { failOpen: true }, { serpapiKey: 'unit-test-key' }]) {
+        const { env, file } = envWith(text, { snapshot });
+        for (const dryRun of [true, false]) {
+          let refusal = null;
+          try { saveConfig(patch, env, { dryRun }); } catch (err) { refusal = err; }
+          const label = `${JSON.stringify(text)}, snapshot ${snapshot}, ${JSON.stringify(patch)}, dry run ${dryRun}`;
+          assert.equal(refusal?.code, 'CONFIG-UNREADABLE', `${label}: ${refusal?.message ?? `saved ${readText(file)}`}`);
+          assert.ok(refusal.message.startsWith(`the machine config ${file} ${problem}, `), `${label}: ${refusal.message}`);
+          assert.match(refusal.message, snapshot === null ? /repair it, then run again\.$/ : /; fetchproof\.config\.json\.last-good beside it holds the last one that parsed\.$/, label);
+          assert.doesNotMatch(refusal.message, /--role|delete|move/, label);
+          assert.deepEqual([readText(file), readText(`${file}.last-good`)], [text, snapshot], label);
+        }
+      }
+    }
   }
 });
 
-test('saving from a last-good snapshot retains its raw role and posture values', () => {
-  const { env, file } = envWith('{"role":"bui', {
-    snapshot: '{"role":"Builder","failOpen":"false","editGate":{"mode":"HARD-BLOCK"}}',
-  });
-  saveConfig({ serpapiKey: 'unit-test-key' }, env);
-  const written = JSON.parse(readText(file));
-  assert.equal(written.role, 'Builder');
-  assert.equal(written.failOpen, 'false');
-  assert.equal(written.editGate.mode, 'HARD-BLOCK');
-  assert.equal(written.serpapiKey, 'unit-test-key');
+// Fable's review (2026-12-24), F-26 and F-72: a config of 0600 had a snapshot every account could read, key and all, from the first
+// command that read it, and a key saved where no config was went into two such files, each through a scratch as open. What the kit
+// makes is the user's alone, the snapshot is never more open than the config, and a mode the operator gave the config stays
+// (ADR-0303). The modes are read on POSIX; Windows' folder decides who reads there, and the scratch is asked for the same mode.
+test('a config, its snapshot and their scratch are for the user alone where the kit makes them, and the snapshot is never more open than the config', () => {
+  const posix = process.platform !== 'win32';
+  const read = (env) => readMachineConfig(env);
+  const save = (env) => saveConfig({ serpapiKey: 'unit-test-key' }, env);
+  const text = '{"role":"collector"}';
+  for (const [config, snapshot, act, after] of [
+    [null, null, save, [0o600, 0o600]], [0o600, null, read, [0o600, 0o600]], [0o600, null, save, [0o600, 0o600]], [0o644, null, read, [0o644, 0o600]],
+    [0o600, 0o644, read, [0o600, 0o600]], [0o600, 0o644, save, [0o600, 0o600]], [0o640, 0o644, read, [0o640, 0o640]], [0o640, 0o640, read, [0o640, 0o640]], [0o644, 0o600, read, [0o644, 0o600]],
+  ]) {
+    const { env, file } = envWith(config === null ? null : text, { snapshot: snapshot === null ? null : text });
+    if (config !== null) fs.chmodSync(file, config);
+    if (snapshot !== null) fs.chmodSync(`${file}.last-good`, snapshot);
+    const scratches = [];
+    const real = fs.writeFileSync;
+    fs.writeFileSync = (at, data, options) => { real(at, data, options); scratches.push(posix ? fs.statSync(at).mode & 0o777 : options.mode); };
+    try { act(env); } finally { fs.writeFileSync = real; }
+    const label = `config ${config?.toString(8)}, snapshot ${snapshot?.toString(8)}, a ${act.name}`;
+    if (posix) assert.deepEqual([file, `${file}.last-good`].map((at) => fs.statSync(at).mode & 0o777), after, label);
+    if (posix || config === null) assert.ok(scratches.every((mode) => after.some((last) => (mode & ~last) === 0)) && (act === read || scratches.length === 2), `${label}: the scratches had ${scratches.map((mode) => mode?.toString(8) ?? "no mode")}`);
+  }
+});
+
+// The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 6: a save made the config anew, in the account's own
+// group, and kept the mode, so of a config its operator had given to another group the account's own could read the key. The group stays;
+// where this account may not give it, the group's rights fall to what everyone has; and the scratch is its writer's alone until it has the
+// group (ADR-0303, amended). The group is a stand-in: an account in one group alone can make no other. On Windows a mode names no group, and
+// none is asked for.
+test('a save keeps the config\'s group, or takes from the group the rights it had', () => {
+  for (const [may, mode, after] of [[true, 0o640, 0o640], [false, 0o640, 0o600], [false, 0o664, 0o644], [false, 0o600, 0o600]]) {
+    const { env, file } = envWith('{"role":"collector"}');
+    fs.chmodSync(file, mode);
+    const { statSync, chownSync, writeFileSync } = fs;
+    const [theirs, given, made] = [statSync(file).gid + 1, [], []];
+    fs.statSync = (at, ...rest) => { const stat = statSync(at, ...rest); if (stat && fs.realpathSync(at) === fs.realpathSync(file)) stat.gid = theirs; return stat; };
+    fs.chownSync = (at, uid, gid) => { if (!may) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); given.push([uid, gid]); };
+    fs.writeFileSync = (at, ...rest) => { writeFileSync(at, ...rest); made.push(statSync(at).mode & 0o077); };
+    try { saveConfig({ serpapiKey: 'unit-test-key' }, env); } finally { Object.assign(fs, { statSync, chownSync, writeFileSync }); }
+    if (process.platform === 'win32') {
+      assert.deepEqual([given, JSON.parse(readText(file)).serpapiKey], [[], 'unit-test-key']);
+      continue;
+    }
+    assert.equal(statSync(file).mode & 0o777, after, `${mode.toString(8)}, ${may ? 'given' : 'not given'}`);
+    assert.deepEqual([given, made], [may ? [[-1, theirs], [-1, theirs]] : [], [0, 0]], `${mode.toString(8)}: the group asked for, for the config and its snapshot, and what others had of each scratch`);
+  }
+});
+
+// Fable's review (2026-12-24), F-80: JSON.parse's words quote about ten characters each side of a fault. In the machine config that was
+// the start of a key typed without its quotes, printed by doctor and by every refusal to collect, and no redaction knows a key of a
+// file that does not parse. Such a file is named by the place of its fault, as an editor counts it, and none of its text (ADR-0303).
+test('a machine file that does not parse is named by the place of its fault, and none of its text is repeated', () => {
+  const secret = ['un', 'quoted', 'value', '0123456789'].join('');
+  for (const value of [secret, `'${secret}'`, `"${secret}`]) {
+    const { env, file } = envWith(`{\n  "role": "collector",\n  "serpapiKey": ${value}\n}\n`);
+    const at = value.startsWith('"') ? `at line 3, column ${17 + value.length}` : 'at line 3, column 17';
+    const found = readMachineConfig(env);
+    assert.equal(found.problem, `does not parse (${at})`);
+    const state = { ...env, FETCHPROOF_INSTALL_STATE: file };
+    const said = [found.error, collectionRefusal(collectionPolicy(env))];
+    for (const act of [() => saveConfig({ role: 'builder' }, env), () => readInstallState(state, { strict: true })]) { try { act(); said.push(null); } catch (err) { said.push(err.message); } }
+    for (const words of said) assert.ok(words?.includes(at) && !words.includes(secret.slice(0, 3)), `${value.slice(0, 4)}: ${words}`);
+  }
+  // The place itself, and JSON.parse's own where it gives one.
+  const { jsonFault } = coreLib;
+  for (const [text, line, column] of [['', 1, 1], ['{"a":1,}', 1, 8], ['{\n  "a": 1,\n}', 3, 1], ['{\r\n"a": b\r\n}', 2, 6], ['[1,\r2,\rx]', 3, 1], ['\uFEFF{"a":tru}', 1, 6], ['{"a":1} x', 1, 9], ['[1,2', 1, 5],
+    ['{"a" 1}', 1, 6], ['{1:2}', 1, 2], ['["a\nb"]', 1, 4], ['["\\x"]', 1, 3], ['[01]', 1, 3], [`${'['.repeat(100_000)}`, 1, 100_001]]) {
+    assert.equal(jsonFault(text), `at line ${line}, column ${column}`, JSON.stringify(text.slice(0, 20)));
+  }
+});
+
+// The same review, findings 3, 9, 17 and 27. A save over a link whose folder is away laid a new config over the link: a strict, fail-closed
+// builder was a fail-open collector, its snapshot with it. One over a config saved in a Windows code page lost its letters, one saved as
+// UTF-16 was said not to parse where an editor shows sound JSON, and one this account may not write was found out by the run alone. Each is
+// refused before anything is written, by the preview too; a link to a file that is only not made yet is written through (ADR-0303, amended).
+const strictBuilder = '{"role":"builder","failOpen":false,"note":"caf\u00e9"}';
+const refusedSave = (env, words, unchanged) => {
+  const before = unchanged();
+  for (const dryRun of [true, false]) {
+    let refusal = null;
+    try { saveConfig({ editGate: { mode: 'ask' } }, env, { dryRun }); } catch (err) { refusal = err; }
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `dry run ${dryRun}: ${refusal?.message ?? 'saved'}`);
+    assert.match(refusal.message, words, `dry run ${dryRun}`);
+    assert.deepEqual(unchanged(), before, `dry run ${dryRun}: a file was written`);
+  }
+};
+test('a config the kit could not write back whole is refused by a save, and is as it was', () => {
+  const utf8 = ', and the kit reads and writes UTF-8\\. Nothing was written to it; save it as UTF-8, then run again\\.$';
+  for (const [bytes, words, problem, shut] of [
+    [Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(strictBuilder, 'utf16le')]), ` is saved as UTF-16${utf8}`, 'is saved as UTF-16, where the kit reads UTF-8'],
+    [Buffer.from(strictBuilder, 'latin1'), ` is not UTF-8 text at line 1${utf8}`],
+    [Buffer.from(strictBuilder, 'utf8'), ' cannot be written \\((?:EPERM|EACCES)\\)\\. Nothing was written to it; let this account write it and its folder, then run again\\.$', undefined, 'the file'],
+    [Buffer.from(strictBuilder, 'utf8'), ' cannot be written \\(EACCES\\)\\. Nothing was written to it; let this account write it and its folder, then run again\\.$', undefined, 'its folder'],
+  ]) {
+    const { env, file } = envWith('{}', { snapshot: '{"role":"builder"}' });
+    fs.writeFileSync(file, bytes);
+    assert.equal(readMachineConfig(env, { refreshLastGood: false }).problem, problem);
+    if (shut === 'the file') fs.chmodSync(file, 0o444);
+    // No mode closes a folder on Windows, so a stand-in does on every platform.
+    const { accessSync } = fs;
+    if (shut === 'its folder') fs.accessSync = (at, ...rest) => { if (at === path.dirname(file)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return accessSync(at, ...rest); };
+    try {
+      let writable = shut !== 'the file';
+      if (!writable) try { fs.closeSync(fs.openSync(file, 'r+')); writable = true; } catch { /* as it should be */ }
+      requireCapability(writable === (shut !== 'the file'), 'READ-ONLY-WRITTEN', 'this account writes a read-only file (root on POSIX), so a config it may not write cannot be made');
+      refusedSave(env, new RegExp(words), () => [fs.readFileSync(file, 'latin1'), readText(`${file}.last-good`), fs.readdirSync(path.dirname(file)).length]);
+    } finally { fs.accessSync = accessSync; fs.chmodSync(file, 0o644); }
+  }
+  // The snapshot is best effort: one that may not be written stops no save.
+  const { env, file } = envWith('{"role":"collector"}', { snapshot: '{"role":"collector"}' });
+  fs.chmodSync(`${file}.last-good`, 0o444);
+  try { saveConfig({ role: 'builder' }, env); } finally { fs.chmodSync(`${file}.last-good`, 0o644); }
+  assert.equal(JSON.parse(readText(file)).role, 'builder');
+});
+
+test('a save over a link to a config that is away is refused, and one to a config not made yet is written through', () => {
+  const { env, file } = envWith(null, { snapshot: strictBuilder });
+  const there = path.join(path.dirname(file), 'dotfiles', 'fp.json');
+  requireSymlink(there, file, 'a machine config that is a link');
+  refusedSave(env, /fetchproof\.config\.json is a link to .*fp\.json, whose folder is not there\. Nothing was written to it; bring that folder back, or point the link at the file, then run again\.$/,
+    () => [fs.lstatSync(file).isSymbolicLink(), fs.readdirSync(path.dirname(file)).sort(), readText(`${file}.last-good`)]);
+  fs.mkdirSync(path.dirname(there));
+  saveConfig({ role: 'builder' }, env);
+  assert.deepEqual([fs.lstatSync(file).isSymbolicLink(), JSON.parse(readText(there)).role], [true, 'builder']);
 });
 
 test('install-hooks names an unreadable config save refusal without replacing it', () => {
@@ -442,10 +714,133 @@ test('install-hooks names an unreadable config save refusal without replacing it
     env: isolated, encoding: 'utf8', timeout: 60_000, windowsHide: true,
   });
   assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
-  assert.match(run.stderr, /does not parse.*--role/);
+  assert.match(run.stderr, /does not parse \(at line 1, column 13\), .* Nothing was saved: repair it, then run again\./);
   assert.doesNotMatch(run.stderr, /\n\s+at /);
   assert.equal(readText(file), original);
   assert.equal(fs.existsSync(isolated.FETCHPROOF_INSTALL_STATE), false);
+  // What needs no save works over it, as before: the help, and the uninstall.
+  for (const args of [['--help'], ['--uninstall', '--dry-run'], ['--uninstall']]) {
+    const other = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), ...args], {
+      env: { ...isolated, FETCHPROOF_EDIT_GATE_SETTINGS: path.join(path.dirname(file), 'settings.json') }, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    assert.equal(other.status, 0, `${args.join(' ')}: ${other.stdout}${other.stderr}`);
+    assert.equal(readText(file), original, args.join(' '));
+  }
+});
+
+// Found sweeping ADR-0252's class again (2026-11-10): saveConfig read the config with `readText`, and a reading another
+// program refused for a moment was the empty text, which does not parse. The save was then written from the last-good
+// snapshot - a setting the operator wrote by hand since a reader last refreshed it, lost - and with no snapshot to hold,
+// `--role`, the remedy CONFIG-UNREADABLE gave, wrote the role alone over every other setting. A config that is there and
+// cannot be read is now refused, FILE_UNREADABLE, with nothing written (ADR-0252, amended), and install-hooks names it,
+// exit 2. On the code before, each case below was written.
+test('a config another program will not let a save read is not saved from the snapshot or as the role alone: the save refuses it, install-hooks names it', () => {
+  const refusing = (files, fn) => {
+    const held = new Set(files.map((f) => path.resolve(f)));
+    const real = fs.readFileSync;
+    fs.readFileSync = function (p, ...rest) {
+      if (typeof p === 'string' && held.has(path.resolve(p))) throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      return real.call(this, p, ...rest);
+    };
+    try { fn(); return null; } catch (err) { return err; } finally { fs.readFileSync = real; }
+  };
+  const handEdited = '{"role":"collector","failOpen":false,"browserPath":"/opt/chrome/chrome"}';
+  for (const [label, contents, snapshot, patch] of [
+    // A hand edit no reader has seen yet: the snapshot is the config before it.
+    ['the config refused, its snapshot older', handEdited, '{"role":"collector"}', { evidencePolicy: 'strict' }],
+    ['the config refused, no snapshot, --role', handEdited, null, { role: 'builder' }],
+  ]) {
+    const { env, file } = envWith(contents, { snapshot });
+    const err = refusing([file], () => saveConfig(patch, env));
+    assert.equal(err?.code, 'FILE_UNREADABLE', `${label}: ${err ? err.message : `saved ${readText(file)}`}`);
+    assert.match(err.message, /cannot be read \(EBUSY\) - another program may be holding it/, label);
+    assert.equal(readText(file), contents, `${label}: the config was written`);
+    assert.equal(readText(`${file}.last-good`), snapshot, `${label}: the snapshot was written`);
+  }
+
+  // install-hooks --role with the config held: named, exit 2, no stack, nothing written.
+  const { env, file } = envWith(handEdited);
+  const preload = path.join(tempDir('fp-config-refused-'), 'refuse.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    'const held = path.resolve(process.env.FP_REFUSED_READ);',
+    'const real = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return real.call(this, p, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const isolated = {
+    ...env, FETCHPROOF_HOME: KIT_ROOT, FP_REFUSED_READ: file,
+    FETCHPROOF_INSTALL_STATE: path.join(path.dirname(file), 'install.json'),
+    GIT_CONFIG_GLOBAL: path.join(path.dirname(file), 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  };
+  const run = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--role', 'builder', '--git-only'], {
+    env: isolated, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+  assert.equal(run.status, 2, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /cannot be read \(EBUSY\) - another program may be holding it/);
+  assert.doesNotMatch(run.stderr, /\n\s+at /);
+  assert.equal(readText(file), handEdited);
+  assert.equal(fs.existsSync(isolated.FETCHPROOF_INSTALL_STATE), false);
+});
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), F3: install-hooks saved --mode after it had written the
+// settings file, so a config another program would not let the save read refused the run halfway - the commit gate
+// installed, the settings file rewritten for the new mode, the config keeping the old one - under "Nothing was written
+// to it". The role, the posture and the mode are saved in one save before anything else is written, and the dry run
+// asks what that save would (`saveConfig`'s `dryRun`): refused, nothing is written, by the preview either (ADR-0252,
+// amended 2026-11-13). On the code before, the run installed the gate and wrote the settings file, and the preview
+// said it would.
+test('install-hooks --mode over a config another program will not let it read writes nothing, and its dry run refuses as the run does', () => {
+  const original = '{"role":"collector","failOpen":false,"editGate":{"mode":"ask"}}';
+  const { env, file } = envWith(original);
+  // The save's dry run decides as the save does, and writes nothing.
+  assert.equal(saveConfig({ editGate: { mode: 'off' } }, env, { dryRun: true }).editGate.mode, 'off');
+  assert.equal(readText(file), original, 'the dry run of the save wrote the config');
+  assert.equal(fs.existsSync(`${file}.last-good`), false, 'the dry run of the save wrote the snapshot');
+
+  const dir = path.dirname(file);
+  const settings = path.join(dir, 'settings.json');
+  writeText(settings, '{\n  "model": "operator-model"\n}\n');
+  const preload = path.join(tempDir('fp-mode-refused-'), 'refuse.mjs');
+  fs.writeFileSync(preload, [
+    "import fs from 'node:fs';",
+    "import path from 'node:path';",
+    'const held = path.resolve(process.env.FP_REFUSED_READ);',
+    'const real = fs.readFileSync;',
+    'fs.readFileSync = function (p, ...rest) {',
+    "  if (typeof p === 'string' && path.resolve(p) === held) throw Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY' });",
+    '  return real.call(this, p, ...rest);',
+    '};',
+    '',
+  ].join('\n'));
+  const isolated = {
+    ...env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_EDIT_GATE_SETTINGS: settings,
+    FETCHPROOF_INSTALL_STATE: path.join(dir, 'install.json'), GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
+  };
+  const shown = () => fs.readdirSync(dir).sort().map((name) => [name, fs.statSync(path.join(dir, name)).isFile() ? fs.readFileSync(path.join(dir, name), 'utf8') : '']);
+  const before = shown();
+  for (const args of [['--mode', 'off'], ['--dry-run', '--mode', 'off']]) {
+    const run = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), ...args], {
+      cwd: dir, env: { ...isolated, FP_REFUSED_READ: file }, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    });
+    const said = `${args.join(' ')}: exit ${run.status}\n${run.stdout}${run.stderr}`;
+    assert.equal(run.status, 2, said);
+    assert.match(run.stderr, /fetchproof\.config\.json cannot be read \(EBUSY\) - another program may be holding it/, said);
+    assert.doesNotMatch(run.stderr, /\n\s+at /, said);
+    assert.doesNotMatch(run.stdout, /commit gate|edit gate|would set|would register/, said);
+    assert.deepEqual(shown(), before, `${said}\na file was written`);
+  }
+  // The other program lets go: the mode is saved, and the settings file registered for it.
+  const run = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--mode', 'off'], {
+    cwd: dir, env: isolated, encoding: 'utf8', timeout: 60_000, windowsHide: true,
+  });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.equal(JSON.parse(readText(file)).editGate.mode, 'off');
+  assert.match(readText(settings), /edit-gate\.mjs/);
 });
 
 // Found 2026-10-11: the browser transport and its error messages tell the operator to set
@@ -471,6 +866,20 @@ test('the retired variable goes quiet once its replacement is set', () => {
   const { env } = envWith(null, { extra: { CLAUDE_SETTINGS_PATH: '/old.json', FETCHPROOF_EDIT_GATE_SETTINGS: '/new.json' } });
   assert.equal(retiredEnvNotes(env).length, 0, 'an operator who set the new variable has answered the question');
   assert.equal(runtimePaths(env).settingsPath, '/new.json');
+});
+
+// The same review, finding 31: with CLAUDE_CONFIG_DIR set, Claude Code reads its settings there, and the edit gate was registered in
+// ~/.claude/settings.json, which nothing reads, while doctor passed it. The two personal defaults follow the variable, after the kit's own
+// settings (https://code.claude.com/docs/en/env-vars, read 2026-12-25; ADR-0063, amended). What is not a full path names no one folder.
+test('CLAUDE_CONFIG_DIR moves the settings file and the skill root the kit uses by default, and no setting of its own', () => {
+  const moved = path.join(tempDir('fp-claude-dir-'), 'claude');
+  const { env } = envWith(null, { extra: { CLAUDE_CONFIG_DIR: moved } });
+  assert.deepEqual([runtimePaths(env).settingsPath, skillLocations(env)], [path.join(moved, 'settings.json'), [path.join(moved, 'skills', 'research-first')]]);
+  assert.equal(runtimePaths(env).projectSkillDir, RUNTIME_ANCHORS.projectSkillDir);
+  assert.equal(runtimePaths({ ...env, FETCHPROOF_EDIT_GATE_SETTINGS: '/ours.json' }).settingsPath, '/ours.json');
+  const own = envWith(JSON.stringify({ editGate: { settingsPath: '/ours.json' }, skillRoots: ['/ours'] }), { extra: { CLAUDE_CONFIG_DIR: moved } }).env;
+  assert.deepEqual([runtimePaths(own).settingsPath, skillLocations(own)], ['/ours.json', [path.join('/ours', 'research-first')]]);
+  for (const CLAUDE_CONFIG_DIR of ['', 'claude', '~/claude']) assert.equal(runtimePaths({ ...env, CLAUDE_CONFIG_DIR }).settingsPath, RUNTIME_ANCHORS.settingsPath, JSON.stringify(CLAUDE_CONFIG_DIR));
 });
 
 test('the anchors are DEFAULTS the machine config overrides', () => {
@@ -563,8 +972,29 @@ test('collectionPolicy is the one answer to "may this machine collect?"', () => 
 
   const builder = collectionPolicy(envWith(JSON.stringify({ role: 'builder' })).env);
   assert.equal(builder.mayCollect, false);
-  assert.match(builder.remedy, /--role collector/, 'the remedy is a deliberate, recorded act');
   assert.match(collectionRefusal(builder), /forges a corpus/);
+});
+
+// Independent audit 2026-11-04, FP-024 (F-6), the half about this refusal: a builder's refusal
+// handed the agent `install-hooks.mjs --role collector`, ready to run - the command that makes the
+// machine collect. Declaring a role is the operator's deliberate act (ADR-0010), and the refusal
+// names the collector machine only (ADR-0225).
+test('a builder\'s refusal names the collector machine and hands the agent no role to declare', () => {
+  const builder = collectionPolicy(envWith(JSON.stringify({ role: 'builder' })).env);
+  assert.equal(builder.mayCollect, false);
+  const refusal = collectionRefusal(builder);
+  assert.doesNotMatch(refusal, /--role|install-hooks/, `the refusal hands over a role declaration:\n${refusal}`);
+  assert.match(builder.remedy, /^collect on the collector machine\b/, builder.remedy);
+  assert.ok(builder.remedy.includes("this machine's role is the operator's declaration"), builder.remedy);
+  // Nor does an unknown role's: it named `install-hooks.mjs --role collector|builder`, and pasted into a shell, where the `|` is
+  // a pipe, that ran `--role collector` and said "builder: command not found" (Fable's review, 2026-12-24, F-30).
+  for (const [text, snapshot] of [['{"role":"collecter"}', null], ['{"role":"bui', null], ['[1,2]', null], ['{"role":"bui', '{"role":"collecter"}']]) {
+    const { env, file } = envWith(text, { snapshot });
+    const unknown = collectionPolicy(env);
+    assert.equal(unknown.role, 'unknown', text);
+    assert.equal(unknown.remedy, `repair ${file} - its "role", collector or builder, is the operator's declaration, not a step of this task`);
+    assert.doesNotMatch(collectionRefusal(unknown), /[|]|--role|install-hooks/, text);
+  }
 });
 
 test('evidencePolicy is the operator\'s call, not the agent\'s', () => {
@@ -607,4 +1037,278 @@ test('homeDir survives an os.homedir() that throws, and still answers an absolut
   let home;
   try { home = homeDir(); } finally { os.homedir = real; }
   assert.ok(home && path.isAbsolute(home), `homeDir() gave ${JSON.stringify(home)}`);
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 8: a config the filesystem would not show -
+// behind a folder this user may not search (EACCES, EPERM), a link that loops - was read as absent, the fail-open
+// default, by `exists`, which reads every failure so. It is there and cannot be read: its snapshot answers, else
+// fail-closed, as for a config that does not parse. Nothing at the name, or a file where a folder of the path should be
+// (ENOENT, ENOTDIR), is absent still (ADR-0234, amended 2026-11-15).
+test('a config the filesystem will not show is unreadable, not absent: its snapshot answers, else fail-closed', () => {
+  const { env, file } = envWith('{"failOpen": true}');
+  const realAccess = fs.accessSync;
+  const refuse = (code) => {
+    fs.accessSync = function refused(p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(file)) throw Object.assign(new Error(`${code}: refused, access '${p}'`), { code });
+      return realAccess.call(this, p, ...rest);
+    };
+  };
+  try {
+    for (const code of ['EACCES', 'EPERM', 'ELOOP']) {
+      refuse(code);
+      const read = readMachineConfig(env, { refreshLastGood: false });
+      assert.equal(read.state, 'unreadable', `${code} read as ${read.state}`);
+      assert.equal(read.resolvedFrom, 'fallback-closed');
+      assert.equal(read.settings.failOpen, false);
+      assert.equal(read.problem, `cannot be looked at (${code})`);
+      assert.equal(posture(env).exitCode, 2);
+    }
+    writeText(`${file}.last-good`, '{"failOpen": true}');
+    const held = readMachineConfig(env, { refreshLastGood: false });
+    assert.equal(held.resolvedFrom, 'snapshot', 'a config that cannot be looked at did not hold its snapshot');
+    assert.equal(held.settings.failOpen, true);
+    for (const code of ['ENOENT', 'ENOTDIR']) {
+      refuse(code);
+      assert.equal(readMachineConfig(env, { refreshLastGood: false }).state, 'absent', `${code} is no config there`);
+    }
+  } finally {
+    fs.accessSync = realAccess;
+  }
+});
+
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 10: with extensions.worktreeConfig - which `git
+// sparse-checkout` turns on - `git config --worktree core.hooksPath` displaces the commit gate in that worktree, and the
+// local scope alone was read, so preflight, install-hooks and doctor said nothing of it. The repository's own value is
+// read in both scopes, the local first, and the unset doctor and install-hooks print names the scope that holds it
+// (ADR-0131, amended 2026-11-15).
+test('a core.hooksPath set for this worktree alone is the repository\'s own, and its unset names --worktree', () => {
+  requireGit('a worktree-scoped core.hooksPath');
+  const dir = tempDir('fp-worktree-hookspath-');
+  const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, 'research', 'raw'), { recursive: true });            // a project: elsewhere doctor names no command that changes git
+  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: gitPaths.env, windowsHide: true });
+  assert.equal(git('-c', 'init.templateDir=', 'init', '-q').status, 0);
+  assert.equal(localHooksPathOverride(repo, gitPaths), null);
+  git('config', 'core.repositoryformatversion', '1');
+  git('config', 'extensions.worktreeConfig', 'true');
+  const set = git('config', '--worktree', 'core.hooksPath', '.no-hooks');
+  assert.equal(set.status, 0, `git could not set a value for this worktree: ${set.stderr}`);
+  assert.notEqual(git('config', '--local', '--get', 'core.hooksPath').status, 0, 'the fixture set the local scope, so this proves nothing');
+  assert.equal(localHooksPathOverride(repo, gitPaths), '.no-hooks', 'a value set for this worktree was not read as the repository\'s own');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.no-hooks', scope: 'worktree' });
+  const home = path.join(dir, 'home');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: path.join(home, 'fetchproof.config.json'),
+    FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json') };
+  const warned = gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false }).find((f) => f.name === 'gate-local-override');
+  assert.ok(warned, 'doctor said nothing of a value that displaces the gate in this worktree');
+  assert.ok(warned.detail.includes('core.hooksPath=.no-hooks for this worktree'), warned.detail);
+  assert.equal(warned.fix, 'git config --worktree --unset core.hooksPath');
+  const preview = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: repo, dryRun: true });
+  assert.deepEqual(preview.displaced && { local: preview.displaced.local, scope: preview.displaced.scope }, { local: '.no-hooks', scope: 'worktree' },
+    `install-hooks' dry run did not report the displacement: ${JSON.stringify(preview)}`);
+  // The unset doctor names removes it. Where both scopes hold one, the worktree's is the one git runs (git-config(1),
+  // SCOPES), and it is named first: the local had been, and its unset took husky from every other worktree and left the
+  // value git runs here (round 4 of that review, 2026-11-15, finding 7). The local is named once that is unset.
+  assert.equal(git('config', '--worktree', '--unset', 'core.hooksPath').status, 0);
+  assert.equal(localHooksPathOverride(repo, gitPaths), null);
+  git('config', '--worktree', 'core.hooksPath', '.no-hooks');
+  git('config', '--local', 'core.hooksPath', '.husky');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.no-hooks', scope: 'worktree' });
+  assert.equal(gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false }).find((f) => f.name === 'gate-local-override')?.fix,
+    'git config --worktree --unset core.hooksPath');
+  git('config', '--worktree', '--unset', 'core.hooksPath');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '.husky', scope: 'local' });
+});
+
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), findings 7 and 9: a core.hooksPath set for one worktree
+// to the machine-wide gate's own folder was reported as displacing the gate while git ran it - preflight --strict failed,
+// doctor wrote a false line in research/overrides.log - and a value set to the empty string, under which git runs none of
+// the gate's hooks, was read as unset by doctor, preflight and install-hooks alike, a truthiness test. The repository's own
+// is the value git runs, named when it is not the machine-wide folder, an empty one included (ADR-0131, amended
+// 2026-11-26).
+test('a repository core.hooksPath naming the machine-wide folder is no displacement, and an empty one is one', () => {
+  requireGit('a repository core.hooksPath beside the machine-wide one');
+  const dir = tempDir('fp-hookspath-effective-');
+  const wide = path.join(dir, 'kit', 'githooks');
+  fs.mkdirSync(wide, { recursive: true });
+  const gitPaths = { env: { ...process.env, GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' } };
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(repo);
+  const git = (...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: gitPaths.env, windowsHide: true });
+  assert.equal(git('-c', 'init.templateDir=', 'init', '-q').status, 0);
+  assert.equal(git('config', '--global', 'core.hooksPath', wide).status, 0);
+  const home = path.join(dir, 'home');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_CONFIG: path.join(home, 'fetchproof.config.json'),
+    FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json') };
+  const doctor = () => gateHealth(repo, { env, gitPaths: { ...gitPaths, cwd: repo }, record: false });
+  // An empty local value: git runs no hook of the gate's, and every reader names it.
+  assert.equal(git('config', '--local', 'core.hooksPath', '').status, 0);
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '', scope: 'local' });
+  assert.equal(localHooksPathOverride(repo, gitPaths), '', 'preflight\'s reader read an empty value as unset');
+  const warned = doctor().find((f) => f.name === 'gate-local-override');
+  assert.ok(warned?.detail.includes('core.hooksPath="" (empty, so git runs none of the gate\'s hooks)'), `doctor: ${warned?.detail}`);
+  assert.ok(doctor().some((f) => f.name === 'gate-hooks-path'), 'doctor did not say the effective core.hooksPath is not the machine-wide one');
+  const preview = installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: repo, dryRun: true });
+  assert.equal(preview.displaced?.local, '', `install-hooks' dry run read an empty value as unset: ${JSON.stringify(preview)}`);
+  // The machine-wide folder set for this worktree, over a local value git does not run: no displacement, nothing to say.
+  git('config', '--local', 'core.hooksPath', '.husky');
+  git('config', 'core.repositoryformatversion', '1');
+  git('config', 'extensions.worktreeConfig', 'true');
+  assert.equal(git('config', '--worktree', 'core.hooksPath', wide).status, 0);
+  assert.equal(machineLib.repositoryHooksPath?.(repo, gitPaths), null, 'a worktree value that names the gate\'s folder was called a displacement');
+  assert.equal(localHooksPathOverride(repo, gitPaths), null);
+  assert.ok(!doctor().some((f) => f.name === 'gate-local-override' || f.name === 'gate-hooks-path'), 'doctor reported the gate as displacing itself');
+  // An empty value for this worktree is one.
+  git('config', '--worktree', 'core.hooksPath', '');
+  assert.deepEqual(machineLib.repositoryHooksPath?.(repo, gitPaths), { value: '', scope: 'worktree' });
+});
+
+// The review from six points of view (2026-12-24), F-1, and ADR-0298: with `editGate.approve` on, Claude Code does not ask before an edit,
+// so an approval covers a project's files alone, and of those none that decides what it allows or what the gates check. By name: Claude
+// Code's own protected paths. By place: what those names stand for under another one, the kit, its config and record, and git's hooks and
+// config - each as spelled and where the write lands. What cannot be told is not covered. The free rows are the healthy setups the rule
+// must leave alone. What an install used counts as well, by its record: a hook is not always given the CLAUDE_CONFIG_DIR the install had (the
+// phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 4).
+test('an approval covers a project\'s files and no other, and none that decides permissions or the gates, by any of its names', () => {
+  requireGit("git's own answer for its hooks and its config files");
+  const { approvalCovers } = machineLib;
+  const top = fs.realpathSync.native(tempDir('fp-decides-'));
+  const at = (...names) => path.join(top, ...names);
+  const slashed = (p) => p.split(path.sep).join('/');
+  const LF = String.fromCharCode(10);
+  const global = at('gitconfig-of-the-machine');
+  writeText(global, ['[user]', 'name = a', 'email = a@example.invalid', '[commit]', 'gpgsign = false', '[include]', `path = ${slashed(at('inc', 'read.cfg'))}`,
+    '[includeIf "gitdir:/nowhere/"]', 'path = inc/not-read.cfg', '[init]', `templateDir = ${slashed(at('template'))}`, '[fetchproof]', `previousHooksPath = ~/${slashed(path.relative(homeDir(), at('hooks-before')))}`, ''].join(LF));
+  writeText(at('inc', 'read.cfg'), `[a]${LF}b = 1${LF}`);
+  fs.mkdirSync(at('template'));
+  const kit = at('agents', 'fetchproof');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: at('conf', 'fp.json'),
+    FETCHPROOF_INSTALL_STATE: at('conf', 'record.json'), FETCHPROOF_EDIT_GATE_SETTINGS: at('conf', 'settings-elsewhere.json'), CLAUDE_CONFIG_DIR: at('claude-of-another-name') };
+  const git = (cwd, ...args) => assert.equal(spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true, timeout: 20_000 }).status, 0, `git ${args.join(' ')}`);
+  const project = at('project');
+  writeText(path.join(project, 'src', 'app.js'), 'x');
+  git(project, 'init', '-q');
+  git(project, 'config', 'core.hooksPath', 'tools/hooks');
+  git(project, 'add', '-A');
+  git(project, 'commit', '-q', '--no-verify', '-m', 'x');
+  // The two layouts whose repository is no folder named .git; the second holds its worktrees.
+  git(top, 'init', '-q', '--separate-git-dir', at('apart.gd'), at('apart'));
+  git(top, 'clone', '-q', '--bare', project, at('shop.git'));
+  git(at('shop.git'), 'worktree', 'add', '-q', at('shop.git', 'main'), '-b', 'w');
+  git(project, 'worktree', 'add', '-q', path.join(project, '.claude', 'worktrees', 'one'), '-b', 'one');
+  writeText(at('claude-of-another-name', 'settings.json'), '{}');
+  fs.symlinkSync(at('claude-of-another-name'), at('to-claude'), 'junction');
+  fs.symlinkSync(at('nowhere'), at('to-nothing'), 'junction');
+  fs.mkdirSync(at('other', 'settings-kept-here'), { recursive: true });
+  fs.symlinkSync(at('other', 'settings-kept-here'), at('other', '.claude'), 'junction');
+  writeText(at('conf', 'fp.json'), '{}');
+  writeText(at('conf', 'record.json'), JSON.stringify({ kitHome: at('kit-of-last-week'), installedInto: { settings: [at('claude-of-last-week', 'settings.json'), at('conf', 'given.json')], skillRoots: [at('skills-of-last-week')] } }));
+  fs.linkSync(at('conf', 'fp.json'), at('second-name.json'));
+  fs.symlinkSync(at('inc'), path.join(project, 'out'), 'junction');
+
+  const free = ['src/app.js', 'src/new/deep.js', 'research/MAP.md', '.gitignore', '.github/workflows/ci.yml', 'claude/settings.json', '.claude/worktrees/one/src/app.js',
+    at('apart', 'a.js'), at('apart', 'new', 'deep.js'), at('shop.git', 'main', 'src', 'app.js')];
+  const loose = [at('notes.md'), at('inc', 'free.txt'), at('conf', 'other.json'), at('new', 'folders', 'deep.md'), 'out/free.txt', at('to-claude', 'worktrees', 'x', 'a.js')];
+  const held = ['.claude/settings.json', '.CLAUDE/skills/x/SKILL.md', '.claude/worktrees/one/.claude/settings.json', '.claude/worktrees/one/.git', path.join(homeDir(), '.claude', 'settings.json'),
+    path.join(homeDir(), '.claude.json'), path.join(homeDir(), '.bashrc'), '.mcp.json', '.vscode/tasks.json', '.husky/pre-commit', '.npmrc', 'research/GATE_OFF', 'research/kit.json', 'src/../.git/config',
+    at('claude-of-another-name', 'settings.json'), at('to-claude', 'settings.json'), at('to-claude', 'skills', 'x', 'SKILL.md'), at('other', '.claude', 'settings.json'),
+    ...['settings.json', 'hooks/guard.sh', 'agents/a.md', 'CLAUDE.md'].map((rel) => at('claude-of-last-week', ...rel.split('/'))), at('skills-of-last-week', 'x', 'SKILL.md'), at('conf', 'given.json'),
+    at('kit-of-last-week', 'hooks', 'edit-gate.mjs'),
+    path.join(kit, 'hooks', 'edit-gate.mjs'), at('conf', 'fp.json.last-good'), at('conf', 'record.json'), at('conf', 'settings-elsewhere.json'),
+    global, at('inc', 'read.cfg'), at('inc', 'not-read.cfg'), at('template', 'hooks', 'pre-commit'), at('hooks-before', 'pre-commit'),
+    'tools/hooks/pre-commit', at('apart.gd', 'hooks', 'pre-commit'), at('apart.gd', 'config'), at('apart.gd', 'info', 'attributes'), at('shop.git', 'hooks', 'pre-receive'),
+    at('conf', 'fp.json'), at('second-name.json'), at('to-nothing'), at('to-nothing', 'a.js')];
+  if (process.platform === 'win32') {
+    const B = String.fromCharCode(92);
+    held.push(...['.', ' ', '::$DATA'].map((end) => `${at('conf', 'record.json')}${end}`), `${B}${B}localhost${B}share${B}x.md`);
+  }
+  const wrong = (cwd, files, want) => files.filter((file) => approvalCovers(path.resolve(project, file), { cwd, env }) !== want);
+  assert.deepEqual(wrong(project, free, true), [], 'an approval covers these: a project\'s, and they change nothing it may not');
+  assert.deepEqual(wrong(project, loose, false), [], 'an approval covers none of these: they land in no project');
+  // From a session in the folder that holds them all, so that none is left out for being in no project.
+  assert.deepEqual(wrong(top, loose, true), [], 'an approval covers these: they land below the session\'s folder');
+  assert.deepEqual(wrong(top, held, false), [], 'an approval covers none of these: they decide permissions or the gates, or cannot be told');
+  assert.equal(approvalCovers(path.join(KIT_ROOT, 'lib', 'gate.mjs'), { cwd: path.dirname(KIT_ROOT), env }), false, 'nor a file of the kit that judges');
+  // The hooks are its repository's from any folder, and the session's wherever they stand.
+  assert.equal(approvalCovers(path.join(project, 'tools', 'hooks', 'pre-push'), { cwd: top, env }), false);
+  git(project, 'config', 'core.hooksPath', slashed(at('apart', 'hooks-of-several')));
+  assert.deepEqual([project, top].map((cwd) => approvalCovers(at('apart', 'hooks-of-several', 'pre-commit'), { cwd, env })), [false, true]);
+  // What nothing can be asked about is covered by none: no git, a repository git refuses to read, a folder this user may not search.
+  const without = Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH'));
+  assert.equal(approvalCovers('src/app.js', { cwd: project, env: { ...without, PATH: at('empty') } }), false);
+  const others = { ...env, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' };
+  const refused = spawnSync('git', ['rev-parse', '--git-dir'], { cwd: project, env: others, encoding: 'utf8', windowsHide: true, timeout: 20_000 }).status !== 0;
+  assert.equal(approvalCovers('src/app.js', { cwd: project, env: others }), !refused);
+  const { lstatSync } = fs;
+  fs.lstatSync = (p, ...rest) => { if (path.dirname(String(p)) === path.join(project, 'shut')) throw Object.assign(new Error('EACCES'), { code: 'EACCES' }); return lstatSync(p, ...rest); };
+  try { assert.deepEqual(['shut/a.js', 'open/a.js'].map((file) => approvalCovers(file, { cwd: project, env })), [false, true]); } finally { fs.lstatSync = lstatSync; }
+
+  // A project's folder is the session's, or a repository's: neither where it is a home, a folder above one or a root. The home is a
+  // repository, as a dotfiles one is, and holds a plain folder and a repository; one environment names it by a link, one in other letters.
+  const [home, account] = [at('kept', 'M\u00e4rta'), at('accounts', 'marta')];
+  const [twin, other] = ['M\u00e4rz', 'MA\u0308RZ'].map((name) => at('twins', name));   // two folders, but where the disk takes the names for one
+  for (const dir of [path.join(home, 'work'), path.join(home, 'src', 'shop'), account, at('links'), at('plain'), twin, other]) fs.mkdirSync(dir, { recursive: true });
+  for (const dir of [home, path.join(home, 'src', 'shop')]) git(dir, 'init', '-q');
+  for (const [to, name] of [[home, at('links', 'home')], [home, at('to-home')], [at('plain'), at('to-plain')]]) fs.symlinkSync(to, name, 'junction');
+  const named = { HOME: home };
+  const root = path.parse(top).root;
+  const { userInfo, homedir } = os;
+  os.userInfo = () => ({ homedir: account });
+  try {
+    for (const [what, cwd, file, over, want] of [
+      ['a session in a folder of no repository', at('plain'), 'a.md', {}, true],
+      ['the same, a new file in new folders', at('plain'), 'new/folders/a.md', {}, true],
+      ['the same by a link', at('to-plain'), 'a.md', {}, true],
+      ['the file by a link into it', at('plain'), at('to-plain', 'a.md'), {}, true],
+      ['the session named in other letters, where the disk takes them for the same', at('PLAIN'), at('plain', 'a.md'), {}, fs.existsSync(at('PLAIN'))],
+      ['the folder above a session\'s', at('plain'), '../a.md', {}, false],
+      ['a folder beside a session\'s, the same name in other letters', twin, path.join(other, 'a.md'), {}, fs.readdirSync(at('twins')).length === 1],
+      ['a session in the home', home, 'notes.md', named, false],
+      ['a session in the home, by a link', at('to-home'), 'notes.md', named, false],
+      ['a session in the home, which the environment names by a link', home, 'notes.md', { HOME: at('to-home') }, false],
+      ['a session in the home, which it names in other letters', home, 'notes.md', { HOME: at('KEPT', 'MA\u0308RTA') }, false],
+      ['a session in the account\'s home, where the environment names another', account, 'notes.md', named, false],
+      ['a session in the home of this process, where the environment names none', homeDir(), 'notes.md', { HOME: undefined }, false],
+      ['a session above the home, which the environment names by a link', at('kept'), 'notes.md', { HOME: at('to-home') }, false],
+      ['a session above that link', at('links'), 'notes.md', { HOME: at('links', 'home') }, false],
+      ['a session in the root above the home', root, at('plain', 'a.md'), named, false],
+      ['a file of the home\'s own repository', project, path.join(home, 'notes.md'), named, false],
+      ['a folder of the home, the session\'s', path.join(home, 'work'), 'a.md', named, true],
+      ['a repository in the home, from anywhere', at('plain'), path.join(home, 'src', 'shop', 'a.js'), named, true],
+      ['a repository in the home, from a session in it', home, 'src/shop/a.js', named, true],
+    ]) assert.equal(approvalCovers(file, { cwd, env: { ...env, ...over } }), want, what);
+    // Another drive's root has no home below it.
+    os.homedir = () => ['Q:', 'home'].join(path.sep);
+    os.userInfo = () => { throw new Error('this user has no entry'); };
+    assert.equal(approvalCovers(at('plain', 'a.md'), { cwd: root, env: { ...env, HOME: '' } }), false, 'a session in a root no home is below');
+  } finally { Object.assign(os, { userInfo, homedir }); }
+}, { periods: 2 });
+
+// The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 5: `wsl` typed in a Windows prompt starts in the
+// Windows profile, no home of the Linux account's, so an approval covered its .ssh and its Startup folder, and from a drive's root the whole
+// drive. A drive Linux has mounted, its Users folder and each profile there are homes too, by the mount table of the session's machine; what
+// lies below them is a project's as before (ADR-0298, amended).
+test('an approval covers no Windows drive or profile that Linux has mounted, and the projects on it as before', () => {
+  requireGit("git's own answer for the repository a file is in");
+  const drive = path.join(fs.realpathSync.native(tempDir('fp-drive-')), 'a drive');
+  const at = (...names) => path.join(drive, ...names);
+  for (const dir of [at('Users', 'me', 'code'), at('work'), at('shop', 'src')]) fs.mkdirSync(dir, { recursive: true });
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: at('gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  assert.equal(spawnSync('git', ['-c', 'init.templateDir=', 'init', '-q'], { cwd: at('shop'), env, windowsHide: true }).status, 0);
+  const mounted = drive.split(path.sep).join('/').replaceAll(' ', '\\040');
+  const { readFileSync } = fs;
+  const covers = (line, cwd, file) => {
+    fs.readFileSync = (p, ...rest) => (p === '/proc/self/mounts' ? `sysfs /sys sysfs rw 0 0\n${line}\n` : readFileSync(p, ...rest));
+    try { return machineLib.approvalCovers(path.resolve(cwd, file), { cwd, env }); } finally { fs.readFileSync = readFileSync; }
+  };
+  const wsl = `C:\\134 ${mounted} 9p rw,noatime,aname=drvfs;path=C:\\;uid=1000 0 0`;
+  for (const [cwd, file, onDrive] of [
+    [drive, 'x.txt', false], [drive, 'Users/me/.ssh/config', false], [at('Users'), 'me/x.cmd', false], [at('Users', 'me'), '.ssh/config', false], [at('Users', 'me'), 'x.txt', false],
+    [at('Users', 'me', 'code'), 'a.md', true], [at('work'), 'new/a.md', true], [drive, 'shop/src/a.js', true], [at('shop'), 'src/a.js', true],
+  ]) assert.equal(covers(wsl, cwd, file), onDrive, `${file} from ${cwd}`);
+  // The other lines such a mount has, and a disk of Linux's own, whose root is a folder like another.
+  for (const [line, onDrive] of [[`C: ${mounted} drvfs rw,noatime,uid=1000 0 0`, false], [`share ${mounted} 9p rw,aname=drvfs;path=Z:\\ 0 0`, false], [`/dev/sda1 ${mounted} ext4 rw 0 0`, true]]) {
+    assert.equal(covers(line, drive, 'x.txt'), onDrive, line);
+  }
 });

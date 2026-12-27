@@ -16,6 +16,8 @@
 
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
 import { spawnSync } from 'node:child_process';
+import { DEPTH_SCRAPES } from '../lib/research-run.mjs';
+import { SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
 
 describe('collector-workflow');
 
@@ -54,27 +56,69 @@ test('the collector workflow exists', () => {
   assert.ok(yaml !== null, '.github/workflows/collect.yml is missing; every test below is vacuous without it');
 });
 
-// ---------------------------------------------------------------- the spend gate
+// ---------------------------------------------------------------- the environment
 
-test('collection is gated on a protected environment', () => {
+test('collection runs in the environment that holds its key', () => {
   assert.ok(/^\s*environment:\s*research-collection\s*$/m.test(body),
-    'the job must declare `environment: research-collection` - its protection rules are the '
-    + 'only enforcement in the file that does not depend on a step behaving');
+    'the job must declare `environment: research-collection` - it keeps the key from every job that does not, '
+    + 'and any protection rule its owner sets is there');
+  // Any branch's workflow may name it, so the set-up an operator follows admits main alone (the review from six points of view, 2026-12-24, F-119).
+  const readme = fs.readFileSync(path.join(REPO, 'README.md'), 'utf8').split(/\s+/).join(' ');
+  assert.match(readme, /Under \*\*Deployment branches and tags\*\* choose \*\*Selected branches and tags\*\* and add `main`/);
+  assert.doesNotMatch(readme, /only the collector can read/);
 });
 
 test('a missing or auto-created environment stops the run BEFORE it spends', () => {
   // GitHub does not fail a workflow that names an environment which does not exist: it
-  // CREATES one, with no protection rules and no secrets. So a typo in the environment
-  // name, or a deleted environment, silently removes the approval gate. The marker
+  // CREATES one, with no protection rules and no secrets. So after a typo in the environment
+  // name, or with the environment deleted, the run would go on in an empty one. The marker
   // variable is what notices - an auto-created environment has no variables.
   assert.ok(body.includes('vars.FETCHPROOF_COLLECTION_ENV'),
-    'nothing checks that the environment actually exists, so a typo in its name would '
-    + 'produce an UNPROTECTED environment and a run that spends credits without approval');
+    'nothing checks that the environment actually exists, so after a typo in its name the run '
+    + 'would go on in an empty one GitHub created, without the rules its owner set');
 
   const marker = lineOf(body, /vars\.FETCHPROOF_COLLECTION_ENV/);
   const spends = lineOf(body, /bin\/research\.mjs/);
   assert.ok(marker !== -1 && spends !== -1 && marker < spends,
     'the environment check must run before the first step that can spend a credit');
+});
+
+// The phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 5: the README's steps admit main alone to the environment
+// that holds the key. What a run prints to somebody whose environment is empty did not, and nor did the live test's table: a key put there
+// by them is read by whoever can push a branch (ADR-0033, amended).
+test('whatever has somebody put a key in an environment has him admit main alone to it', () => {
+  const silent = [];
+  let fixes = 0;
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => /\.ya?ml$/.test(file))) {
+    // What a step prints before it stops the run.
+    for (const step of fs.readFileSync(path.join(WORKFLOWS, name), 'utf8').split(/^\s*exit 1$/m)) {
+      const printed = step.split('\n').filter((line) => /^\s*echo "/.test(line)).join('\n');
+      if (!printed.includes('Settings > Environments >')) continue;
+      fixes += 1;
+      if (!/Settings > Environments >[^]*Set its Deployment branches and tags to main alone/.test(printed)) silent.push(`${name}: ${printed.trim().split('\n')[0]}`);
+    }
+  }
+  assert.ok(fixes >= 6, `found ${fixes} fixes that name an environment - this test is looking in the wrong place`);
+  const tables = fs.readFileSync(path.join(KIT_ROOT, 'README.md'), 'utf8').split(/^\| in environment /m).slice(1).map((text) => text.split(/^#/m)[0]);
+  assert.equal(tables.length, 2, 'the kit README describes the environments of the collector and of the live test');
+  silent.push(...tables.filter((text) => !/Admit `main` alone under[^.]*\*\*Deployment branches and tags\*\*/i.test(text)).map((text) => text.split('\n')[0]));
+  assert.deepEqual(silent, []);
+});
+
+// The phase-2 review of the docs, round 3, 2026-12-23, finding 6: the environment step's fix ended "and add the required
+// reviewers", and the steps before it spoke of an approval gate. The kit sets none: with one, every dispatched run waits for a
+// person, an agent's too.
+test('no line a workflow prints, and no name it shows, asks for a reviewer or speaks of an approval that is not there', () => {
+  for (const name of fs.readdirSync(WORKFLOWS).filter((file) => /\.ya?ml$/.test(file))) {
+    const shown = executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8')).split('\n')
+      .filter((line) => /\becho\b|console\.|\bname:/.test(line));
+    assert.ok(shown.length, `${name}: read no line it prints, so this proves nothing`);
+    assert.deepEqual(shown.filter((line) => /reviewer|approval gate|without approval|\bapproved this\b/i.test(line)), [], name);
+  }
+  const fix = body.slice(body.indexOf('did not supply FETCHPROOF_COLLECTION_ENV'), body.indexOf('environment marker present'));
+  for (const needed of ['FIRECRAWL_API_KEY', 'FETCHPROOF_COLLECTION_ENV = research-collection']) {
+    assert.ok(fix.includes(needed), `the fix it prints for an environment that is not set up leaves out ${needed}`);
+  }
 });
 
 test('the credential is required, and required before anything is spent', () => {
@@ -146,8 +190,8 @@ test('the candidate pool is WIDER than the page budget, or ranking decides nothi
   // raised to max_pages to fix a different bug - a fix that widened breadth and destroyed
   // selection in the same line.
   //
-  // Widening costs nothing: a search is billed per search, not per result. Spend stays
-  // bounded by maxScrapes and perQuery.
+  // Widening is not free: Firecrawl bills 2 credits for every 10 results (the phase-2 review of
+  // the docs, round 2, 2026-12-23, finding 4). The pages stay bounded by maxScrapes and perQuery.
   const limit = body.match(/plan\.limit\s*=\s*([^;]+);/);
   const perQuery = body.match(/plan\.perQuery\s*=\s*([^;]+);/);
   assert.ok(limit && perQuery, 'the workflow no longer writes both plan.limit and plan.perQuery');
@@ -155,6 +199,20 @@ test('the candidate pool is WIDER than the page budget, or ranking decides nothi
     `plan.limit must be a MULTIPLE of the page budget, or the funnel is flat: ${limit[1].trim()}`);
   assert.ok(!/^\s*Number\(process\.env\.MAX_PAGES\)\s*$/.test(limit[1]),
     'plan.limit equals the page budget, which is the flat funnel this test exists to prevent');
+});
+
+// The phase-2 review of the docs, round 2, 2026-12-23, finding 4: QUICKSTART gave two credits a search, whatever the
+// collector asked for. The numbers come from collect.yml's own line and the kit's estimator, so neither can move alone.
+test('QUICKSTART and the kit README price a search of the collector as the kit estimates it', async () => {
+  const { searchCredits } = await import('../lib/firecrawl.mjs');
+  const asks = body.match(/plan\.limit\s*=\s*([^;]+);/)?.[1];
+  const most = (pages) => searchCredits(new Function('process', `return ${asks}`)({ env: { MAX_PAGES: String(pages) } }));
+  const usual = Number(yaml.match(/      max_pages:\r?\n(?:        .*\r?\n)*?        default: '(\d+)'/)?.[1]);
+  const ceiling = Number(body.match(/"\$MAX_PAGES" -gt (\d+)/)?.[1]);
+  assert.ok(usual > 0 && ceiling > usual && most(ceiling) > most(usual), `read ${usual} and ${ceiling} pages from collect.yml`);
+  const page = (rel) => fs.readFileSync(path.join(REPO, rel), 'utf8').replace(/\s+/g, ' ');
+  assert.match(page('QUICKSTART.md'), new RegExp(`up to ${most(usual)} credits a search at the default ${usual} pages, up to ${most(ceiling)} at ${ceiling}\\b`));
+  assert.match(page('fetchproof/README.md'), new RegExp(`up to ${most(ceiling)} credits a search at ${ceiling}\\b`));
 });
 
 test('the dispatcher can supply the real queries, and nothing guesses how to split a topic', () => {
@@ -175,15 +233,15 @@ test('the dispatcher can supply the real queries, and nothing guesses how to spl
     'without supplied queries the topic must still be used, or old dispatches break');
 });
 
-test('the dispatch input budget is not spent without noticing', () => {
-  // `workflow_dispatch` refuses at dispatch above ten inputs - loudly, which is the good
-  // case, but the whole workflow fails for every caller the moment it is exceeded. This
-  // stands at nine. The next addition should be a decision, not a surprise.
+test('collect.yml counts its own dispatch inputs, and stays under the most GitHub documents', () => {
+  // Above that number a dispatch fails for every caller, so the next input should be a decision, not a surprise.
+  // The comment counted seven under a ceiling of "probably ten" with nine declared, and this test held them to the
+  // ten (the phase-2 review of the docs, round 3, 2026-12-23, finding 21).
   const inputs = body.slice(body.indexOf('    inputs:'), body.indexOf('run-name:'))
-    .split('\n').filter((line) => /^      [a-z_]+:$/.test(line));
-  assert.ok(inputs.length <= 9,
-    `collect.yml declares ${inputs.length} dispatch inputs and the observed ceiling is 10: `
-    + `${inputs.map((l) => l.trim()).join(' ')}`);
+    .split('\n').filter((line) => /^      [a-z_]+:$/.test(line)).map((line) => line.trim());
+  const [, said, most] = yaml.match(/# (\d+) INPUTS OF (\d+)\b/) ?? [];
+  assert.equal(Number(said), inputs.length, `collect.yml's comment does not count the inputs it declares: ${inputs.join(' ')}`);
+  assert.ok(inputs.length <= Number(most), `${inputs.length} dispatch inputs, and GitHub allows ${most}`);
 });
 
 test('a dispatched prior is registered BEFORE the collect step, or it is worthless', () => {
@@ -243,6 +301,141 @@ test('the step summary reports hosts and counts, never URLs', () => {
   assert.ok(summary.includes('hostname'), 'the summary should reduce each URL to its hostname');
   assert.ok(!/r\.url\s*\}/.test(summary) && !summary.includes('${r.url}'),
     'the summary prints a whole URL; a path or query string discloses what was being researched');
+});
+
+/** The script in a workflow's text that holds `phrase`, as the shell hands it to node, or null. */
+function scriptHolding(text, phrase) {
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/node\s+-e\s+'\s*$/.test(lines[i])) continue;
+    const end = lines.findIndex((line, j) => j > i && (line.trim() === "'" || /^\s*'\s*\S/.test(line)));
+    const script = lines.slice(i + 1, end).join('\n');
+    if (script.includes(phrase)) return script;
+  }
+  return null;
+}
+
+/**
+ * The summary over `pkg` - a package's bytes, or null where none was written - with the outcomes GitHub passes
+ * the step (`job.status`, `steps.<id>.outcome`), each a success unless `outcomes` says otherwise. Run as the
+ * shell hands the script to node.
+ */
+function summaryOf(pkg, outcomes = {}) {
+  const script = scriptHolding(yaml, 'GITHUB_STEP_SUMMARY');
+  assert.ok(script, 'the summary script was not found in collect.yml - this test is vacuous');
+  const dir = tempDir('collect-summary-');
+  const file = path.join(dir, 'fetchproof-corpus-v1-run-123.zip');
+  if (pkg) fs.writeFileSync(file, pkg);
+  const out = path.join(dir, 'summary.md');
+  const run = spawnSync(process.execPath, ['-e', script], {
+    cwd: dir, encoding: 'utf8',
+    env: {
+      ...process.env, GITHUB_STEP_SUMMARY: out, GITHUB_RUN_ID: '123', RUNNER_OS: 'Linux', KIT: KIT_ROOT,
+      ARTIFACT_NAME: 'fetchproof-corpus-v1-run-123', ARTIFACT_PATH: file,
+      JOB_STATUS: 'success', PACKAGED: 'success', VALIDATED: 'success', UPLOADED: 'success', ...outcomes,
+    },
+  });
+  assert.equal(run.status, 0, `the summary script failed: ${run.stderr}`);
+  return fs.readFileSync(out, 'utf8');
+}
+
+// Found 2026-11-09, while ADR-0232's words were written: the run's public summary ended "This artifact is a
+// COLLECTED CORPUS, not an approved brief ... Three review steps remain, for the agent" for every run - one
+// that wrote no package and no ledger, one whose collection stopped, one with two steps left, one whose
+// package did not validate - and named the artifact before one was written. It follows the package now,
+// read by the consumer's validator for its status and state alone, never its problems, and says what
+// remains in collect-remote's and the MCP server's words (ADR-0243). Run as the shell hands it to node.
+test("the step summary's last words follow the package: none written, one whose collection stopped, a collected one, one that does not validate (found 2026-11-09)", async () => {
+  const { basePackage, collectedProject, seal } = await import('./artifact-fixtures.mjs');
+  const { makeProject } = await import('./harness.mjs');
+  const { whatRemains } = await import('../lib/dispatch.mjs');
+  const sealed = (root, options) => { const { payload, manifest } = basePackage(root); return seal(payload, manifest, options); };
+  const none = summaryOf(null, { JOB_STATUS: 'failure', PACKAGED: 'skipped', VALIDATED: 'skipped', UPLOADED: 'skipped' });
+  assert.ok(none.includes('| artifact | (no package was written) |'), none);
+  assert.ok(none.endsWith('\n**No package was written.** The run stopped before its package step, and its log names the step that failed: '
+    + 'there is nothing to review or build from.\n'), none);
+  const stopped = summaryOf(sealed(makeProject(undefined, { content: true })));
+  assert.ok(stopped.includes('| artifact | fetchproof-corpus-v1-run-123 |'), stopped);
+  assert.ok(stopped.endsWith(`\n**This package holds no usable corpus.** It does not authorize building. ${whatRemains('COLLECTION_FAILED')} `
+    + '`manifest.json` carries the authorization state.\n'), stopped);
+  const collected = summaryOf(sealed(collectedProject()));
+  assert.ok(collected.endsWith(`\n**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not authorize building. ${whatRemains('REVIEW_IN_PROGRESS')} `
+    + '`manifest.json` carries the authorization state.\n'), collected);
+  // The step that validates it failed, so the upload behind it was skipped (the phase-2 review of the remote
+  // route, 2026-11-10, F7).
+  const broken = summaryOf(sealed(collectedProject(), { breakDigest: true }), { JOB_STATUS: 'failure', VALIDATED: 'failure', UPLOADED: 'skipped' });
+  assert.ok(broken.includes('| artifact | (a package was written and not uploaded) |'), broken);
+  assert.ok(broken.endsWith('\n**The package did not validate (FAIL).** The step that validates it names its problems, and it was not uploaded: '
+    + 'do not review or build from it.\n'), broken);
+  assert.doesNotMatch(broken, /MANIFEST-|does not match/, 'a problem of the package reached the public summary');
+  for (const text of [none, stopped, collected, broken]) assert.doesNotMatch(text, /review steps remain, for the agent/, text);
+  for (const text of [none, stopped, broken]) assert.doesNotMatch(text, /COLLECTED CORPUS/, text);
+});
+
+// The phase-2 review of the remote route, 2026-11-10, F7: a package the package step wrote and then refused at
+// its own read-back - a captured page holding a token-shaped example is enough - stops the run there, and the
+// steps that validate and upload it are skipped. The summary found the file and named the artifact, which was
+// never uploaded, and said the step that validates it names its problems, a step that never ran; a cancelled
+// run was told its log names the step that failed. The artifact is named once the upload step took it, the
+// problems are where they were printed, and a cancelled run is told so (ADR-0243, amended). A package with a
+// broken digest stands in for the refused one: the summary reads its status alone.
+test("the step summary names an artifact only once it was uploaded, and the step that printed a package's problems (the phase-2 review of the remote route, 2026-11-10, F7)", async () => {
+  const { basePackage, collectedProject, seal } = await import('./artifact-fixtures.mjs');
+  const { payload, manifest } = basePackage(collectedProject());
+  const skipped = { JOB_STATUS: 'failure', VALIDATED: 'skipped', UPLOADED: 'skipped' };
+  const refused = summaryOf(seal(payload, manifest, { breakDigest: true }), { ...skipped, PACKAGED: 'failure' });
+  assert.ok(refused.includes('| artifact | (a package was written and not uploaded) |'), refused);
+  assert.doesNotMatch(refused, /fetchproof-corpus-v1-run-123/, refused);
+  assert.ok(refused.endsWith('\n**The package did not validate (FAIL).** The step that packages the corpus names its problems, and it was not uploaded: '
+    + 'do not review or build from it.\n'), refused);
+  const cancelled = summaryOf(null, { ...skipped, JOB_STATUS: 'cancelled', PACKAGED: 'skipped' });
+  assert.ok(cancelled.includes('| artifact | (no package was written) |'), cancelled);
+  assert.ok(cancelled.endsWith('\n**No package was written.** The run was cancelled before its package step wrote one: '
+    + 'there is nothing to review or build from.\n'), cancelled);
+  const unwritten = summaryOf(null, { ...skipped, PACKAGED: 'failure' });
+  assert.ok(unwritten.endsWith('\n**No package was written.** The step that packages the corpus refused it, and its log says why: '
+    + 'there is nothing to review or build from.\n'), unwritten);
+  for (const text of [refused, cancelled, unwritten]) assert.doesNotMatch(text, /names the step that failed|The step that validates it/, text);
+});
+
+// The phase-2 review of the remote route, round 2, 2026-11-13, R2-F4: a package that validated and was not uploaded -
+// the upload step failed (the artifact store's error, a private repository at its storage quota), or the run was
+// cancelled between the package step and the upload - got the last words of one that was: "This artifact is a
+// COLLECTED CORPUS ... README-FIRST.md inside the package lists the three review steps", or "This package is an
+// APPROVED brief. README-FIRST.md inside it says what to read before building", with nothing to download. It is said
+// to be written and not uploaded now, with nothing to download, and what it validated as (ADR-0243, amended
+// 2026-11-13).
+test("the step summary says a package that validated and was not uploaded is that, with nothing to download (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F4)", async () => {
+  const { basePackage, collectedProject, approvedProject, seal } = await import('./artifact-fixtures.mjs');
+  const { whatRemains } = await import('../lib/dispatch.mjs');
+  const sealed = (root) => { const { payload, manifest } = basePackage(root); return seal(payload, manifest); };
+  const [collected, approved] = [sealed(collectedProject()), sealed(approvedProject())];
+  const cases = [
+    ['the upload failed', collected, { JOB_STATUS: 'failure', UPLOADED: 'failure' },
+      'The step that uploads it failed, and its log says why. It validated as a COLLECTED CORPUS, not an approved brief.'],
+    ['the run was cancelled while it was validated', collected, { JOB_STATUS: 'cancelled', VALIDATED: 'cancelled', UPLOADED: 'skipped' },
+      'The run was cancelled before its upload step took it. It validated as a COLLECTED CORPUS, not an approved brief.'],
+    ['the run stopped before the upload', collected, { JOB_STATUS: 'failure', VALIDATED: 'failure', UPLOADED: 'skipped' },
+      'The run stopped before its upload step, and its log names the step that failed. It validated as a COLLECTED CORPUS, not an approved brief.'],
+    ['an approved brief whose upload failed', approved, { JOB_STATUS: 'failure', UPLOADED: 'failure' },
+      'The step that uploads it failed, and its log says why. It validated as an APPROVED brief.'],
+  ];
+  for (const [what, pkg, outcomes, why] of cases) {
+    const summary = summaryOf(pkg, outcomes);
+    assert.ok(summary.includes('| artifact | (a package was written and not uploaded) |'), `${what}: ${summary}`);
+    assert.ok(summary.endsWith(`\n**A package was written and not uploaded:** there is no package to download from this run. ${why}\n`), `${what}: ${summary}`);
+    assert.doesNotMatch(summary, /This artifact|inside it|inside the package|fetchproof-corpus-v1-run-123/, `${what}: ${summary}`);
+    // The review from six points of view, 2026-12-24, F-59: where the run kept what it had collected, the last sentence says so.
+    const kept = summaryOf(pkg, { ...outcomes, PARTIAL: 'success', PARTIAL_NAME: 'fetchproof-partial-run-123' });
+    assert.equal(kept, summary.replace(/\n$/, ' What the run had collected is in the artifact fetchproof-partial-run-123: the captures, the ledger and the other '
+      + 'project files a package would hold. It is not a package, and nothing has judged it.\n'), what);
+  }
+  // The step that packages the corpus holds the keys and compares them; this one does not, and that step's refusal stands (F-19).
+  assert.ok(summaryOf(collected, { JOB_STATUS: 'failure', PACKAGED: 'failure', VALIDATED: 'skipped', UPLOADED: 'skipped' })
+    .endsWith('\n**The package did not validate (FAIL).** The step that packages the corpus names its problems, and it was not uploaded: do not review or build from it.\n'));
+  // Uploaded, the last words are as before.
+  assert.ok(summaryOf(collected).endsWith(`\n**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not authorize building. ${whatRemains('REVIEW_IN_PROGRESS')} `
+    + '`manifest.json` carries the authorization state.\n'));
 });
 
 test('the caller reference is declared PUBLIC where a dispatcher will read it', () => {
@@ -348,6 +541,26 @@ test('the package is validated before it is uploaded', () => {
   assert.ok(validated < uploaded, 'the package must be validated before it is handed to anyone');
 });
 
+// The review from six points of view, 2026-12-24, F-59: after the collect step had spent credits, any later failure, and the
+// job's own time limit, ended the run with nothing uploaded. The collect step ends before the job does, and what it had
+// collected is uploaded under a name fetchCorpus takes for no package (dispatch.test.mjs).
+test('a run that stops after it collected uploads what it had, in time, under a name that is not a package\'s', () => {
+  const [job] = jobsOf(body).filter(({ name }) => name === 'collect');
+  const steps = job.body.split(/^ {6}- /m).slice(1);
+  const at = (re) => { const found = steps.filter((step) => re.test(step)); assert.equal(found.length, 1, `${found.length} steps match ${re}`); return steps.indexOf(found[0]); };
+  const minutes = (text, indent) => Number(text.match(new RegExp(`^ {${indent}}timeout-minutes: (\\d+)$`, 'm'))?.[1]);
+  const [collect, whole, keep, upload] = [at(/^name: collect\n/), at(/^ {10}name: \$\{\{ env\.ARTIFACT_NAME \}\}$/m), at(/artifact\.mjs" partial /), at(/^ {10}name: \$\{\{ env\.PARTIAL_NAME \}\}$/m)];
+  assert.ok(collect < whole && whole < keep && keep < upload, 'the package comes first, and what is kept without one after it');
+  assert.ok(minutes(steps[collect], 8) + 5 <= minutes(job.body, 4), 'the collect step leaves the job no time to keep what it collected');
+  assert.match(steps[keep], /^ {8}if: \(failure\(\) \|\| cancelled\(\)\) && steps\.collect\.outcome != 'skipped' && steps\.upload\.outcome != 'success'$/m);
+  assert.match(steps[upload], /^ {8}if: \(failure\(\) \|\| cancelled\(\)\) && steps\.partial\.outputs\.kept == 'yes'$/m);
+  assert.match(steps[upload], /^ {10}include-hidden-files: true$/m, 'the ledger is a dotfile, which the action leaves out unless told');
+  for (const [step, id] of [[collect, 'collect'], [whole, 'upload'], [keep, 'partial'], [upload, 'keep']]) assert.match(steps[step], new RegExp(`^ {8}id: ${id}$`, 'm'));
+  assert.match(body, /echo "PARTIAL_NAME=fetchproof-partial-\$suffix"/);
+  // The two steps that compare a file with the keys are given them, and no step prints one (above).
+  for (const step of [at(/"create",/), keep]) for (const key of ['FIRECRAWL_API_KEY', 'SERPAPI_API_KEY']) assert.ok(steps[step].includes(`${key}: \${{ secrets.${key} }}`), `${key}: ${steps[step].slice(0, 60)}`);
+});
+
 test('the upload fails rather than succeeding with nothing', () => {
   assert.ok(/if-no-files-found:\s*error/.test(body),
     'a green run that uploaded no artifact is the worst possible outcome: it looks like success');
@@ -420,9 +633,13 @@ test('an unbounded run is refused', () => {
     'max_pages is not bounded at both ends; a dispatch could ask for an arbitrary spend');
 });
 
-test('a paid run is never cancelled mid-flight', () => {
+test('a paid run is never cancelled mid-flight, nor one that waits for it', () => {
   assert.ok(/cancel-in-progress:\s*false/.test(body),
     'cancelling a paid collection wastes the credits already spent and can tear a scratch ledger');
+  // The phase-2 review of the collection, 2026-12-26, F18: by default a third run of one group cancels the second as it waits.
+  const grouped = fs.readdirSync(WORKFLOWS).map((name) => [name, executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8'))]).filter(([, text]) => /^concurrency:/m.test(text));
+  assert.deepEqual(grouped.map(([name]) => name), ['collect.yml', 'live-collection.yml'], 'the workflows whose runs wait for one another');
+  for (const [name, text] of grouped) assert.match(text, /^concurrency:\r?\n(?: {2}\S.*\r?\n)* {2}queue: max\r?$/m, name);
 });
 
 test('concurrency is per caller, not global', () => {
@@ -472,9 +689,9 @@ test('every third-party action is pinned to a commit SHA', () => {
 test('a credential reachable WITHOUT the environment fails the run', () => {
   // The property that makes "never fall back to repository secrets" enforceable rather
   // than aspirational. A job with no `environment:` can see only repository and
-  // organization secrets, so if the key resolves there, it is not behind the approval
-  // gate - and the question GitHub refuses to answer directly is answered by asking from
-  // a context that can only see one scope.
+  // organization secrets, so if the key resolves there, it is not kept in the
+  // environment - and the question GitHub refuses to answer directly is answered by asking
+  // from a context that can only see one scope.
   assert.ok(canaryJob().includes('scope-check'), 'there is no job proving the credential is scoped');
   assert.ok(!/environment:/.test(canaryJob()),
     'the scope canary declares an environment, which defeats it entirely - it must be able to see ONLY the unscoped secrets');
@@ -482,9 +699,9 @@ test('a credential reachable WITHOUT the environment fails the run', () => {
   assert.ok(/exit 1/.test(canaryJob()), 'the canary reports but does not fail the run');
 });
 
-test('the canary runs before anything is approved or spent', () => {
+test('the canary runs before anything is spent', () => {
   assert.ok(/needs:\s*scope-check/.test(body),
-    'collection does not depend on the scope check, so a misplaced credential would cost a reviewer\'s time and then credits');
+    'collection does not depend on the scope check, so a run would spend credits with a misplaced credential');
 });
 
 test('the canary never prints the credential, only whether it resolved', () => {
@@ -494,7 +711,7 @@ test('the canary never prints the credential, only whether it resolved', () => {
 
 test('the limit that genuinely remains is still stated honestly', () => {
   // Repository versus organization is undecidable from inside a job, and it does not
-  // matter: neither is behind the approval gate. Saying so is the difference between a
+  // matter: neither is kept in the environment. Saying so is the difference between a
   // documented boundary and an overstated guarantee.
   assert.ok(/undecidable is repository versus organization/i.test(yaml),
     'the workflow should say which distinction it still cannot make, and why that one does not matter');
@@ -510,7 +727,9 @@ test('the workflows that hold a key deny every job all cache access', () => {
   // docs/decisions/2026-09-26-actions-sept-changes U-4.
   for (const name of ['collect.yml', 'live-collection.yml']) {
     const file = path.join(WORKFLOWS, name);
-    if (!fs.existsSync(file)) continue;
+    // There, or this test fails: it skipped a missing file and guarded nothing (the fresh-eyes review of
+    // the test-runner fixes, 2026-11-09, finding 5).
+    assert.ok(fs.existsSync(file), `${name} is not there - renamed or removed - so its cache access went unchecked`);
     const text = executable(fs.readFileSync(file, 'utf8'));
     assert.ok(/^cache-mode:\s*none\s*$/m.test(text),
       `${name} does not declare a top-level \`cache-mode: none\`, so its jobs may read and write the Actions cache`);
@@ -567,10 +786,16 @@ test('every job in every workflow has its own time limit', () => {
     const jobs = jobsOf(executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8')));
     assert.ok(jobs.length > 0, `${name}: no jobs were found, so this test would prove nothing`);
     for (const job of jobs) {
-      assert.ok(/^ {4}timeout-minutes:\s*\d+\s*$/m.test(job.body),
+      assert.ok(/^ {4}timeout-minutes:\s*(?:\d+|\$\{\{ contains\(matrix\.os, 'windows'\) && \d+ \|\| \d+ \}\})\s*$/m.test(job.body),
         `${name}: job "${job.name}" has no timeout-minutes, so it may run for GitHub's default six hours`);
     }
   }
+  // A Windows leg no faster than the two-core PC the gate's own limit was measured on is cancelled with no test failing, so it has that
+  // limit until its own time is known. It had 30 minutes, then 90 by a figure the measure had passed (the review from six points of view,
+  // 2026-12-24, F-124; the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 19).
+  const [, windows, others] = jobsOf(fs.readFileSync(path.join(WORKFLOWS, 'offline-suite.yml'), 'utf8')).find(({ name }) => name === 'platform').body
+    .match(/^ {4}timeout-minutes: \$\{\{ contains\(matrix\.os, 'windows'\) && (\d+) \|\| (\d+) \}\}$/m) ?? [];
+  assert.ok(Number(windows) >= SUITE_TIMEOUT_MS / 60_000 && Number(others) >= 60, `the platform legs have ${windows} and ${others} minutes, and the gate gives the suite ${SUITE_TIMEOUT_MS / 60_000}`);
 });
 
 test('no failure elsewhere can cancel a platform leg, the Windows one included', () => {
@@ -600,19 +825,8 @@ test('no failure elsewhere can cancel a platform leg, the Windows one included',
 // a page to fetch. These tests RUN the plan-writing script the way the shell hands it to
 // node, because its behaviour - not its text - is the property.
 
-function planScript() {
-  const lines = yaml.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    if (!/node\s+-e\s+'\s*$/.test(lines[i])) continue;
-    const end = lines.findIndex((line, j) => j > i && (line.trim() === "'" || /^\s*'\s*\S/.test(line)));
-    const body = lines.slice(i + 1, end).join('\n');
-    if (body.includes('plan written:')) return body;
-  }
-  return null;
-}
-
 function runPlan(queries, { topic = 'a topic', maxPages = '3', prefer = '' } = {}) {
-  const script = planScript();
+  const script = scriptHolding(yaml, 'plan written:');
   assert.ok(script, 'the plan-writing script was not found in collect.yml - these tests are vacuous');
   const dir = tempDir('collect-plan-');
   fs.mkdirSync(path.join(dir, 'research'));
@@ -631,6 +845,14 @@ test('a dispatched line that is a URL is fetched, not searched', () => {
   assert.deepEqual(plan.queries.map((q) => q.q), ['upload-artifact v7 release notes']);
   assert.deepEqual(plan.urls.map((u) => u.url), [url]);
   assert.equal(plan.urls[0].type, 'S', 'the collector may not claim a page is primary; the reviewer promotes it');
+});
+
+test('a dispatched plan lets a run ask every line it was given, up to the most the kit takes', async () => {
+  const { planProblems, MOST_SEARCHES } = await import('../lib/research-run.mjs');
+  const { plan } = runPlan(Array.from({ length: 30 }, (_, i) => `question ${i + 1}`).join('\n'));
+  assert.equal(plan.queries.length, 30);
+  assert.equal(plan.maxSearches, MOST_SEARCHES, 'the scaffold\'s own cap leaves lines of the dispatch unasked');
+  assert.deepEqual(planProblems(plan), []);
 });
 
 test('URLs alone do not fall back to searching the topic, and nothing at all still does', () => {
@@ -655,14 +877,65 @@ test('only http(s) is a URL, and the plan line adds no second copy of one', () =
 
 
 // ADR-0129 (2026-10-02): a local run stops when the account runs out, so the operator
-// decides. The hosted collectors have nobody to ask, so each real run passes --fallback;
-// the dry run spends nothing and needs no flag. A workflow that lost the flag would turn
-// a paid dispatch into a stopped run with nothing to read.
-test('the unattended collectors pass --fallback on the run that spends', () => {
+// decides. The hosted collectors have nobody to ask, so each real run passes --fallback.
+// A workflow that lost the flag would turn a paid dispatch into a stopped run with nothing
+// to read. The dry run passes it too: it spends nothing, and without the flag its log said
+// "fallback: none" just above the run that has one (the phase-2 review of the docs, round 5,
+// 2026-12-24, finding 7).
+test('the unattended collectors pass --fallback on the run that spends, and on its preview', () => {
   for (const name of ['collect.yml', 'live-collection.yml']) {
     const text = fs.readFileSync(path.join(WORKFLOWS, name), 'utf8');
-    const runs = text.split('\n').filter((line) => /bin\/research\.mjs"/.test(line) && !/--dry-run/.test(line) && !/--status/.test(line));
-    assert.ok(runs.length >= 1, `${name} has no collecting run of research.mjs`);
+    const runs = text.split('\n').filter((line) => /bin\/research\.mjs"/.test(line) && !/--status/.test(line));
+    assert.deepEqual(runs.map((line) => /--dry-run/.test(line)), [true, false], `${name}: a preview and a collecting run of research.mjs`);
     for (const line of runs) assert.match(line, /--fallback/, `${name} runs the collector without --fallback: ${line.trim()}`);
   }
+});
+
+// The same review, round 3 (2026-12-23), finding 8: with --fallback, an empty account's one search went to http-keyless and
+// its pages to a browser, every check passed, and the live test of the Firecrawl adapter was green without an answer from
+// Firecrawl. Its ledger step is run here as the shell hands it to node.
+test('the live test fails where the transport it was dispatched for fetched nothing, and passes where one page fell back', () => {
+  const script = scriptHolding(fs.readFileSync(path.join(WORKFLOWS, 'live-collection.yml'), 'utf8'), 'the ledger records no successful fetch');
+  assert.ok(script, 'the ledger script was not found in live-collection.yml - this test is vacuous');
+  const judged = (dispatched, by) => {
+    const ledger = path.join(tempDir('live-ledger-'), 'fetches.jsonl');
+    fs.writeFileSync(ledger, by.map((transport) => `${JSON.stringify({ op: 'scrape', transport })}\n`).join(''));
+    return spawnSync(process.execPath, ['-e', script, ledger], { encoding: 'utf8', env: { PATH: process.env.PATH, TRANSPORT: dispatched } });
+  };
+  const fallback = judged('firecrawl-cli', ['browser', 'browser']);
+  assert.notEqual(fallback.status, 0, `green on pages Firecrawl did not fetch: ${fallback.stdout}`);
+  assert.match(fallback.stderr, /firecrawl-cli fetched none of the 2 page/, fallback.stderr);
+  for (const [dispatched, by] of [['firecrawl-cli', ['firecrawl-cli', 'browser']], ['http-keyless', ['http-keyless']], ['browser', ['browser']]]) {
+    const run = judged(dispatched, by);
+    assert.equal(run.status, 0, `${dispatched}, pages by ${by}: ${run.stderr}`);
+  }
+});
+
+// The same review, round 4 (2026-12-24), finding 18: with TRANSPORT gone from the step, the script above would hold every page to
+// "undefined", and no test saw it: the environment is read here from the step that runs the script.
+test('the step that asks which transport fetched is given the transport dispatched', () => {
+  const steps = executable(fs.readFileSync(path.join(WORKFLOWS, 'live-collection.yml'), 'utf8')).split(/^ {6}- /m);
+  const asking = steps.filter((step) => step.includes('process.env.TRANSPORT'));
+  assert.equal(asking.length, 1, 'the ledger step was not found in live-collection.yml - this test is vacuous');
+  assert.match(asking[0], /^ {8}env:\n(?: {10}.*\n)*? {10}TRANSPORT: \$\{\{ inputs\.transport \}\}$/m, asking[0].slice(0, 300));
+});
+
+// The same review and round, finding 14: the live workflow accepted ten pages and collects at --depth quick, which stops at four.
+test('the live workflow accepts no more pages than the depth it runs at collects', () => {
+  const text = fs.readFileSync(path.join(WORKFLOWS, 'live-collection.yml'), 'utf8');
+  const depths = [...executable(text).matchAll(/bin\/research\.mjs".*--depth (\w+)/g)].map((m) => m[1]);
+  assert.ok(depths.length >= 2 && new Set(depths).size === 1, `the dry run and the run are at one depth: ${depths}`);
+  const most = DEPTH_SCRAPES[depths[0]];
+  assert.equal(Number(executable(text).match(/"\$pages" -gt (\d+)/)?.[1]), most, `--depth ${depths[0]} collects at most ${most}`);
+  assert.equal(Number(text.match(/ {6}max_pages:\n {8}description: '[^']*\b1 to (\d+)\b/)?.[1]), most, 'the input does not say so');
+});
+
+// The phase-2 review of the docs, 2026-12-23, finding 12: the only figure the kit README gave for an artifact's life
+// was GitHub's 90 days, while the collector keeps its own for retention-days, and a paid corpus collected then is gone.
+test('the kit README says how long the collector keeps its artifact, as collect.yml sets it', () => {
+  const days = [...body.matchAll(/^\s*retention-days:\s*(\d+)\s*$/gm)].map((m) => m[1]);
+  assert.equal(new Set(days).size, 1, `collect.yml sets ${days.join(', ') || 'no'} retention-days`);
+  const readme = fs.readFileSync(path.join(KIT_ROOT, 'README.md'), 'utf8').split(/\s+/).join(' ');
+  assert.equal(readme.match(/The collector keeps its artifact (\d+) days/)?.[1], days[0],
+    'fetchproof/README.md does not give the figure collect.yml sets');
 });

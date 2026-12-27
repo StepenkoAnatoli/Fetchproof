@@ -6,9 +6,11 @@
 // whether an unknown is closed, and it will not change a status. That judgement is the
 // protocol's, and it belongs to a person.
 
-import { parseFlags, refuseUnknownFlags, checkFlagValues, exitAfterFlush } from '../lib/core.mjs';
+import '../lib/require-node.mjs';
+import { parseFlags, refuseUnknownFlags, checkFlagValues, exitAfterFlush, PATHS, resolve, readDocumentState, fileUnreadable } from '../lib/core.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
 import { evidenceContext, renderContext } from '../lib/evidence-context.mjs';
+import { printableJson } from '../lib/render.mjs';
 
 const { flags, positional } = parseFlags(process.argv.slice(2));
 // The unknown may be given as a bare argument instead of --unknown; beside either flag, one is stray.
@@ -33,6 +35,10 @@ Gathers, for one unknown: its wording and why it blocks, every evidence row it c
 each row's source title / URL / type / retrieval date, the Finding, a bounded excerpt of
 the captured page, and any row that supersedes it.
 
+A character a page hides - a zero-width space, a soft hyphen, a TAB, a joiner, a control -
+shows here as an escape, such as \\u200b for a zero-width space. A sentence copied from
+here into [quote: ...], escapes and all, is still found in its capture.
+
 It reads. Whether the evidence closes the unknown is your call - nothing here writes a
 status, and nothing here offers a verdict.
 `);
@@ -43,6 +49,14 @@ const corpus = readCorpus(root);
 const limit = Number(flags.limit) > 0 ? Number(flags.limit) : 420;
 
 if (!corpus.discovery.present) {
+  // A contract that is there and was not read is named, with the step that ends it: it was said not to be here, and to cd into the
+  // folder the command stood in (the phase-2 review of the reader, 2026-12-26, F8).
+  const why = corpus.problems.find((p) => p.file === PATHS.discovery);
+  const state = why ? {} : readDocumentState(resolve(root, PATHS.discovery));
+  if (why || state.unreadable) {
+    process.stderr.write(`${why ? `${PATHS.discovery} ${why.detail}` : fileUnreadable(resolve(root, PATHS.discovery), state).message}\n`);
+    process.exit(2);
+  }
   process.stderr.write(`no ${corpus.root ? 'research/DISCOVERY.md' : 'corpus'} here. cwd: ${root}\n`
     + 'The project is the current working directory; cd into it first.\n');
   process.exit(2);
@@ -68,7 +82,11 @@ if (!wanted.length) {
 const contexts = wanted.map((id) => evidenceContext(corpus, id, { limit }));
 
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify(flags.all ? contexts : contexts[0], null, 2)}\n`);
+  // A page's text, written with JSON's own escape for each character `printable` escapes: the value a
+  // parser reads is the corpus's, and the text holds nothing that begins a line, drives a terminal or
+  // hides. `JSON.stringify` leaves U+2028, C1, the bidirectional controls and the tag characters raw
+  // (the re-review of 2fe548f, C15-F2; ADR-0218).
+  process.stdout.write(`${printableJson(JSON.stringify(flags.all ? contexts : contexts[0], null, 2))}\n`);
 } else {
   process.stdout.write(contexts.map(renderContext).join(`\n${'-'.repeat(72)}\n\n`));
   process.stdout.write('\n');

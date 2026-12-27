@@ -1,6 +1,6 @@
 # Stage Handoffs
 
-<!-- Modified by Fetchproof on 2026-10-08: approval handoffs and unattended owner stops align with the governing Fetchproof note and ADR-0146; ADR-0150 adds complete-review/Git-ownership handoff guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-08: approval handoffs and unattended owner stops align with the governing Fetchproof note and ADR-0146; ADR-0150 adds complete-review/Git-ownership handoff guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-12-25 the last table says what gap-audit does without the kit (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 How auto-build hands each stage to the skill that owns it, what that skill must leave behind
 before the next stage may start, where auto-build adapts the skill's rules (and why), and what
@@ -209,4 +209,4 @@ set, not its full text; the result is weaker, and the report says so.
 | break-test            | Run, in an isolated worktree, at least: clean-checkout install and build; the gate with the declared toolchain version; tests under `TZ=Pacific/Kiritimati` and a non-UTF-8 locale; tests in randomized order; the gate offline after a warm cache; a missing-env-var probe. Reproduce before reporting; control for probe defects; fixes as separate commits; report null results. Mark the stage "fallback" in the report. |
 | gap-audit             | Read the delivered outputs against the task statement's purpose; list only gaps that point at a file, a flow or an observed behaviour; compare against two real equivalents per pass for at least two passes; label evidence states; state what is solid with evidence. Change nothing in this step. |
 | four-dimension-audit  | Grade SPEC, DESIGN, CORRECTNESS, QUALITY 0–10 from the diff and a clean run, strictly against the invocation; name every addition nobody asked for; say the grade is self-assessed. |
-| Fetchproof not deployed | No fallback for build-critical facts: Stage 1 stops with a kit finding and the install commands from the kit's README. Gap-audit's own fallback (environment fetch tools, claims capped at WELL-SUPPORTED) applies to its comparison claims only. |
+| Fetchproof not deployed | No fallback for build-critical facts: Stage 1 stops with a kit finding and the install commands from the kit's README. Gap-audit goes on without it: a comparison claim no capture holds is UNVERIFIED there. |

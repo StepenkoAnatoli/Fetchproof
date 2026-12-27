@@ -122,20 +122,24 @@ test('python is checked only when a command actually uses it', () => {
   assertEqual(report.git, undefined);
 });
 
+// It asked the host's own Python, and asserted nothing where there was one, which is every CI leg: it stayed green with the
+// exit made 1, and with the refusal gone. And its look, the one test's, was by name under the runner's scratch home, where
+// an install manager has no Python and could make one (the phase-2 review of the tests and harness, round 7, 2026-12-23,
+// findings 12 and 13). A program no host has is stood in for, through the seam checkGit and checkPython have.
 test('a missing prerequisite exits 3, distinctly from a product failure', () => {
-  let exited = null;
-  let written = '';
-  requireRuntime({
-    node: true, git: false, python: true,
-    // Stub the checks through the seam rather than uninstalling python.
-    exit: (code) => { exited = code; },
-    write: (text) => { written += text; },
-  });
-  // python IS present on this host, so this should pass; the exit-code contract is
-  // asserted through the shape rather than by breaking the host.
-  if (exited !== null) {
-    assertEqual(exited, 3, `a prerequisite failure must exit 3, got ${exited}`);
-    assert(written.includes('python'), written);
+  for (const [needs, said] of [[{ python: true }, 'python: no python on PATH'], [{ git: true }, 'git: git is not on PATH, or did not answer --version']]) {
+    const asked = [];
+    const exits = [];
+    let written = '';
+    requireRuntime({
+      node: true, ...needs,
+      run: (program) => { asked.push(program); return { error: Object.assign(new Error('ENOENT'), { code: 'ENOENT' }), status: null }; },
+      exit: (code) => { exits.push(code); },
+      write: (text) => { written += text; },
+    });
+    assertEqual(JSON.stringify(exits), '[3]', 'a prerequisite failure must exit 3, once');
+    assert(written.startsWith('this host cannot run that command:\n') && written.includes(said), written);
+    assert(asked.length > 0, 'the check did not go through the seam');
   }
 });
 

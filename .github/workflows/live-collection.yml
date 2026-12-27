@@ -1,6 +1,6 @@
 name: live-collection
 
-# THE ONLY WORKFLOW THAT SPENDS MONEY, AND THE ONLY ONE THAT TOUCHES A VENDOR.
+# WITH collect.yml, ONE OF THE TWO WORKFLOWS THAT CAN SPEND MONEY AND TOUCH A VENDOR.
 #
 # `offline-suite` deliberately cannot reach the network, which is right: a reviewer or a
 # fork must be able to re-run every check without being given a key. But that means the
@@ -17,7 +17,8 @@ name: live-collection
 #
 #   1. the vendor CLI is a major this adapter supports
 #   2. the collection command exited 0
-#   3. a ledger was written, and it parses
+#   3. a ledger was written, it parses, and the transport dispatched fetched a page in it: the
+#      run may finish on its fallback, which is no answer about the transport
 #   4. handoff exits 0                  - the corpus arrived whole
 #   5. the INTEGRITY checks pass        - provenance, corpus-shape, citations,
 #                                         transport-provenance, hygiene
@@ -46,7 +47,7 @@ on:
   workflow_dispatch:
     inputs:
       max_pages:
-        description: 'Pages to collect (each costs at least one credit)'
+        description: 'Pages to collect, 1 to 4 (each costs at least one credit, a PDF one more for each of its pages)'
         required: true
         default: '2'
       transport:
@@ -65,12 +66,14 @@ on:
 # Paid runs are SERIALISED.
 #
 # max_pages bounds one run. It does not bound the meter: two dispatches a second apart
-# spend concurrently, and a reader who sees "max 10 pages" reasonably believes that is the
+# spend concurrently, and a reader who sees "1 to 4 pages" reasonably believes that is the
 # ceiling. `cancel-in-progress: false` is deliberate - cancelling a paid collection
-# mid-flight wastes the credits already spent and can leave a scratch ledger torn.
+# mid-flight wastes the credits already spent and can leave a scratch ledger torn. `queue: max`
+# lets each wait its turn, as in collect.yml.
 concurrency:
   group: live-collection
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -122,9 +125,11 @@ jobs:
           MAX_PAGES: ${{ inputs.max_pages }}
         run: |
           pages="$MAX_PAGES"
-          case "$pages" in (''|*[!0-9]*) echo "max_pages must be a whole number"; exit 1;; esac
-          if [ "$pages" -lt 1 ] || [ "$pages" -gt 10 ]; then
-            echo "max_pages=$pages is outside 1..10."
+          # Two digits at most: past the range of the test below, it is an error and not true, and the run went on.
+          case "$pages" in (''|*[!0-9]*|???*) echo "max_pages must be a whole number from 1 to 4"; exit 1;; esac
+          # 4 is what --depth quick, the depth this workflow runs at, collects at most: 10 was accepted, and collected 4.
+          if [ "$pages" -lt 1 ] || [ "$pages" -gt 4 ]; then
+            echo "max_pages=$pages is outside 1..4."
             echo "This workflow spends real credits; a larger run belongs on a machine where"
             echo "somebody is watching the meter, not in CI."
             exit 1
@@ -143,7 +148,7 @@ jobs:
       # because the new, empty environment had no key. A key added later at REPOSITORY
       # scope would have been read straight through it.
       #
-      # Only the metered route needs it: the keyless route reads no credential and spends
+      # Only the metered route needs it: the other two are given no credential below, and spend
       # nothing. The same honest limit as collect.yml applies - a repository-level variable
       # of this name would defeat the check, which makes doing so a deliberate act.
       - name: the environment is the one this workflow names, not an auto-created one
@@ -158,6 +163,7 @@ jobs:
             echo "with that name - or its variables are unset."
             echo "Fix: Settings > Environments > live-collection > add variable"
             echo "     FETCHPROOF_LIVE_ENV = live-collection, and add the secret FIRECRAWL_API_KEY."
+            echo "     Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             exit 1
           fi
           if [ "$DECLARED_ENV" != "$expected" ]; then
@@ -206,17 +212,18 @@ jobs:
           '
 
       - name: the key is present, and is never printed
+        if: inputs.transport == 'firecrawl-cli'
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          TRANSPORT: ${{ inputs.transport }}
         run: |
-          if [ -z "${FIRECRAWL_API_KEY:-}" ] && [ "$TRANSPORT" = 'firecrawl-cli' ]; then
+          # Tested, never expanded: `${KEY:-no}` is the key itself whenever it is set.
+          if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is not set for the live-collection environment."
             echo "Add it under Settings > Environments > live-collection, or run with transport=http-keyless."
+            echo "Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             exit 1
           fi
-          # Tested, never expanded: `${KEY:-no}` is the key itself whenever it is set.
-          if [ -n "${FIRECRAWL_API_KEY:-}" ]; then echo "credential present: yes"; else echo "credential present: no (keyless route)"; fi
+          echo "credential present: yes"
 
       # The browser transport renders with a local Chromium (ADR-0088); GitHub's Ubuntu image
       # ships Google Chrome. Named before collecting, so a missing browser fails here in
@@ -234,11 +241,13 @@ jobs:
       # From here every step is REQUIRED. `set -e` is on and nothing is swallowed.
       - name: collect into a scratch project, never the repository's corpus
         env:
-          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          # Both keys go to the metered transport alone, whose environment was checked above: a keyless dispatch read
+          # them too, unchecked, and spent a SerpAPI search (the review from six points of view, 2026-12-24, F-120).
+          FIRECRAWL_API_KEY: ${{ inputs.transport == 'firecrawl-cli' && secrets.FIRECRAWL_API_KEY || '' }}
           # Optional. Present, the search side merges SerpAPI with the fetch provider
           # (ADR-0027) - the only way this workflow exercises lib/serpapi.mjs, which its
           # header says to run it after changing. Absent, the search is the fetch provider.
-          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+          SERPAPI_API_KEY: ${{ inputs.transport == 'firecrawl-cli' && secrets.SERPAPI_API_KEY || '' }}
           FETCHPROOF_TRANSPORT: ${{ inputs.transport }}
           MAX_PAGES: ${{ inputs.max_pages }}
         run: |
@@ -278,12 +287,15 @@ jobs:
           # The dry run comes AFTER the plan has its query: research.mjs refuses an empty
           # plan, dry run included (d20c686), and ran before the edit until 2026-09-28, so
           # every dispatch failed here with exit 2. It also now previews the real plan.
-          node "$kit/bin/research.mjs" --dry-run --depth quick
+          node "$kit/bin/research.mjs" --dry-run --depth quick --fallback
           # --fallback: unattended, so an exhausted account finishes the run on a free
-          # transport rather than stopping to ask (ADR-0129).
+          # transport rather than stopping to ask (ADR-0129). The step below then asks that
+          # the transport dispatched fetched at least one of the pages.
           node "$kit/bin/research.mjs" --depth quick --fallback
 
-      - name: a ledger was written, and it parses
+      - name: a ledger was written, it parses, and the transport dispatched fetched a page
+        env:
+          TRANSPORT: ${{ inputs.transport }}
         run: |
           set -e
           cd "$RUNNER_TEMP/live-project"
@@ -298,7 +310,10 @@ jobs:
             const parsed = rows.map((line, i) => { try { return JSON.parse(line); } catch { throw new Error(`ledger line ${i + 1} does not parse`); } });
             const fetched = parsed.filter((r) => r.op !== "fail");
             if (!fetched.length) throw new Error("the ledger records no successful fetch");
-            console.log(`${parsed.length} ledger entries, ${fetched.length} successful`);
+            const by = process.env.TRANSPORT;
+            const own = fetched.filter((r) => r.transport === by);
+            if (!own.length) throw new Error(`${by} fetched none of the ${fetched.length} page(s): the run finished on its fallback, so it says nothing of ${by}`);
+            console.log(`${parsed.length} ledger entries, ${fetched.length} successful, ${own.length} of them by ${by}`);
           ' "$ledger"
 
       - name: the corpus arrived whole, and passes its integrity checks

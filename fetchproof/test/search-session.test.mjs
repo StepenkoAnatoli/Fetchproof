@@ -4,9 +4,12 @@
 // once, so `runResearch` and `decompose` are tested for what they DO with an answer and not
 // for how it was obtained.
 
-import { test, describe, assert } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT } from './harness.mjs';
 import { searchSession, searchPatiently, mergeByRank } from '../lib/search-session.mjs';
 import { mergeByRank as viaResearchRun, searchPatiently as patientlyViaResearchRun } from '../lib/research-run.mjs';
+import { creditsPolicy } from '../lib/credits.mjs';
+import * as firecrawl from '../lib/firecrawl.mjs';
+import * as serpapi from '../lib/serpapi.mjs';
 
 describe('search-session');
 
@@ -49,7 +52,7 @@ test('one provider: its answer is attributed to it and counted on its meter', ()
   assert.equal(found.results.length, 2);
   assert.deepEqual(search.calls, [{ text: 'rate limits', limit: 5 }]);
   assert.equal(fetch.calls.length, 0, 'the fetch provider was asked to search');
-  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { 'search-a': 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { 'search-a': 1 }, searchesAnswered: { 'search-a': 1 }, searchesAsked: 1, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
   assert.deepEqual(recorded, []);
   assert.deepEqual(lines, ['  search     found 2 for "rate limits" (search-a)']);
   assert.equal(s.name, 'search-a');
@@ -62,6 +65,11 @@ test('no search side: the fetch adapter searches, as every caller did before the
   assert.equal(s.name, 'fetch');
   assert.equal(s.ask('q').provider, 'fetch');
   assert.deepEqual(s.meters().searchesOn, { fetch: 1 });
+  // One that reports no meter, as the keyless route and SearXNG do, has answered all the same, and a failed ask is no answer (the
+  // phase-2 review of the docs, round 4, 2026-12-24, finding 10's class).
+  const free = session({ adapter: provider({ name: 'free', used: null, fail: ['timed out'] }) }).s;
+  for (const text of ['one', 'two', 'three']) free.ask(text);
+  assert.deepEqual([free.meters().searchesOn, free.meters().searchesAnswered, free.meters().searchFailuresOn], [{}, { free: 2 }, { free: 1 }]);
 });
 
 test('a failed ask is one failure on its provider, and the fetch provider is asked once instead', () => {
@@ -192,7 +200,7 @@ test('a merge asks every provider, interleaves by rank, attributes every row, an
   assert.deepEqual(found.results.map((r) => r.url), ['https://x.example/1', 'https://shared.example/', 'https://y.example/1']);
   assert.deepEqual([...found.results[1].providers].sort(), ['a', 'b'], 'a URL both returned is attributed to both');
   assert.equal(fetch.calls.length, 0);
-  assert.deepEqual(s.meters(), { searchesUsed: 2, searchesOn: { a: 1, b: 1 }, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 2, searchesOn: { a: 1, b: 1 }, searchesAnswered: { a: 1, b: 1 }, searchesAsked: 2, searchCreditsEstimate: 2, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
   assert.deepEqual(recorded, []);
   assert.deepEqual(lines, ['  searched   a 2, b 2 -> 3 distinct']);
 });
@@ -212,6 +220,34 @@ test('a merge survives one provider: the miss is recorded as covered, the query 
   assert.deepEqual(m.searchesOn, { b: 1 });
   assert.equal(m.degraded, 0, 'a merge never degrades: the other provider is the cover');
   assert.deepEqual(lines, ['  search failed on a: quota', '  searched   b 2 -> 2 distinct']);
+});
+
+// The other independent audit of 2026-11-04, its section 8 and its security notes: the comments on
+// `searchAdapters`, here and in `runResearch`, said a merge's providers are "asked in parallel";
+// `askAll` asks them one after another, in the order given (the map said so). The comments now do.
+test('a merge asks its providers one after another, in the order given, as the comments say', () => {
+  const order = [];
+  const traced = (name) => {
+    const p = provider({ name });
+    const ask = p.search;
+    p.search = (text, opts) => {
+      order.push(`${name} asked`);
+      const r = ask(text, opts);
+      order.push(`${name} answered`);
+      return r;
+    };
+    return p;
+  };
+  const b = traced('b');
+  const a = traced('a');
+  const { s } = session({ adapter: provider({ name: 'fetch' }), searchAdapter: b, searchAdapters: [b, a] });
+  assert.equal(s.ask('q').ok, true);
+  assert.deepEqual(order, ['b asked', 'b answered', 'a asked', 'a answered']);
+  for (const file of ['search-session.mjs', 'research-run.mjs']) {
+    const source = fs.readFileSync(path.join(KIT_ROOT, 'lib', file), 'utf8');
+    assert.doesNotMatch(source, /asked in parallel/, `lib/${file} says a merge's providers are asked in parallel`);
+    assert.ok(source.includes('asked one after another, in the order given'), `lib/${file} no longer says how a merge asks`);
+  }
 });
 
 test('the covered mark is handed over at once and set afterwards, so a sink that copies the row at record time sees no covered', () => {
@@ -241,6 +277,23 @@ test('a merge where every provider fails is a failed ask on each, not a degrade,
   assert.deepEqual(recorded, [{ query: 'q', error: 'x', provider: 'a' }, { query: 'q', error: 'y', provider: 'b' }]);
   assert.deepEqual(s.meters().searchFailuresOn, { a: 1, b: 1 });
   assert.equal(lines.at(-1), '  search failed on every provider: q');
+});
+
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 1: a query an adapter refuses for its text was one more failed
+// search to the coordinator, whose words had it asked again, as written, on every run.
+test('a text every provider asked refuses is marked for the coordinator, and one another provider only failed on is not', () => {
+  const refusing = (name, shown = '') => ({ name, search: (text) => ({ ok: false, textRefused: true, query: shown || text, results: [], error: 'reword it' }) });
+  const failing = (name) => provider({ name, fail: ['HTTP 503'] });
+  const asked = (options) => { const found = session(options).s.ask('- a list item'); return [found.ok, found.refusedText]; };
+  assert.deepEqual(asked({ adapter: refusing('a') }), [false, '- a list item']);
+  assert.deepEqual(asked({ adapter: refusing('b'), searchAdapter: refusing('a') }), [false, '- a list item'], 'the provider it fell back to refused it as well');
+  assert.deepEqual(asked({ adapter: failing('b'), searchAdapter: refusing('a') }), [false, undefined], 'the provider it fell back to was only down');
+  assert.deepEqual(asked({ adapter: refusing('b'), searchAdapter: failing('a') }), [false, undefined]);
+  const merged = (...all) => asked({ adapter: provider({ name: 'fetch' }), searchAdapter: all[0], searchAdapters: all });
+  assert.deepEqual(merged(refusing('a'), refusing('b')), [false, '- a list item']);
+  assert.deepEqual(merged(refusing('a'), failing('b')), [false, undefined]);
+  assert.deepEqual(merged(refusing('a'), provider({ name: 'b' })), [true, undefined], 'answered by the other');
+  assert.deepEqual(merged(refusing('a'), refusing('b', '[withheld]')), [false, '[withheld]'], 'a text one adapter withholds is withheld');
 });
 
 test('a vendor rate limit is waited out with the vendor\'s own delay, bounded by maxRateLimitRetries', () => {
@@ -304,8 +357,39 @@ test('meters() is a reading, not the ledger: a caller cannot move the counts', (
   s.ask('q');
   const m = s.meters();
   m.searchesOn.a = 99;
+  m.searchesAnswered.a = 99;
   m.searchesUsed = 99;
-  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { a: 1 }, searchCreditsEstimate: 0, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+  assert.deepEqual(s.meters(), { searchesUsed: 1, searchesOn: { a: 1 }, searchesAnswered: { a: 1 }, searchesAsked: 1, searchCreditsEstimate: 0, searchFailures: 0, searchFailuresOn: {}, degraded: 0 });
+});
+
+// Fable's review, 2026-12-24, F-12 (ADR-0300): what auto-collect holds to the day's limit is each ask a provider may charge for.
+test('a search is counted as one that may be paid for unless its provider is free, did not take its text, or had no credits left', () => {
+  const asked = (search, credits = null) => { const { s } = session({ adapter: search, ...(credits ? { credits } : {}) }); s.ask('q'); return s.meters().searchesAsked; };
+  for (const name of ['http-keyless', 'searxng']) assert.equal(asked(provider({ name })), 0, name);
+  for (const name of ['firecrawl-cli', 'serpapi', 'one the kit does not know']) {
+    assert.equal(asked(provider({ name })), 1, name);
+    assert.equal(asked(provider({ name, fail: ['the request timed out'] })), 1, `${name}: a search that timed out may have been charged`);
+  }
+  assert.equal(asked({ name: 'firecrawl-cli', search: (query) => ({ ok: false, query, results: [], error: 'leave out the marks', textRefused: true }) }), 0, 'a text its provider refused was counted');
+  // Each vendor in its own words, in a run that has a credits policy and in phase 0, which has none: the policy was asked, and knew the
+  // transport that fetches alone (the phase-2 review of the collection, 2026-12-26, F15). It is not asked again either.
+  for (const [one, says] of [[firecrawl, 'Insufficient credits to perform this request'], [serpapi, 'Your account has run out of searches.']]) {
+    for (const policy of [false, true]) {
+      const empty = { ...provider({ name: one.name, fail: [says] }), creditsExhausted: one.creditsExhausted };
+      const adapter = provider({ name: 'http-keyless', searchable: false });
+      const credits = policy ? creditsPolicy({ adapter, ask: (p, text) => p.search(text, { limit: 5 }) }) : null;
+      const { s } = session({ adapter, searchAdapter: empty, searchExplicit: true, credits });
+      assert.deepEqual([s.ask('q').ok, s.ask('r').ok, s.meters().searchesAsked, empty.calls.length, credits?.stopped?.provider ?? null],
+        [false, false, 0, 1, policy ? one.name : null], `${one.name}, ${policy ? 'with a policy' : 'in phase 0'}`);
+    }
+    assert.equal(one.creditsExhausted('Too many requests'), false, 'a rate limit is no empty account');
+  }
+  // A merge asks each of its providers: the one that charges counts, the free one beside it does not.
+  const both = [provider({ name: 'serpapi' }), provider({ name: 'http-keyless' })];
+  const { s } = session({ adapter: both[1], searchAdapter: both[0], searchAdapters: both });
+  s.ask('q');
+  s.ask('r');
+  assert.equal(s.meters().searchesAsked, 2);
 });
 
 // Found 2026-10-03 probing the module with hostile inputs: a session built with no provider
@@ -339,6 +423,19 @@ test('a result that is not an object, and results that are not an array, never r
   const got = odd.ask('q');
   assert.equal(got.ok, true);
   assert.deepEqual(got.results, [], 'a string is not a list of results');
+});
+
+// Fable's review, 2026-12-24, F-67: the URL parser drops a line break, so a URL holding one was a web page to `isWebUrl`, and was written into MAP.md,
+// and logged, as the lines it held.
+test('a result\'s URL is one line: one holding white space or a control character is taken as the URL parser writes it', () => {
+  const plain = 'https://x.example/a%20b?q=caf\u00e9#c';
+  const results = ['https://x.example/a\n# b', ' https://x.example/c d', 'https://x.example/e\u001b[2J', plain, 'no URL\nat all'].map((url) => ({ url, title: 'T' }));
+  for (const merged of [false, true]) {
+    const one = { name: 'a', search: () => ({ ok: true, results }) };
+    const { s } = session({ adapter: provider({ name: 'f' }), searchAdapter: one, ...(merged ? { searchAdapters: [one, provider({ name: 'b' })] } : {}) });
+    const urls = s.ask('q').results.map((row) => row.url).filter((url) => !url.includes('//b.example'));
+    for (const url of ['https://x.example/a#%20b', 'https://x.example/c%20d', 'https://x.example/e%1B[2J', plain]) assert.ok(urls.includes(url), `${url} is not among ${JSON.stringify(urls)}`);
+  }
 });
 
 // Found 2026-10-03 probing: `assertReady` read `notReady` off the search side only, so a merge
@@ -423,6 +520,27 @@ test('an async provider is a failed ask that says so, and a throw that cannot be
   assert.match(bad.error, /poison threw: a value that cannot be rendered as text/);
 });
 
+// Fable's review, 2026-12-24, F-62 (ADR-0306): the SerpAPI adapter refused a query that held its key, and the session gave the same text
+// to the provider beside it - on a command line, or in an address - and to the failure log, and answered ok, so nobody was told.
+test('a text that holds a key this machine holds is put to no provider, and is logged, recorded and handed back with the value withheld', () => {
+  const key = ['held', 'by', 'this', 'machine', '0123456789'].join('');
+  const held = [{ name: 'SERPAPI_API_KEY', value: key }, { name: "the machine config's serpapiKey", value: `${key}-longer` }];
+  const shown = 'why does [SERPAPI_API_KEY withheld] not work, nor [the machine config\'s serpapiKey withheld]';
+  for (const [name, options] of [['a merge', { searchAdapters: ['search-a', 'fetch'] }], ['one that would degrade', { searchAdapter: 'search-a' }], ['the fetch provider', {}]]) {
+    const asked = { 'search-a': provider({ name: 'search-a' }), fetch: provider({ name: 'fetch' }) };
+    const { s, lines, recorded } = session({ adapter: asked.fetch, held,
+      ...(options.searchAdapter ? { searchAdapter: asked[options.searchAdapter] } : {}), ...(options.searchAdapters ? { searchAdapters: options.searchAdapters.map((one) => asked[one]) } : {}) });
+    const found = s.ask(`why does ${key} not work, nor ${key}-longer`);
+    assert.deepEqual([found.ok, found.query, found.refusedText, found.results], [false, shown, shown, []], name);
+    assert.match(found.error, /^the text holds the value of the machine config's serpapiKey, which a provider would keep as a search term, so nothing was sent: /);
+    assert.deepEqual(recorded.map((row) => row.query), [shown], name);
+    assert.ok(!JSON.stringify([found, lines, recorded, s.meters()]).includes(key), `${name}: the value was kept`);
+    assert.equal(s.meters().searchesAsked, 0, 'a text nobody was given was counted as a search');
+    assert.equal(s.ask('rate limits').ok, true);
+    assert.deepEqual(Object.values(asked).flatMap((one) => one.calls.map(({ text }) => text)).filter((text) => text !== 'rate limits'), [], `${name}: a provider was given the text`);
+  }
+});
+
 test('searchPatiently and mergeByRank live here and stay importable from research-run', () => {
   assert.equal(viaResearchRun, mergeByRank);
   assert.equal(patientlyViaResearchRun, searchPatiently);
@@ -452,6 +570,11 @@ test('searchPatiently waits the retryAfterMs a provider read from the server', (
   assert.equal(gaveUp.ok, false);
   assert.equal(tries, 2, 'one wait at the cap, one more ask');
   assert.deepEqual(waited, [60_000]);
+
+  // That number is all the keyless route says of a wait: the words its error quotes are the page's (Fable's review, 2026-12-24, F-130).
+  const worded = { name: 'http-keyless', search: (q) => { tries += 1; return { ok: false, query: q, results: [], error: 'HTTP 500 - the server said: "Rate limit exceeded"' }; } };
+  searchPatiently(worded, 'q', { limit: 8, sleep: (ms) => waited.push(ms) });
+  assert.deepEqual([tries, waited], [3, [60_000]], 'a search page\'s title made the search wait');
 });
 
 // Review of #313 (2026-10-18): each query waited its own two retries, so ten queries to a

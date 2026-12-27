@@ -1,6 +1,6 @@
 # ADR-0130: The kit is licensed under PolyForm Shield 1.0.0; its captured pages are not
 
-Date: 2026-10-02
+Date: 2026-10-02 (amended 2026-12-25 and 2026-12-27, below)
 Status: accepted
 Evidence: `docs/decisions/2026-10-02-licence-and-captured-pages/` (U-01..U-07)
 
@@ -60,3 +60,38 @@ LICENSE file and REUSE marks paths individually (U-07).
   grant nothing, say so - is what this repository can honestly do.
 - **A licence notice in every capture's front matter**: a format change under the freeze
   (ADR-0117), and REUSE.toml says the same thing once for every path.
+
+## Amendment, 2026-12-25 - every copy carries its licence, and two skills name whom they follow
+
+Fable's review, 2026-12-24, F-38 and F-78. The licence texts stood at the repository's root alone. `install.mjs` copies
+`fetchproof/`, `--into` writes the skills into a project that is then committed and pushed, and `new-project.mjs` writes the kit's
+words into one, and none of these copies named a licence. PolyForm Shield asks whoever passes on a copy to give its terms or their
+URL, and the required notice; the Apache License 2.0 asks for a copy of itself. And two of the received skills, `brainstorming` and
+`improve-codebase-architecture`, follow MIT-licensed skills of the same name by other authors, which nothing here said.
+
+- `fetchproof/LICENSE` is the root's file, byte for byte.
+- The kit's own skills, its notes beside two received ones, and the scaffold's `AGENTS.md` end with the licence's URL and the
+  required notice.
+- The folder of each received skill holds `LICENSE.txt`: whose it is, and the Apache text; for those two, also the notice and the
+  licence of the skill they follow.
+- `NOTICE`, `REUSE.toml` and `LICENSES/MIT.txt` credit the two authors. Only what a public page confirms is credited: the texts were
+  compared on 2026-12-25 with obra/superpowers v6.3.0 and mattpocock/skills at 04fee67, and the licence texts are copies of those
+  repositories' own.
+
+A test holds the licence of each copy and the two credits in `NOTICE`.
+
+Rejected: a `license` key in each skill's front matter, which changes every received file and carries no notice; a copy of `NOTICE`
+in the deployed kit, most of which is about captured pages, and those are not deployed.
+
+## Amendment, 2026-12-27 - the fixtures that hold captured text are excluded by name, in the deployed kit too
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), finding 6. The last words above are not so. An install copies the
+kit's tests, and seven of their fixtures are answers of Firecrawl and SerpAPI as they came: two hold a whole page of docs.firecrawl.dev,
+whose repository names no licence, one a page of Google results, and four the passages that a search brought. `LICENSE` claimed the
+tests, and it, `NOTICE` and `REUSE.toml` excepted `research/raw/` alone.
+
+- `LICENSE`, `NOTICE` and `REUSE.toml` name those fixtures beside `research/raw/`, and no licence is granted over them either.
+- `NOTICE` is still not deployed. `LICENSE`, which is, names the files itself and gives the address of `NOTICE`.
+- A test holds that every recorded answer among the fixtures is named in the three.
+
+Rejected: cutting the fixtures to the lines the tests read. The adapters are then tested on a text that no vendor sent.

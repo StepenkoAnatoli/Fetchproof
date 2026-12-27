@@ -28,7 +28,7 @@ presence alone is not readiness (ADR-0095).
    warnings the brief lists still apply.
 5. Check the classified MAP and rewritten extractor Findings. The intact handoff,
    PASS and completed/current review are the existing role-agnostic approval
-   conditions (`lib/artifact.mjs`); no machine-role predicate is added by this skill.
+   conditions (`lib/artifact-state.mjs`); no machine-role predicate is added by this skill.
 
 For a Git builder request, `collected` delivers captures. Read and judge them, then
 report any review-only gap in prose for the collector to record in Findings, unknown
@@ -53,3 +53,6 @@ review and re-packaging of a received package remains available without collecti
 
 The first build step the brief names is done, each claim in the report carries
 verified / untested / expected, and `commit-report`'s five parts are written.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

@@ -30,3 +30,6 @@ tracker, two versions:
 4. Carry it into the brief's **Contradictions** section (`brief-writer`).
 
 Never average two numbers, and never drop the side you did not choose.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

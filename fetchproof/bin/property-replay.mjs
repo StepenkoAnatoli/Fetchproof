@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Read-only deterministic replay for persisted graph and canonical-hash seeds.
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDirectory } from '../lib/core.mjs';

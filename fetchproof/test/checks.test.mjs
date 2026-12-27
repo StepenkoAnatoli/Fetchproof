@@ -3,14 +3,16 @@
 // tests (ADR-0004).
 
 import path from 'node:path';
-import { test, describe, assert, makeProject, makePassingProject, corrupt, fs, tempDir } from './harness.mjs';
-import { PATHS, resolve, writeText, readText, today, sha256File } from '../lib/core.mjs';
+import { test, describe, assert, makeProject, makePassingProject, corrupt, rechained, fs, tempDir } from './harness.mjs';
+import { PATHS, HEADERS, resolve, writeText, readText, today, sha256File, ageInDays } from '../lib/core.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
-import { readCorpus, captureOf } from '../lib/corpus.mjs';
+import { runResearch, planProblems } from '../lib/research-run.mjs';
+import { readCorpus, captureOf, appendRow, sectionOf, parseCapture } from '../lib/corpus.mjs';
 import { CHECKS, CHECK_NAMES, runCheck, runChecks, supersededRows } from '../lib/checks.mjs';
-import { verifyLedger, rebuildLedger, appendFetch } from '../lib/provenance.mjs';
+import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
 import { renderBrief } from '../lib/brief.mjs';
+import { firstFinding } from '../lib/finding.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { UNIVERSAL_DIMENSIONS, coverageOfUniversals } from '../lib/dimensions.mjs';
 
@@ -55,17 +57,43 @@ test('discovery-contract: a status that is not CLOSED or KNOWN-UNKNOWN fails', (
   assert.ok(failures(findings).some((f) => f.rule === 'status'));
 });
 
-test('discovery-contract: an empty build intent fails', () => {
+// Fable's review, 2026-12-24, F-25: the scaffold's own words under Build intent were read as an intent. The brief gave them as
+// its Intent, and a package made from it authorized building.
+test('discovery-contract: a build intent that is empty, or holds no word beside the scaffold\'s, fails', () => {
+  const asked = sectionOf(fs.readFileSync(path.join(KIT_ROOT, 'template', 'research', 'DISCOVERY.md'), 'utf8'), 'Build intent');
+  const [first, second] = asked.replace(/_/g, '').replace(/\n/g, ' ').split(/(?<=\.) /);
+  assert.ok(first.startsWith('What is being built') && second.endsWith('works.'), 'the premise: the scaffold asks in two sentences');
   const dir = makePassingProject();
-  corrupt(dir, PATHS.discovery, (text) => text.replace(/## Build intent[\s\S]*?## Unknowns/, '## Build intent\n\n## Unknowns'));
-  assert.ok(failures(runCheck('discovery-contract', snapshot(dir))).some((f) => f.rule === 'build-intent'));
+  const contract = readText(resolve(dir, PATHS.discovery));
+  const read = (intent, next = '## Unknowns') => {
+    writeText(resolve(dir, PATHS.discovery), contract.replace(/## Build intent[\s\S]*?## Unknowns/, () => `## Build intent\n\n${intent}\n\n${next}`));
+    const corpus = snapshot(dir);
+    return [failures(runCheck('discovery-contract', corpus)).map((f) => f.rule), corpus.intent];
+  };
+  for (const none of ['', asked, `${first} ${second}`, `- ${second}\n- ${first}`, `**${first.toUpperCase()}**`]) assert.deepEqual(read(none), [['build-intent'], ''], none);
+  for (const own of [`${asked}\n\nA client that waits its turn.`, `A client that waits its turn. ${second}`, `> ${first}\n\nA CLI, for one team.`, 'What is being built: a CLI.']) {
+    assert.deepEqual(read(own), [[], own], own);
+  }
+  // The phase-2 review of the reader, 2026-12-26, F19 and F20: nor what GitHub shows nobody beside them, nor what stands under the next
+  // heading, however that is written, nor a TODO. A rule under an intent, which GitHub reads as a heading, ends none.
+  for (const none of [`${asked}\n\n<!-- ask Ana -->`, `${asked} <!-- fill\nthis in -->`, `${asked}<br>`, `${asked}\n\n&nbsp;`, `${asked}\n\n[//]: # (x)`,
+    `${asked}\n\n[^1]: a note`, `---\n\n<!-- An importer. -->`, '~~An importer.~~', 'TODO', '_TBD_', '**TODO**', 'TODO: decide with Ana', `**TODO** - ${asked}`]) assert.deepEqual(read(none), [['build-intent'], ''], none);
+  for (const next of ['Unknowns\n--------', ' ## Unknowns', '   ## Unknowns', '**Unknowns**', '', '  ## Notes\n\nAsk Ana what it may cost.\n\n## Unknowns']) {
+    for (const none of ['', asked]) assert.deepEqual(read(none, next), [['build-intent'], ''], `${none ? 'the scaffold\'s words' : 'nothing'}, then "${next}"`);
+    assert.deepEqual(read('A CLI, for one team.', next)[0], [], `an intent, then "${next}"`);
+  }
+  for (const own of ['An importer for a shop.\n---', `${asked}\n\nAn importer for a shop.\n---`, 'An importer.\n---\nIt reads PDFs.', 'Todo lists for teams.', 'An importer.\n\n**TODO**: ask Ana how many a month.',
+    '~~TODO~~ An importer.', '<https://example.invalid/the-spec>', '| Goal | For |\n|---|---|\n| An importer | shops |']) assert.deepEqual(read(own), [[], own], own);
 });
 
-test('citations: a row whose capture is not on disk fails', () => {
+// The second half since 2026-12-26 (GPT's review, 2026-12-25): the refusal of a capture gone after the corpus was read had no test.
+test('citations: a row whose capture is not on disk fails, gone before the corpus was read or after it', () => {
   const dir = makePassingProject();
-  const capture = readCorpus(dir).captures.entries[0];
+  const read = snapshot(dir);
+  const capture = read.captures.entries[0];
   fs.rmSync(resolve(dir, capture.file));
   assert.ok(failures(runCheck('citations', snapshot(dir))).some((f) => f.rule === 'raw-missing'));
+  assert.deepEqual(failures(runCheck('citations', read)).map((f) => [f.rule, f.detail]), [['raw-missing', `E-01 cites ${capture.file}, which is not on disk`]]);
 });
 
 test('unknown-closure: a CLOSED unknown citing nothing fails', () => {
@@ -105,10 +133,163 @@ test('unknown-closure: a row whose capture carries no date is judged by the tabl
   assert.ok(runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).some((f) => f.rule === 'stale-evidence'));
 });
 
+// The phase-2 review of the docs, round 4, 2026-12-24, finding 1: "re-collect with --refresh-days" collected nothing where a search had found the
+// page - the flag reaches the pages the plan's `urls` name, and a search for a closed unknown is not run again - and the next preflight printed
+// the same line. The words are followed here to the end: the plan is edited as they say, the run is made, the citation moves, the line is gone.
+// Round 5, 2026-12-24, finding 2: the entry the line asked for had no type, which is P, so a page the reviewer had graded S or L came back
+// PRIMARY and the warning about it was said no more. The same came of a page the plan names with another type than its row's, or with none, so
+// the line has that entry changed first. And finding 6: where the last refresh was refused for good, the flag the line named left the page
+// alone, and the line came back.
+test('unknown-closure: what the stale line says collects the page again, with its grade, one a search found too, and then the line is gone', () => {
+  const url = 'https://example.invalid/docs/limits';
+  const adapter = {
+    name: 'stub', search: () => assert.fail('a search was made'),
+    runScrape: (asked) => ({ ok: true, url: asked, title: 'Limits', markdown: 'The free plan allows 5 requests per minute. '.repeat(60), statusCode: 200, transport: 'stub', completeness: 'full', cmd: `stub scrape ${asked}` }),
+  };
+  const queries = [{ q: 'free tier limits', why: 'U-1' }];
+  const staleLine = (corpus) => runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).find((f) => f.rule === 'stale-evidence');
+  const others = (corpus) => runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).filter((f) => f.severity !== 'pass' && f.rule !== 'stale-evidence').map((f) => f.rule);
+  const add = (type, way) => `add { "url": "${url}", "type": "${type}", "why": "U-1" } to \`urls\` in research/plan.json, then ${way}`;
+  const give = (type, way, why = 'U-1') => `give the page's first entry in \`urls\` in research/plan.json the row's type, { "url": "${url}", "type": "${type}", "why": "${why}" }, then ${way}`;
+  const flag = 're-collect with --refresh-days 180';
+  const force = 're-collect with --force, which fetches the plan\'s pages and asks its searches again';
+  const unasked = ': a search for a closed unknown is not run again';
+  const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const refused = (days, why) => `its last fetch, on ${daysAgo(days).slice(0, 10)}, got no page (${why}): cite another page, or `;
+  const listed = [{ url: `${url}/`, type: 'P', why: 'U-1' }];
+  for (const [name, urls, said, { type = 'P', failed = null } = {}] of [
+    ['a page a search found', [], `${add('S', flag)}${unasked}`, { type: 'S' }],
+    ['a page a search found, graded a lead', [], `${add('L', flag)}${unasked}`, { type: 'L' }],
+    ['a page a search found, promoted', [], `${add('P', flag)}${unasked}`],
+    ['a page the plan names, in another spelling', listed, flag],
+    ['the plan names it with no type, the row is a lead', [url], give('L', flag), { type: 'L' }],
+    ['the plan names it primary for a request, the row is secondary', [{ url: `${url}/`, type: 'P', why: 'U-1 request limits-1' }], give('S', flag, 'U-1 request limits-1'), { type: 'S' }],
+    ['the plan names it secondary, the row is primary', [{ url, type: 'S', why: 'U-1' }], give('P', flag)],
+    ['the plan names it as the row is, in small letters, and again with no type', [{ url, type: ' s ', why: 'U-1' }, `${url}/`], flag, { type: 'S' }],
+    ['the plan names it with no type, and again as the row is', [{ url: `${url}/` }, { url, type: 'S', why: 'U-1' }], give('S', flag), { type: 'S' }],
+    ['the plan names it primary, the row is secondary, and its last refresh was refused', listed, `${refused(50, 'the page answered HTTP 403')}${give('S', force)}`, { type: 'S', failed: [50, 'the page answered HTTP 403'] }],
+    ['a plan that does not parse', null, `${flag}; that reaches the pages \`urls\` names in research/plan.json, so add a page a search found there first, with the type its row has`],
+    ['its last refresh was refused', listed, `${refused(50, 'the page answered HTTP 403')}${force}`, { failed: [50, 'the page answered HTTP 403'] }],
+    ['its last refresh found it gone', listed, `${refused(180, 'answered HTTP 404')}${force}`, { failed: [180, 'the page answered HTTP 404'] }],
+    ['its last refresh was refused, and a search found it', [], `${refused(50, 'the page answered HTTP 403')}${add('S', force)}`, { type: 'S', failed: [50, 'the page answered HTTP 403'] }],
+    ['its last refresh met a server error', listed, flag, { failed: [50, 'the page answered HTTP 500'] }],
+    ['it was refused longer ago than the limit', listed, flag, { failed: [181, 'the page answered HTTP 403'] }],
+  ]) {
+    const dir = makePassingProject(undefined, { date: '2020-01-01' });
+    corrupt(dir, PATHS.evidence, (text) => text.replace('| 2020-01-01 | P |', `| 2020-01-01 | ${type} |`));
+    if (failed) appendFetch(dir, { op: 'fail', url, transport: 'stub', error: failed[1], cmd: `stub scrape ${url}`, at: daysAgo(failed[0]) });
+    const file = resolve(dir, PATHS.plan);
+    const plan = { ...JSON.parse(readText(file)), queries, urls: [...(urls ?? [])] };
+    writeText(file, urls ? JSON.stringify(plan) : JSON.stringify(plan).slice(0, -1));
+    const stale = staleLine(snapshot(dir));
+    assert.equal(stale?.severity, 'warn', `${name}: the premise, a stale row`);
+    assert.ok(stale.detail.endsWith(` (limit 180) - ${said}`), `${name}: ${stale.detail}`);
+    const before = others(snapshot(dir));
+    assert.deepEqual(before, { P: [], S: ['secondary-only'], L: ['lead-only'] }[type], `${name}: the premise, what is said of the row`);
+
+    // Followed as printed: the entry the line prints, added or in the first one's place, or, where the rule alone is said, the page's row.
+    const [, entry, added] = /(\{.*?\})(?:( to `urls`)|, then )/.exec(stale.detail) ?? [];
+    if (entry) plan.urls.splice(added ? plan.urls.length : 0, added ? 0 : 1, JSON.parse(entry));
+    else if (/\badd /.test(said)) plan.urls.push({ url, type });
+    const run = runResearch(dir, { adapter: { ...adapter, search: said.includes('--force') ? (query) => ({ ok: true, query, results: [] }) : adapter.search },
+      plan, ...(said.includes('--force') ? { force: true } : { refreshDays: 180 }), log: () => {} });
+    assert.equal(run.collected, 1, `${name}: ${JSON.stringify(run.results)}`);
+    const corpus = snapshot(dir);
+    assert.match(staleLine(corpus).detail, /E-02 is already a fresher capture of the same URL; re-read it and move the citation$/, name);
+    assert.equal(corpus.evidence.find((row) => row.id === 'E-02').type, type, `${name}: the page's grade`);
+    corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'E-02:'));
+    assert.equal(staleLine(snapshot(dir)), undefined, `${name}: the line is still there`);
+    assert.deepEqual(others(snapshot(dir)), before, `${name}: what is said of the row`);
+  }
+  // A row's page is where its fetch landed; a plan that names the address the fetch asked for reaches it too.
+  const moved = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
+  moved.ledger.entries[0].cmd = 'firecrawl scrape https://example.invalid/old --json';
+  moved.plan.urls = ['https://example.invalid/old'];
+  assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180$/);
+  // And that address is the one a refused refresh is filed under.
+  moved.ledger.entries.push({ op: 'fail', url: 'https://example.invalid/old', transport: 'stub', error: 'the page answered HTTP 410', at: daysAgo(1) });
+  assert.match(staleLine(moved).detail, / - its last fetch, on \S+, got no page \(answered HTTP 410\): cite another page, or re-collect with --force, /);
+  moved.ledger.entries.pop();
+  // Where the plan names both addresses, the run fetches the first, so that entry's type is the one to change; and it is shown by its address.
+  Object.assign(moved.evidence[0], { type: 'S' });
+  const named = { url: moved.evidence[0].url, type: 'S', why: 'U-1' };
+  moved.plan.urls = [named, 'https://example.invalid/old'];
+  assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180$/);
+  moved.plan.urls.reverse();
+  assert.match(staleLine(moved).detail, / - give the page's first entry in .*, \{ "url": "https:\/\/example\.invalid\/old", "type": "S", "why": "U-1" \}, then /);
+  // A password the plan holds in the address, which the run would refuse, is not printed.
+  const secret = ['pass', 'word'].join('-');
+  moved.plan.urls = [{ url: named.url.replace('//', `//name:${secret}@`), why: 'U-1' }];
+  assert.ok(staleLine(moved).detail.includes(`, { "url": "${named.url}", "type": "S", "why": "U-1" }, then `) && !staleLine(moved).detail.includes(secret), staleLine(moved).detail);
+  // A cell that holds no web address is not given as one to add.
+  moved.evidence[0].url = 'the vendor\'s console';
+  assert.match(staleLine(moved).detail, / - re-collect with --refresh-days 180; that reaches the pages `urls` names in /);
+  // A row with no grade is not given one: the entry asks for it, and a plan holding it as printed is refused before anything is spent.
+  const ungraded = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
+  Object.assign(ungraded.evidence[0], { type: '' });
+  ungraded.plan.urls = [];
+  const [, asks] = /\badd (\{.*?\}) to `urls`/.exec(staleLine(ungraded).detail);
+  assert.match(planProblems({ urls: [JSON.parse(asks)] }).join(), /expected P, S, or L/);
+  ungraded.plan.urls = [ungraded.evidence[0].url];
+  assert.match(staleLine(ungraded).detail, / - re-collect with --refresh-days 180$/);
+
+  // A refresh that found the page unchanged, whose row was never written or was deleted: a run fetches nothing and writes none, and the line came
+  // back. It names the capture and the row to write by hand, and followed so it ends (the last review before the push, 2026-12-27, finding 10).
+  const dir = makePassingProject(undefined, { date: '2020-01-01' });
+  const [{ file: first }] = snapshot(dir).captures.entries;
+  const same = { ...adapter, runScrape: (asked) => ({ ...adapter.runScrape(asked), markdown: parseCapture(readText(resolve(dir, first))).body }) };
+  const plan = { ...JSON.parse(readText(resolve(dir, PATHS.plan))), queries: [], urls: listed };
+  const refresh = () => runResearch(dir, { adapter: same, plan, refreshDays: 180, log: () => {} }).collected;
+  const rows = readText(resolve(dir, PATHS.evidence));
+  assert.equal(refresh(), 1);
+  writeText(resolve(dir, PATHS.evidence), rows);
+  assert.deepEqual([refresh(), readText(resolve(dir, PATHS.evidence))], [0, rows], 'the premise: a run writes the row');
+  const [, file] = /\(limit 180\) - (research\/raw\/\S+) is already a fresher capture of the same URL, and no evidence row names it: write its row in research\/EVIDENCE\.md by hand with the page's URL, the capture's date and that file in the Raw cell, then re-read it and move the citation$/
+    .exec(staleLine(snapshot(dir)).detail) ?? assert.fail(staleLine(snapshot(dir)).detail);
+  const [old, moved2] = [snapshot(dir), snapshot(dir)];
+  old.captures.byFile.get(file).retrieved = '2020-02-01';
+  moved2.evidence.push({ ...moved2.evidence[0], id: 'E-02', url: `${url}/moved`, raw: file });
+  for (const other of [old, moved2]) assert.match(staleLine(other).detail, / then re-collect with --refresh-days 180: /);
+  appendRow(dir, PATHS.evidence, HEADERS.evidence, ['E-02', snapshot(dir).captures.byFile.get(file).retrieved, 'P', url, 'Limits', file]);
+  assert.match(staleLine(snapshot(dir)).detail, /E-02 is already a fresher capture of the same URL; re-read it and move the citation$/);
+  corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'E-02:'));
+  assert.deepEqual([staleLine(snapshot(dir)), others(snapshot(dir))], [undefined, []]);
+});
+
 test('unknown-closure: a KNOWN-UNKNOWN with no verification step fails', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace(/\| CLOSED \|[^|]*\|/, '| KNOWN-UNKNOWN |  |'));
   assert.ok(failures(runCheck('unknown-closure', snapshot(dir))).some((f) => f.rule === 'verification-step'));
+});
+
+// The phase-2 review of the reader, 2026-12-26, F18: an id the contract had struck through, or held in a comment, closed its unknown and stood in
+// the brief as verified, and a step or a reason in a comment alone was one.
+test('what a cell strikes through or hides is no citation, no step and no reason, and what it shows is read', () => {
+  const dir = makePassingProject();
+  const judged = (check, rel, from, to) => {
+    const was = readText(resolve(dir, rel));
+    corrupt(dir, rel, (text) => text.replace(from, () => to));
+    const corpus = snapshot(dir);
+    writeText(resolve(dir, rel), was);
+    return { cites: corpus.unknowns[0].cites, failed: failures(runCheck(check, corpus)) };
+  };
+  const cell = (status, evidence) => judged('unknown-closure', PATHS.discovery, /\| CLOSED \|[^|]*\|/, `| ${status} | ${evidence} |`);
+  for (const evidence of ['~~E-02~~ E-01: 10 a minute', 'E-01 <!-- was E-02 -->', '[E-01](EVIDENCE.md#E-02)', '`E-01`', '**E&#45;01**<br>10 a minute', 'E-01: <10 ms']) {
+    assert.deepEqual(cell('CLOSED', evidence), { cites: ['E-01'], failed: [] }, evidence);
+  }
+  for (const evidence of ['~~E-01~~ nothing found yet', '<!-- E-01 -->', '<a title="E-01"></a>', '[see](#E-01)']) {
+    const { cites, failed } = cell('CLOSED', evidence);
+    assert.deepEqual([cites, failed.map((f) => f.rule)], [[], ['no-evidence']], evidence);
+    assert.match(failed[0].detail, /cites no E-## row - E-01 in its Evidence cell is struck through, or stands in a comment, a tag or a link's target, and cites nothing$/);
+  }
+  for (const step of ['<!-- ask the vendor -->', '~~ask the vendor~~', '<br>', '&nbsp;']) {
+    assert.deepEqual(cell('KNOWN-UNKNOWN', step).failed.map((f) => f.detail), ['U-1 is KNOWN-UNKNOWN with an empty Evidence cell, as GitHub shows it - name the day-one verification step'], step);
+  }
+  for (const step of ['read the limits page', '<https://example.invalid/limits>', '[the limits page](https://example.invalid/limits)']) assert.deepEqual(cell('KNOWN-UNKNOWN', step).failed, [], step);
+  const reason = judged('subtopic-coverage', PATHS.map, '| DISMISSED | public docs, personal research, no redistribution |', '| DISMISSED | <!-- personal research --> |');
+  assert.deepEqual(reason.failed.map((f) => f.rule), ['dismissed-without-reason']);
+  assert.match(reason.failed[0].detail, / is DISMISSED with no reason that GitHub shows - /);
+  assert.match(judged('subtopic-coverage', PATHS.map, '| COVERED | U-1 |', '| COVERED | ~~U-1~~ |').failed[0].detail, /cites no U-## unknown - U-1 in its Covered by cell is struck through/);
 });
 
 test('subtopic-coverage: a GAP row fails by name', () => {
@@ -130,6 +311,42 @@ test('subtopic-coverage: a COVERED row citing an unknown that does not exist fai
   assert.ok(failures(runCheck('subtopic-coverage', snapshot(dir))).some((f) => f.rule === 'covered-by-unknown-that-does-not-exist'));
 });
 
+// Independent audit 2026-11-04, FP-037 (B-7), its case T13: `e-01`, or `E-01` written with an en dash,
+// in a CLOSED unknown's Evidence cell is no citation, and the finding said the unknown "cites no E-##
+// row" of a cell that showed one, sending the agent to collect evidence it held. Such words are named
+// with the ID each should be, and stay no citation; a word of another table's form is not named
+// (ADR-0244).
+test('unknown-closure and subtopic-coverage: a cell citing nothing names its words written like an ID, which stay no citation', () => {
+  for (const cite of ['e-01', `E${String.fromCharCode(0x2013)}01`]) {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', `${cite} and covid-19:`));
+    const f = failures(runCheck('unknown-closure', snapshot(dir))).find((x) => x.rule === 'no-evidence');
+    assert.ok(f, `${cite} was read as a citation`);
+    assert.ok(f.detail.includes(`\`${cite}\` in its Evidence cell is not read as a citation: write E-01`), f.detail);
+    assert.equal(/covid/i.test(f.detail), false, f.detail);
+  }
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('| Access model | Decides the collection design | COVERED | U-1 |', '| Access model | Decides the collection design | COVERED | u-1 |'));
+  const f = failures(runCheck('subtopic-coverage', snapshot(dir))).find((x) => x.rule === 'covered-without-citation');
+  assert.ok(f && f.detail.includes('`u-1` in its Covered by cell is not read as a citation: write U-1'), JSON.stringify(f));
+});
+
+// Independent audit 2026-11-04, FP-037 (B-7), its case T10: U-1's row ID written `U-1` with a
+// non-breaking hyphen was failed by hygiene as malformed, and then each of the five COVERED rows citing
+// U-1 failed as citing an unknown that does not exist - six fails for one character. The typo is one
+// finding; a citation of an unknown that is not there still fails (ADR-0244).
+test('subtopic-coverage: an unknown whose row ID is a near miss is named once, by hygiene, not again for each subtopic citing it', () => {
+  const misspelt = `U${String.fromCharCode(0x2011)}1`;
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.discovery, (text) => text.replace('| U-1 |', `| ${misspelt} |`));
+  corrupt(dir, PATHS.map, (text) => text.replace('| Load-bearing | COVERED | U-1 |', '| Load-bearing | COVERED | U-1, U-42 |'));
+  const corpus = snapshot(dir);
+  assert.deepEqual(failures(runCheck('hygiene', corpus)).map((f) => `${f.rule} ${f.row}`), [`malformed-id ${misspelt}`]);
+  const coverage = failures(runCheck('subtopic-coverage', corpus));
+  assert.deepEqual(coverage.map((f) => `${f.rule} ${f.row}`), ['covered-by-unknown-that-does-not-exist D-9'], JSON.stringify(coverage));
+  assert.match(coverage[0].detail, /D-9 cites U-42,/, coverage[0].detail);
+});
+
 test('subtopic-coverage: omitting a universal dimension fails; dismissing it does not', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.map, (text) => text.split('\n').filter((line) => !line.startsWith('| D-4 ')).join('\n'));
@@ -148,11 +365,19 @@ test('subtopic-coverage: a contract with no map warns "no coverage claim" and do
 test('coverageOfUniversals matches on id or on the dimension\'s own words', () => {
   const { missing } = coverageOfUniversals([{ id: 'D-1', text: 'anything' }, { id: 'X-9', text: 'Terms of service and licensing' }]);
   assert.equal(missing.length, UNIVERSAL_DIMENSIONS.length - 2);
+
+  // Whole words, and none that a topic's own row uses (Fable's review, 2026-12-24, F-69): these four rows stood for eight dimensions, so
+  // a map with those deleted passed.
+  const held = (...texts) => coverageOfUniversals(texts.map((text, i) => ({ id: `S-${i + 1}`, text }))).present.map(({ dimension }) => dimension.id);
+  assert.deepEqual(held('Photos by author', 'Accessibility of the costume platform limit', 'Fresh data shape', 'Throttle legal output runtime'), ['D-5']);
+  for (const dimension of UNIVERSAL_DIMENSIONS) assert.deepEqual(held(dimension.name), [dimension.id]);
+  // Its ID decides first: a row that names another dimension's words does not take its place.
+  assert.equal(coverageOfUniversals([{ id: 'S-1', text: 'The schema' }, { id: 'D-5', text: 'Shape' }]).present[0].row.id, 'D-5');
 });
 
 test('transport-provenance: a non-Firecrawl transport is named, per row', () => {
   const dir = makePassingProject();
-  rebuildLedger(dir, () => ({ transport: 'agent page fetch' }), { note: 'restate the transport' });
+  rechained(dir, () => ({ transport: 'agent page fetch' }));
   const findings = runCheck('transport-provenance', snapshot(dir));
   assert.ok(findings.some((f) => f.rule === 'transport-not-metered' && f.transport === 'agent page fetch'));
 });
@@ -235,6 +460,27 @@ test('hygiene: an uncited capture no fetch produced is named as such, a collecte
   assert.match(byFile[fetched.file] ?? '', /was collected but no evidence row cites it/, JSON.stringify(byFile));
 });
 
+// Independent audit 2026-11-04, FP-049 (E-6): a Raw cell naming its capture in another letter case
+// read "with no cached page behind it" (citations/raw-missing) beside a warning that nothing cited
+// the capture (hygiene/uncited-capture) - and on Linux corpus-shape's raw-dangling too: three
+// findings for one spelling, none of them its cause. It is one finding now, the same on every
+// machine, naming both spellings and the Raw cell to write (ADR-0248).
+test('citations: a Raw cell naming its capture in another letter case is one raw-spelling finding, naming both spellings', () => {
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const cited = `Research/Raw/${path.posix.basename(file, '.md').toUpperCase()}.md`;
+  corrupt(dir, PATHS.evidence, (text) => text.replace(file, cited));
+  const verdict = runPreflight(dir);
+  const named = verdict.findings.filter((f) => f.severity === 'fail' || f.rule === 'uncited-capture' || f.rule === 'raw-dangling');
+  assert.deepEqual(named.map((f) => `${f.check}/${f.rule}`), ['citations/raw-spelling'], JSON.stringify(named));
+  const [finding] = named;
+  assert.equal(finding.file, file);
+  assert.ok(finding.detail.includes(`E-01 cites ${cited}, which is the capture ${file} spelled another way`), finding.detail);
+  assert.ok(finding.detail.includes(`write the Raw cell as ${file}`), finding.detail);
+  corrupt(dir, PATHS.evidence, (text) => text.replace(cited, file));
+  assert.equal(runPreflight(dir).pass, true, 'the citation written as the file is named passes');
+});
+
 test('corpus-shape: a row whose arity does not match its header is reported, not absorbed', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.evidence, (text) => `${text}| E-02 | 2026-01-01 |\n`);
@@ -300,6 +546,47 @@ ${text.slice(header)}~~~
   }
 });
 
+// The review of #441, finding 3: an evidence table a fence or a comment left open above it hides was named
+// as lost, and both checks said to restore the file - from git, which undid every edit since. The reader
+// names the block and the line it starts at, and the checks give its remedy now; any other reason the
+// reader gives is hygiene's table-split, which they point to, as ADR-0233 sends a map's (ADR-0199, amended).
+test('corpus-shape and citations: an evidence table the reader names as hidden gets the remedy that keeps the file', () => {
+  const kept = 'rather than restoring the file or editing the citations that now point at nothing';
+  // [name, the edit, the words, from the lines of the opener and the header]
+  const cases = [
+    ['a fence never closed', (text) => text.replace('| ID |', '~~~\n\n| ID |'),
+      (opener, header) => `its header at line ${header} is in a fenced code block that starts at line ${opener}, which is never closed - close it where it should end`],
+    ['a comment never closed', (text) => text.replace('| ID |', '<!-- drafting\n\n| ID |'),
+      (opener, header) => `its header at line ${header} is in an HTML comment that starts at line ${opener}, which is never closed - close it where it should end`],
+    ['a comment its list item cuts off', (text) => text.replace('| ID |', "- <!-- an item's note\n\n| ID |"),
+      (opener, header) => `its header at line ${header} is below an HTML comment that starts at line ${opener} and is cut off at line ${header}, where the `
+        + 'block holding it ends, which GitHub leaves open to the end of the file - close the comment inside its block'],
+    ['a delimiter row of another count', (text) => text.replace('|---|', '|'),
+      (opener, header) => `hygiene's table-split at ${PATHS.evidence}:${header} names what keeps it from GitHub - make that fix`],
+  ];
+  for (const [name, edit, says] of cases) {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.evidence, edit);
+    const lines = readText(resolve(dir, PATHS.evidence), '').split('\n');
+    const at = (lead) => lines.findIndex((line) => line.startsWith(lead)) + 1;
+    const opener = Math.max(at('~~~'), at('<!--'), at('- <!--'));
+    for (const detail of lostTable(dir, 'evidence-unparsed')) {
+      assert.ok(detail.includes(`; the table is there, but ${says(opener, at('| ID |'))}, ${kept}`), `${name}: ${detail}`);
+    }
+  }
+});
+
+// Independent audit 2026-11-04, FP-034 (B-4): corpus-shape's capture-no-url said "capture has no url in its
+// front-matter", naming no capture: the renderer prints a problem's detail, and its file only without one.
+test('corpus-shape: a capture with no url in its front-matter is named', () => {
+  const dir = makePassingProject();
+  const raw = fs.readdirSync(resolve(dir, PATHS.raw)).find((name) => name.endsWith('.md'));
+  corrupt(dir, `${PATHS.raw}/${raw}`, (text) => text.split('\n').filter((line) => !line.startsWith('url:')).join('\n'));
+  const named = runCheck('corpus-shape', snapshot(dir)).filter((f) => f.rule === 'capture-no-url');
+  assert.equal(named.length, 1, JSON.stringify(named));
+  assert.ok(named[0].detail.includes(`${PATHS.raw}/${raw} has no url in its front-matter`), named[0].detail);
+});
+
 test('preflight: a corpus of known-unknowns only does not pass with its EVIDENCE.md gone', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |', '| KNOWN-UNKNOWN | day one: read the limits page |'));
@@ -308,6 +595,107 @@ test('preflight: a corpus of known-unknowns only does not pass with its EVIDENCE
   const verdict = runPreflight(dir);
   assert.equal(verdict.pass, false, 'a corpus passed with its evidence table gone');
   assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), ['citations/evidence-missing', 'corpus-shape/evidence-missing']);
+});
+
+// Independent audit 2026-11-04, FP-011 (B-2)'s residual, its harness case S21 and its open question 9:
+// a MAP.md that is there and holds no subtopic table the reader reads - kept in a fence or a comment,
+// rewritten as prose, emptied - was read as no map at all, so its GAP rows went unjudged and the gate
+// passed on the one "no coverage claim" warning a project without a map gets. It fails now, named as
+// the cause; a MAP.md that is not there keeps that warning (the owner's decision of 2026-11-08, D5 b;
+// ADR-0233).
+const withGap = (dir) => corrupt(dir, PATHS.map, (text) => text.replace('| D-1 | Access model | Decides the collection design | COVERED | U-1 |',
+  '| D-1 | Access model | Decides the collection design | GAP | |'));
+
+test('subtopic-coverage: a MAP.md holding no subtopic table GitHub shows fails, naming the file, and its GAP rows do not pass under the no-map warning', () => {
+  const inBlock = (open, close) => (dir) => corrupt(dir, PATHS.map, (text) => {
+    const header = text.indexOf('| ID |');
+    const end = text.indexOf('\n', text.indexOf('| D-9 |'));
+    return `${text.slice(0, header)}${open}\n${text.slice(header, end)}\n${close}${text.slice(end)}`;
+  });
+  const cases = {
+    'kept in a fenced code block': inBlock('~~~', '~~~'),
+    'kept in an HTML comment': inBlock('<!--', '-->'),
+    'rewritten as prose': (dir) => writeText(resolve(dir, PATHS.map), '# MAP - topic decomposition\n\nThe subtopics were here.\n'),
+    emptied: (dir) => writeText(resolve(dir, PATHS.map), ''),
+  };
+  for (const [label, lose] of Object.entries(cases)) {
+    const dir = makePassingProject();
+    withGap(dir);
+    assert.deepEqual(runPreflight(dir).failures.map((f) => f.rule), ['gap'], `${label}: the GAP row does not fail while its table is read, so this proves nothing`);
+    lose(dir);
+    const findings = runCheck('subtopic-coverage', snapshot(dir));
+    assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'map-unparsed']], `${label}: ${JSON.stringify(findings)}`);
+    assert.ok(findings[0].detail.startsWith(`${PATHS.map} holds no subtopic table (a header row of ${HEADERS.subtopics.join(' | ')}, outside a code block or an HTML comment)`), findings[0].detail);
+    assert.ok(findings[0].detail.endsWith('restore the table from git, or move it out of the code block or the comment that holds it'), findings[0].detail);
+    assert.deepEqual(runPreflight(dir).failures.map((f) => `${f.check}/${f.rule}`), ['subtopic-coverage/map-unparsed'], `${label}: the gate passed with the map unread`);
+  }
+});
+
+test('subtopic-coverage: a MAP.md whose table a block never closed hides sends the reader to the line hygiene names', () => {
+  const dir = makePassingProject();
+  corrupt(dir, PATHS.map, (text) => text.replace('## Subtopics', '## Subtopics\n\n~~~'));
+  const corpus = snapshot(dir);
+  const split = runCheck('hygiene', corpus).find((f) => f.rule === 'table-split');
+  assert.ok(split?.line, `hygiene names no line, so this proves nothing: ${JSON.stringify(runCheck('hygiene', corpus))}`);
+  const findings = runCheck('subtopic-coverage', corpus);
+  assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'map-unparsed']], JSON.stringify(findings));
+  assert.ok(findings[0].detail.endsWith(`hygiene's table-split at ${PATHS.map}:${split.line} names what keeps that table from GitHub, and the fix`), findings[0].detail);
+});
+
+test('subtopic-coverage: a directory where MAP.md belongs is named as unreadable, and a MAP.md that is not there keeps its warning', () => {
+  const dir = makePassingProject();
+  withGap(dir);
+  fs.rmSync(resolve(dir, PATHS.map));
+  fs.mkdirSync(resolve(dir, PATHS.map));
+  const findings = runCheck('subtopic-coverage', snapshot(dir));
+  assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'map-unreadable']], JSON.stringify(findings));
+  assert.ok(findings[0].detail.startsWith(`${PATHS.map} is not a readable file (a directory, or a file that could not be read)`), findings[0].detail);
+  fs.rmdirSync(resolve(dir, PATHS.map));
+  assert.deepEqual(runCheck('subtopic-coverage', snapshot(dir)).map((f) => [f.severity, f.rule]), [['warn', 'no-coverage-claim']]);
+});
+
+// The same residual, for SOURCES.md: a source list that is there and holds no table the reader reads
+// was not named. No check reads the list, so it is a warning, and a list that is not there is not
+// named (the owner's decision of 2026-11-08, D5 b; ADR-0233).
+test('corpus-shape: a SOURCES.md holding no source table is named as a warning, and a missing one is not named', () => {
+  const cases = {
+    'rewritten as prose': [(dir) => writeText(resolve(dir, PATHS.sources), '# Sources\n\nThe list was here.\n'), 'sources-unparsed',
+      `${PATHS.sources} holds no source table (a header row of ${HEADERS.sources.join(' | ')}, outside a code block or an HTML comment)`],
+    'kept in an HTML comment': [(dir) => corrupt(dir, PATHS.sources, (text) => `${text.replace('| URL |', '<!--\n| URL |')}-->\n`), 'sources-unparsed',
+      `${PATHS.sources} holds no source table`],
+    'a directory in its place': [(dir) => { fs.rmSync(resolve(dir, PATHS.sources)); fs.mkdirSync(resolve(dir, PATHS.sources)); }, 'sources-unreadable',
+      `${PATHS.sources} is not a readable file`],
+  };
+  for (const [label, [lose, rule, opening]] of Object.entries(cases)) {
+    const dir = makePassingProject();
+    lose(dir);
+    const findings = runCheck('corpus-shape', snapshot(dir));
+    assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['warn', rule]], `${label}: ${JSON.stringify(findings)}`);
+    assert.ok(findings[0].detail.startsWith(opening), findings[0].detail);
+    assert.equal(runPreflight(dir).pass, true, `${label}: a lost source list blocked the gate`);
+  }
+  const dir = makePassingProject();
+  fs.rmSync(resolve(dir, PATHS.sources));
+  assert.deepEqual(runCheck('corpus-shape', snapshot(dir)).map((f) => [f.severity, f.rule]), [['pass', 'shape']]);
+});
+
+// Independent audit 2026-11-04, its harness case S04 and open question 9: a plan.json that is not there
+// passed the gate, while a truncated one failed (`plan-unparsed`). The plan is required and a gate
+// marker, as the contract, the evidence table and raw/ are, and corpus-shape names its loss in every
+// gated project (ADR-0233).
+test('corpus-shape: a missing plan.json fails, named as the cause, and so does a directory in its place', () => {
+  for (const [label, lose, opening] of [
+    ['deleted', (dir) => fs.rmSync(resolve(dir, PATHS.plan)), `${PATHS.plan} does not exist`],
+    ['a directory in its place', (dir) => { fs.rmSync(resolve(dir, PATHS.plan)); fs.mkdirSync(resolve(dir, PATHS.plan)); },
+      `${PATHS.plan} is not a readable file (a directory, or a file that could not be read)`],
+  ]) {
+    const dir = makePassingProject();
+    lose(dir);
+    const findings = runCheck('corpus-shape', snapshot(dir));
+    assert.deepEqual(findings.map((f) => [f.severity, f.rule]), [['fail', 'plan-missing']], `${label}: ${JSON.stringify(findings)}`);
+    assert.ok(findings[0].detail.startsWith(`${opening} - a gated project keeps its collection plan there`), findings[0].detail);
+    assert.deepEqual(runPreflight(dir).failures.map((f) => `${f.check}/${f.rule}`), ['corpus-shape/plan-missing'], `${label}: the gate passed without its plan`);
+  }
 });
 
 // Found 2026-10-03 (output-reliability audit, G2): `U_99` was dropped by readCorpus and
@@ -423,6 +811,28 @@ test('two rows for one URL fetched the SAME DAY is still a duplicate', () => {
   const dupes = runCheck('hygiene', snapshot(dir)).filter((f) => f.rule === 'duplicate-url');
   assert.equal(dupes.length, 1, 'a same-day duplicate stopped being reported');
   assert.match(dupes[0].detail, /same day/);
+});
+
+// Independent audit 2026-11-04, FP-036 (B-6): the warning said "on the same day" whatever the two rows'
+// Retrieved cells held. A row below the current one, citing an older capture of its URL, is warned of
+// with the two rows dated apart: each row's date is named now, and the day only where it is one.
+test("duplicate-url names the two rows' dates, and the same day only where it is one", () => {
+  const dir = makePassingProject();
+  const existing = fs.readdirSync(resolve(dir, PATHS.raw)).find((name) => name.endsWith('.md'));
+  const day = existing.slice(0, 10);
+  const earlier = new Date(`${day}T00:00:00Z`);
+  earlier.setUTCDate(earlier.getUTCDate() - 1);
+  const before = earlier.toISOString().slice(0, 10);
+  const older = `${PATHS.raw}/${before}-limits-example-older.md`;
+  fs.copyFileSync(resolve(dir, `${PATHS.raw}/${existing}`), resolve(dir, older));
+  const evidence = readText(resolve(dir, PATHS.evidence), '');
+  const add = (date, raw) => writeText(resolve(dir, PATHS.evidence),
+    `${evidence.trimEnd()}\n| E-02 | ${date} | P | https://example.invalid/docs/limits | A second read. | ${raw} |\n`);
+  const said = () => runCheck('hygiene', snapshot(dir)).filter((f) => f.rule === 'duplicate-url').map((f) => f.detail);
+  add(before, older);
+  assert.deepEqual(said(), [`E-02, retrieved ${before}, cites the same URL as E-01, retrieved ${day} - one row per fetched page`]);
+  add(day, `${PATHS.raw}/${existing}`);
+  assert.deepEqual(said(), [`E-02 cites the same URL as E-01 on the same day, ${day} - one row per fetched page`]);
 });
 
 test('transport-provenance goes quiet about a superseded row nothing relies on', () => {
@@ -605,6 +1015,82 @@ test('hygiene: a capture\'s full timestamp agrees with a day-only cell, and an u
   assert.equal(hygiene.some((f) => f.rule === 'date-mismatch'), false, 'an unparseable cell is unparseable-date\'s to name, once');
 });
 
+// `fn`, run with this process's time zone set to `zone` and then restored. Set in the process: a
+// `TZ=` prefix in Git Bash did not reach node on the operator's machine. The offset is asserted, so
+// a node that ignored the zone fails the case rather than passing it unrun. Deleting TZ left node on
+// Windows in the zone set last, so the host's own zone is set back before TZ is deleted, and checked.
+const ZONES = [['UTC', 0], ['Pacific/Auckland', -720], ['America/Los_Angeles', 420]];
+function inZone([zone, offsetInAugust], fn) {
+  const saved = process.env.TZ;
+  const host = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let result;
+  process.env.TZ = zone;
+  try {
+    assert.equal(new Date(Date.UTC(2026, 7, 10)).getTimezoneOffset(), offsetInAugust, `node did not take the time zone ${zone}`);
+    result = fn();
+  } finally {
+    process.env.TZ = saved ?? host;
+    if (saved === undefined) delete process.env.TZ;
+  }
+  assert.equal(Intl.DateTimeFormat().resolvedOptions().timeZone, host, `the time zone ${host} was not restored`);
+  return result;
+}
+
+// Independent audit 2026-11-04, FP-012 (B-3): a Retrieved cell that is not an ISO day was read at this
+// machine's midnight and its day taken in UTC, so `2026/09/20` against a capture of 2026-09-20 drew
+// date-mismatch east of UTC and nothing west of it - one corpus, two verdicts under --strict. One
+// grammar now: an ISO day, or a timestamp naming its offset; anything else is unparseable-date in every
+// zone, `2026-02-30` too (gap audit 2026-10-03, rank 13). A capture's full timestamp, which captures
+// written before 2026-09-19 carry, still agrees with a day-only cell (ADR-0244).
+test('hygiene: a Retrieved cell that is not an ISO day is unparseable-date in every time zone, and no zone makes a correct row a date-mismatch', () => {
+  const corpus = snapshot(makePassingProject(undefined, { date: '2026-09-20' }));
+  const row = corpus.evidence[0];
+  const capture = captureOf(corpus, row);
+  const dates = () => runCheck('hygiene', corpus).filter((f) => /date/.test(f.rule)).map((f) => `${f.rule} ${f.row}`);
+  for (const zone of ZONES) {
+    inZone(zone, () => {
+      for (const cell of ['2026/09/20', 'Sep 20, 2026', '2026-9-20', '2026-09-20T00:00:00', '2026-02-30']) {
+        row.retrieved = cell;
+        assert.deepEqual(dates(), ['unparseable-date E-01'], `${zone[0]}: ${cell}`);
+      }
+      row.retrieved = '2026-09-20';
+      assert.deepEqual(dates(), [], `${zone[0]}: the ISO cell`);
+      capture.retrieved = '2026-09-20T23:38:25.128Z';
+      assert.deepEqual(dates(), [], `${zone[0]}: a capture's full timestamp against the day-only cell`);
+      capture.retrieved = '2026-09-20';
+    });
+  }
+  row.retrieved = 'Sep 20, 2026';
+  assert.match(runCheck('hygiene', corpus).find((f) => f.rule === 'unparseable-date').detail, /written YYYY-MM-DD/);
+});
+
+// The independent audit 2026-11-04's open question 10 (B-3's age half, reasoned there, not run): a row's
+// age came from the same reading, so at 05:00 UTC in Los Angeles `Aug 10, 2026` was 89 days old and
+// `2026-08-10` 90, and stale-evidence at maxAgeDays 89 held or fell by the spelling alone. An ISO day is
+// the same age in every zone; any other spelling is no age, and a row judged by such a cell is
+// unparseable-date's to name, not aged (ADR-0244).
+test('unknown-closure: a row is aged by an ISO day alone, the same in every time zone, and any other spelling is no age', () => {
+  const now = new Date('2026-11-08T05:00:00.000Z');
+  const corpus = snapshot(makePassingProject(undefined, { date: '2020-01-01' }));
+  const row = corpus.evidence[0];
+  row.raw = '';
+  for (const zone of ZONES) {
+    inZone(zone, () => {
+      assert.equal(ageInDays('2026-08-10', now), 90, zone[0]);
+      assert.equal(ageInDays('2026-09-13T17:38:25.128Z', now), 55, zone[0]);
+      assert.equal(ageInDays('2026-08-10T23:00:00+02:00', now), 89, zone[0]);
+      for (const other of ['Aug 10, 2026', '2026/08/10', '2026-8-10', '2026-08-10T00:00:00', '2026-02-30', '2026-00-13', 'foo 12']) {
+        assert.equal(ageInDays(other, now), null, `${zone[0]}: ${other}`);
+      }
+      for (const [cell, aged] of [['2020-01-01', true], ['Jan 1, 2020', false], ['2020/01/01', false]]) {
+        row.retrieved = cell;
+        assert.equal(runCheck('unknown-closure', corpus, { maxAgeDays: 180 }).some((f) => f.rule === 'stale-evidence'), aged, `${zone[0]}: ${cell}`);
+        assert.equal(runCheck('hygiene', corpus).some((f) => f.rule === 'unparseable-date'), !aged, `${zone[0]}: ${cell}`);
+      }
+    });
+  }
+});
+
 // Gap audit 2026-10-03, rank 1: the row the parser could not keep is a FAIL, like a mistyped ID.
 test('hygiene: a table-split problem fails by name, once, and corpus-shape does not repeat it', () => {
   const dir = makePassingProject();
@@ -642,6 +1128,25 @@ ${rows.join('\n')}
   return dir;
 }
 
+/**
+ * A page of `words` different words. Under 44 it holds fewer than MIN_SHINGLES (40) different
+ * 5-word runs, so `sketch` returns null for it; two pages of different stems share no run.
+ */
+const wordsPage = (words, stem = 'word') => Array.from({ length: words }, (_, i) => `${stem}${i}`).join(' ');
+
+/**
+ * Two different pages on two sites, each long enough to be compared, cited as `cites`: the
+ * corroborated case. Rows that name a capture the fixture does not have carry no sketch, and
+ * since 2026-11-08 they are `unjudged` (ADR-0210), so they cannot stand for it.
+ */
+const twoDocuments = (cites = 'E-01 and E-02') => withRealPages([
+  { url: 'https://example.invalid/a', markdown: wordsPage(60, 'alpha') },
+  { url: 'https://other.invalid/b', markdown: wordsPage(60, 'beta') },
+], cites);
+
+/** The sketch the snapshot holds for the capture an evidence row names. */
+const citedSketch = (corpus, id) => corpus.captures.sketches.get(captureOf(corpus, corpus.evidence.find((row) => row.id === id))?.file);
+
 test('corroboration: one row is reported, because one reading proves one reading', () => {
   // The hole this check was added for. Before it, a corpus in which every unknown rested
   // on a single page passed preflight AND --strict with nothing to say - and from inside
@@ -667,17 +1172,103 @@ test('corroboration: two rows from ONE host is a second reading, not a second wi
 });
 
 test('corroboration: two hosts is independent support, and passes', () => {
+  // Two different pages, long enough to be compared. Until 2026-11-08 both rows named a
+  // capture the fixture does not have, so neither had a sketch, and the pass this asserts
+  // was given for two pages nothing compared - the independent audit's FP-010. That case is
+  // `unjudged` now, below (ADR-0210).
+  const findings = runCheck('corroboration', snapshot(twoDocuments()));
+  assert.equal(findings[0].severity, 'pass');
+  assert.equal(findings[0].rule, 'independent');
+  assert.match(findings[0].detail, /2 distinct documents across 2 hosts; closest pair 0\.00$/);
+});
+
+// Independent audit 2026-11-04, FP-010 (B-1). `sketch` returns null for a page with too little
+// text to fingerprint, `documentGroups` made each such row a document of its own, and two
+// byte-identical captures of 19 to 43 words on two registrable domains graded `independent` -
+// the best grade, for a pair nothing compared - while the same text at 44 words graded
+// `mirror`. Under evidencePolicy=strict the short pair therefore passed and the longer one failed.
+test('corroboration: two identical pages too short to compare are unjudged, never independent (FP-010)', () => {
+  const pair = (words) => withRealPages([
+    { url: 'https://a.example.com/limits', markdown: wordsPage(words) },
+    { url: 'https://b.example.net/limits', markdown: wordsPage(words) },
+  ]);
+  for (const words of [20, 43]) {
+    const corpus = snapshot(pair(words));
+    assert.deepEqual(['E-01', 'E-02'].map((id) => citedSketch(corpus, id)), [null, null],
+      `${words} words were fingerprinted, so this proves nothing`);
+    const findings = runCheck('corroboration', corpus);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].rule, 'unjudged', `${words} words: ${findings[0].rule}: ${findings[0].detail}`);
+    assert.equal(findings[0].severity, 'warn', 'it reports, and never fails on its own');
+    assert.equal(findings[0].detail, 'U-1 cites 2 rows across 2 hosts, but E-01 and E-02 hold too little text to compare '
+      + '(fewer than 40 different 5-word runs), so whether they are independent witnesses or one republished copy was not measured');
+  }
+  // The word threshold: at 44 the pair is fingerprinted, and the same text is one document.
+  const long = runCheck('corroboration', snapshot(pair(44)))[0];
+  assert.equal(long.rule, 'mirror', long.detail);
+
+  // The verdict it decided. Under evidencePolicy=strict the short pair passed.
+  const home = tempDir('fp-unjudged-policy-');
+  const config = path.join(home, 'config.json');
+  fs.writeFileSync(config, JSON.stringify({ evidencePolicy: 'strict' }));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: home, FETCHPROOF_CONFIG: config };
+  const verdict = runPreflight(pair(20), { env, only: ['corroboration'] });
+  assert.equal(verdict.evidencePolicy, 'strict', 'the config did not select the policy, so this proves nothing');
+  assert.deepEqual(verdict.failures.map((f) => [f.rule, f.promoted]), [['unjudged', 'evidencePolicy=strict']], 'evidencePolicy=strict passed a pair nothing compared');
+});
+
+// Independent audit 2026-11-04, FP-010 (B-1), the other half. Two different pages on two sites
+// are two witnesses whatever else is cited, so a short third citation - an API answer, a
+// changelog line - does not take the grade away: it is named, and not counted. It was counted,
+// as a document of its own: "3 distinct documents across 3 hosts" for a page nothing compared.
+test('corroboration: a page too short to compare does not spoil two compared documents, and is not counted (FP-010)', () => {
+  const dir = withRealPages([
+    { url: 'https://vendor.example.com/limits', markdown: wordsPage(60, 'alpha') },
+    { url: 'https://other.example.net/limits', markdown: wordsPage(60, 'beta') },
+    { url: 'https://third.example.org/limits', markdown: wordsPage(20, 'gamma') },
+  ]);
+  const findings = runCheck('corroboration', snapshot(dir));
+  assert.equal(findings[0].severity, 'pass');
+  assert.equal(findings[0].rule, 'independent');
+  assert.equal(findings[0].detail, 'U-1 rests on 2 distinct documents across 2 hosts; closest pair 0.00; E-03 holds too little '
+    + 'text to compare (fewer than 40 different 5-word runs), so it is not counted');
+});
+
+// Independent audit 2026-11-04, FP-010 (B-1): the fixture ADR-0036 named the regression test of
+// its null rule. Two rows whose Raw cells name a capture that is not on disk have no sketch
+// either, and they graded `independent` - two distinct documents that nothing compared.
+// `citations` fails the missing captures; this check no longer counts them as documents.
+test('corroboration: a row with no capture, or one never fingerprinted, is not counted as a document (FP-010)', () => {
   const dir = withEvidence(makePassingProject(), [
     '| E-01 | 2026-09-14 | P | https://example.invalid/docs/limits | ten a minute | research/raw/x.md |',
     '| E-02 | 2026-09-14 | P | https://other.invalid/reference | ten a minute | research/raw/x.md |',
   ], 'E-01 and E-02 agree');
+  const missing = runCheck('corroboration', snapshot(dir))[0];
+  assert.equal(missing.rule, 'unjudged', missing.detail);
+  assert.match(missing.detail, /, but E-01 and E-02 have no capture to compare, so whether/);
+
+  // A snapshot that holds no sketch for a capture - read as the collector reads its own,
+  // without them - says that, not "too little text".
+  const corpus = snapshot(twoDocuments());
+  assert.equal(runCheck('corroboration', corpus)[0].rule, 'independent', 'the pages were not compared, so this proves nothing');
+  corpus.captures.sketches.clear();
+  const unsketched = runCheck('corroboration', corpus)[0];
+  assert.equal(unsketched.rule, 'unjudged', unsketched.detail);
+  assert.match(unsketched.detail, /, but E-01 and E-02 were not fingerprinted, so whether/);
+});
+
+// FP-010's escape (ADR-0210). With no compared second witness the unknown is not corroborated,
+// so a reviewer's reasoned [single-witness: ...] note settles it on the record. It was reported
+// `single-witness-stale` - the note called false - because the pair nothing compared counted.
+test('corroboration: a reasoned single-witness note settles an unjudged pair, and is not called stale (FP-010)', () => {
+  const dir = withRealPages([
+    { url: 'https://a.example.com/limits', markdown: wordsPage(20) },
+    { url: 'https://b.example.net/limits', markdown: wordsPage(20) },
+  ], 'E-01 and E-02 [single-witness: both pages print the vendor one-line notice word for word, so they are one witness]');
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'pass');
-  assert.equal(findings[0].rule, 'independent');
-  // Both rows name a raw file the fixture does not have, so neither has a sketch. An
-  // unjudgeable pair must stay two documents: "I cannot fingerprint these" is not
-  // "these are the same page", and the wrong choice here would invent a mirror.
-  assert.match(findings[0].detail, /2 distinct documents across 2 hosts/);
+  assert.equal(findings[0].rule, 'single-witness', findings[0].detail);
+  assert.match(findings[0].detail, /was not measured - accepted on the record: both pages print the vendor/);
 });
 
 // The mirror regression. `lira.epac.to` republishes Node's single-executable
@@ -698,8 +1289,8 @@ function realCapture(needle) {
   return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 }
 
-/** Put real page bodies into the fixture under chosen URLs, and cite them all. */
-function withRealPages(pages) {
+/** Put real page bodies into the fixture under chosen URLs, and cite them all (or as `cites` says). */
+function withRealPages(pages, cites = pages.map((_, i) => `E-0${i + 1}`).join(' and ')) {
   const dir = makePassingProject();
   const rows = [];
   pages.forEach((page, i) => {
@@ -714,7 +1305,7 @@ function withRealPages(pages) {
     }, { date: '2026-09-21' });
     rows.push(`| E-0${i + 1} | 2026-09-21 | P | ${page.url} | finding ${i + 1} | ${entry.file} |`);
   });
-  return withEvidence(dir, rows, pages.map((_, i) => `E-0${i + 1}`).join(' and '));
+  return withEvidence(dir, rows, cites);
 }
 
 test('corroboration: a row named twice in the prose is one source, not a mirror of itself', () => {
@@ -823,6 +1414,84 @@ test('collection-attempts: citing an E-row that does not exist is not an attempt
   assert.equal(warnings(runCheck('collection-attempts', snapshot(dir))).length, 1);
 });
 
+// The re-review of c0bdbbf (2026-11-08), C36b-F3: the writers write a URL cell with its `<` as `%3C` (ADR-0207), and
+// the ledger keeps the URL as fetched; collection-attempts compared the cited row's cell with the ledger's URL as
+// strings, so a KNOWN-UNKNOWN resting on the page the kit fetched from `.../users/<id>` was warned as never reached
+// for, and failed the gate under --strict. The two are compared as URLs, as the check's neighbours compare them. On
+// the code before, it warned.
+test('collection-attempts: a KNOWN-UNKNOWN citing an E-row fetched from a URL holding a `<` was reached for', () => {
+  const dir = makeProject();
+  const url = 'https://docs.example.com/v1/users/<id>';
+  const runScrape = (u) => ({ ok: true, url: u, title: 'Users endpoint', statusCode: 200, transport: 'stub-transport', completeness: 'full', omitted: '',
+    markdown: '# Users\n\nThe users endpoint returns one user by its id, and this page says nothing about rate limits at all.\n', cmd: `stub scrape ${u}` });
+  assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'collected');
+  assert.equal(readCorpus(dir).evidence[0].url, 'https://docs.example.com/v1/users/%3Cid>');
+  appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the rate limit of the users endpoint?', 'It sizes the client queue', 'KNOWN-UNKNOWN',
+    'E-01 is the page reached for, and it does not state one; day one: ask the vendor']);
+  const findings = runCheck('collection-attempts', snapshot(dir));
+  assert.deepEqual(findings.filter((f) => f.severity !== 'pass').map((f) => f.detail), []);
+});
+
+// Found while fixing the re-review of c0bdbbf (2026-11-08), C36b-F3: collection-attempts matched a ledger URL in a
+// KNOWN-UNKNOWN's Evidence text as a string, in the text as written. The text is Markdown, and a URL holding a `<` is
+// written there with a backslash before it - as the reader's remedy asks, and as `appendRow` writes a cell, a backslash
+// before its `:` too - or as `%3C` or `&lt;`; so an unknown that named the page it failed to fetch, citing no row,
+// read as never reached for, and failed the gate under --strict. Each URL the text names, read as GitHub shows it, is
+// compared as a URL (`urlKey`). A URL the ledger holds no fetch of is still warned. On the code before, each spelling
+// below was warned.
+test('collection-attempts: a KNOWN-UNKNOWN naming a URL holding a `<` whose fetch failed was reached for, however the cell spells it', () => {
+  const BS = String.fromCharCode(92);
+  const url = 'https://docs.example.com/v1/users/<id>';
+  const tail = ' (a login wall); day one: ask the vendor';
+  const runScrape = (u) => ({ ok: false, url: u, error: 'HTTP 401 - a login wall', cmd: `stub scrape ${u}`, transport: 'stub-transport' });
+  const cases = [
+    ['as appendRow writes it', `tried ${url}${tail}`, 0],
+    ['its < escaped by hand', `tried ${url.replace('<', `${BS}<`)}${tail}`, 0],
+    ['%3C', `tried ${url.replace('<', '%3C')}.${tail}`, 0],
+    ['%3C and %3E', `tried (${url.replace('<', '%3C').replace('>', '%3E')})${tail}`, 0],
+    ['&lt;', `tried ${url.replace('<', '&lt;')}${tail}`, 0],
+    ['another URL', `tried ${url.replace('<id>', `${BS}<other>`)}${tail}`, 1],
+  ];
+  for (const [name, cell, warned] of cases) {
+    const dir = makeProject();
+    assert.equal(collectOne(dir, url, { runScrape, corpus: readCorpus(dir) }).status, 'failed');
+    const byHand = name !== 'as appendRow writes it';
+    appendRow(dir, PATHS.discovery, HEADERS.unknowns, ['U-1', 'What is the rate limit of the users endpoint?', 'It sizes the client queue',
+      'KNOWN-UNKNOWN', byHand ? 'EVIDENCE-CELL' : cell]);
+    if (byHand) corrupt(dir, PATHS.discovery, (text) => text.replace('EVIDENCE-CELL', cell));
+    const corpus = snapshot(dir);
+    assert.deepEqual(corpus.problems.filter((p) => p.kind === 'table-split'), [], `${name}: the contract's table is in doubt`);
+    assert.equal(warnings(runCheck('collection-attempts', corpus)).length, warned, `${name}: ${corpus.unknowns[0].evidence}`);
+  }
+});
+
+// The re-review of 90d6b4e (2026-11-09), C41-F3: each URL a KNOWN-UNKNOWN's Evidence names was tried with its trailing
+// punctuation cut one character at a time, so `.../billing/...` was tried as `.../billing/..`, which the URL parser reads
+// as the host's root: an unknown naming a page the ledger never fetched read as reached for where the ledger held the
+// root under another spelling - the scheme, `www.` or a trailing slash. GitHub takes trailing dots and question marks
+// off a link, so no link it shows ends in a segment of dots, and no such try is made. The page itself, and a dot segment
+// written inside a URL, read as before. On the code before, the first five below read as reached for.
+test('collection-attempts: an ellipsis after a URL is not read as the folder above it', () => {
+  const BS = String.fromCharCode(92);
+  const warned = (evidence, ledgerUrl) => warnings(runCheck('collection-attempts', {
+    unknowns: [{ id: 'U-1', text: 'What does the enterprise plan cost?', status: 'KNOWN-UNKNOWN', evidence, cites: [], line: 9 }],
+    evidence: [],
+    ledger: { present: true, entries: [{ seq: 1, op: 'scrape', url: ledgerUrl, ok: true }] },
+  })).length;
+  for (const [evidence, ledgerUrl, want] of [
+    ['Login-walled: https://www.vendor.example/billing/... (day one: sign in)', 'https://vendor.example/', 1],
+    ['Behind a login at http://vendor.example/pricing/enterprise/... (day one: ask sales)', 'https://vendor.example/pricing', 1],
+    ['Not public: https://docs.vendor.example/api/limits/... (day one: ask support)', 'https://www.docs.vendor.example/api', 1],
+    ['Did it say https://www.vendor.example/billing/..? (day one: sign in)', 'https://vendor.example/', 1],
+    [`Login-walled: https://www.vendor.example/billing${BS}${BS}... (day one: sign in)`, 'https://vendor.example/', 1],
+    ['Login-walled: https://www.vendor.example/billing/... (day one: sign in)', 'https://vendor.example/billing', 0],
+    ['See https://www.vendor.example/billing/.... (day one: sign in)', 'https://vendor.example/billing', 0],
+    ['Login-walled: https://www.vendor.example/billing/../ (day one: sign in)', 'https://vendor.example/', 0],
+  ]) {
+    assert.equal(warned(evidence, ledgerUrl), want, `${evidence}, against a ledger holding ${ledgerUrl}`);
+  }
+});
+
 test('corroboration: a KNOWN-UNKNOWN is not asked for sources it was never going to have', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED |', '| KNOWN-UNKNOWN |'));
@@ -880,11 +1549,9 @@ test('corroboration: a note without a real reason is NOT a mute button', () => {
 test('corroboration: a note left on an unknown that HAS been corroborated is reported', () => {
   // The annotation must not rot. Once a second document arrives, a note claiming none can
   // exist is a false statement sitting in the contract, and this is the only moment
-  // anything can notice.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/a | x | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/b | x | research/raw/y.md |',
-  ], 'E-01 and E-02 [single-witness: this reason is long enough to clear the floor but is now false]');
+  // anything can notice. Two pages that were compared (ADR-0210: a pair nothing compared is
+  // not corroboration, and its note stands).
+  const dir = twoDocuments('E-01 and E-02 [single-witness: this reason is long enough to clear the floor but is now false]');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'warn');
@@ -896,10 +1563,7 @@ test('corroboration: the stale-note warning says it counts sites, not authors', 
   // Found 2026-09-29: a paper on arxiv.org and its authors' repository on github.com are two
   // sites and one voice. The note saying so was right, and the warning called it false - a
   // claim the check cannot make, because it sees hosts, never who wrote the pages.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/a | x | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/b | x | research/raw/y.md |',
-  ], 'E-01 and E-02 [single-witness: the authors describing their own system, in the paper and in its repository]');
+  const dir = twoDocuments('E-01 and E-02 [single-witness: the authors describing their own system, in the paper and in its repository]');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].rule, 'single-witness-stale');
@@ -939,6 +1603,79 @@ test('capture-completeness: the render review is read from the ROW, never the ca
   const findings = runCheck('capture-completeness', snapshot(dir));
   assert.ok(findings.some((f) => f.rule === 'partial-render'),
     'a note in the capture front-matter must NOT satisfy the review - the ledger hashes it');
+  // Nor does one the page prints, in the row the kit drafts from it (the phase-2 review of the reader, 2026-12-26, F24).
+  const page = 'The API limit is 100 requests per minute [render-reviewed: every limit on this page was read and is present].';
+  corrupt(dir, PATHS.evidence, (text) => text.replace('The free plan allows 10 requests per minute and includes 1,000 credits.', firstFinding(page)));
+  assert.match(readCorpus(dir).evidence[0].finding, /render-reviewed: every limit/);
+  assert.ok(runCheck('capture-completeness', snapshot(dir)).some((f) => f.rule === 'partial-render'), 'the page recorded its own review');
+});
+
+// Independent audit 2026-11-04, FP-018 (E-4): gate-integrity counted the LINES of research/overrides.log,
+// and a line is not an override - doctor appended one for a standing local core.hooksPath on every run,
+// and the edit gate appends one for research/GATE_OFF on every edit it judges - so "N overrides
+// recorded" grew with routine runs. Each override is counted once, by its kind and detail, and named
+// with the lines that record it (ADR-0236); a GATE_OFF by its kind, with each gate's lines (the phase-2 review of
+// the gates and hooks, 2026-11-10, F6). On the code before, it said 6.
+test('gate-integrity counts each override once, by its kind and detail, and names the lines that record it', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  const line = (minute, kind, detail) => `2026-09-17T00:0${minute}:00.000Z${TAB}${kind}${TAB}${detail}`;
+  writeText(resolve(dir, PATHS.overrides), `${[
+    line(0, 'local-hooks-path', '.husky'), line(1, 'local-hooks-path', '.husky'), line(2, 'local-hooks-path', '.husky'),
+    line(3, 'GATE_OFF', 'edit gate'), line(4, 'GATE_OFF', 'edit gate'), line(5, 'GATE_OFF', 'commit gate'),
+  ].join('\n')}\n`);
+  const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'overrides-recorded');
+  assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
+  assert.match(hit.detail, /^2 overrides recorded in research\/overrides\.log: /, hit.detail);
+  for (const named of [/local-hooks-path \.husky \(3 lines\)/, /GATE_OFF edit gate \(2 lines\) and commit gate \(1 line\)/]) {
+    assert.match(hit.detail, named);
+  }
+});
+
+// The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 9: a repository core.hooksPath set to the empty
+// string, under which git runs none of the gate's hooks, passed gate-integrity: the value was tested for truth, and "" is
+// false. It is named as it is (ADR-0131, amended 2026-11-26).
+test('gate-integrity names an empty repository core.hooksPath, which displaces the gate', () => {
+  const dir = makePassingProject();
+  const hit = (value) => runCheck('gate-integrity', snapshot(dir), { localHooksPath: value }).find((f) => f.rule === 'local-hooks-path');
+  assert.ok(hit('')?.detail.includes('core.hooksPath="" (empty, so git runs none of the gate\'s hooks), which displaces'), JSON.stringify(hit('')));
+  assert.equal(hit(null), undefined, 'no value was named as one');
+  assert.ok(hit('.husky')?.detail.includes('core.hooksPath=.husky, which displaces'), JSON.stringify(hit('.husky')));
+});
+
+// The phase-2 review of the gates and hooks (2026-11-10), F6: gate-integrity counted the distinct pairs of kind and
+// detail, and the gates record a use of research/GATE_OFF with the detail "commit gate" or "edit gate", so one
+// GATE_OFF both gates used read as two overrides - where AGENTS.md counts three overrides in all, GATE_OFF one of
+// them, and ADR-0236 decision 3 counts each once. A GATE_OFF is one override by its kind, with each gate's lines.
+test('gate-integrity counts one GATE_OFF both gates used as one override, with each gate\'s lines beside it', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  const LF = String.fromCharCode(10);
+  const line = (minute, kind, detail) => `2026-09-17T00:0${minute}:00.000Z${TAB}${kind}${TAB}${detail}`;
+  writeText(resolve(dir, PATHS.overrides), `${[
+    line(0, 'GATE_OFF', 'edit gate'), line(1, 'GATE_OFF', 'commit gate'), line(2, 'GATE_OFF', 'edit gate'),
+  ].join(LF)}${LF}`);
+  const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'overrides-recorded');
+  assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
+  assert.equal(hit.detail, '1 override recorded in research/overrides.log: GATE_OFF edit gate (2 lines) and commit gate (1 line)');
+});
+
+// Independent audit 2026-11-04, FP-050 (E-7): a line of research/overrides.log with no tab was counted as
+// an override of kind `undefined` - "2 overrides recorded" for one record and one garbage line. A line
+// that is no record is named, by its line, as malformed, and is not counted; its text stays in the
+// machine's own log (ADR-0081, ADR-0236). On the code before, nothing named it.
+test('gate-integrity names a line of the override log that is no record, and does not count it as an override', () => {
+  const dir = makePassingProject();
+  const TAB = String.fromCharCode(9);
+  writeText(resolve(dir, PATHS.overrides), `2026-09-17T00:00:00.000Z${TAB}GATE_OFF${TAB}commit gate\ngarbage\n`);
+  const findings = runCheck('gate-integrity', snapshot(dir));
+  const recorded = findings.find((f) => f.rule === 'overrides-recorded');
+  assert.match(recorded.detail, /^1 override recorded in research\/overrides\.log: GATE_OFF commit gate \(1 line\)$/, recorded.detail);
+  const malformed = findings.find((f) => f.rule === 'overrides-malformed');
+  assert.ok(malformed, `no finding names the line that is no record: ${JSON.stringify(findings)}`);
+  assert.equal(malformed.severity, 'warn');
+  assert.match(malformed.detail, /^1 line of research\/overrides\.log is not an override record .*: line 2\./, malformed.detail);
+  assert.doesNotMatch(malformed.detail, /garbage/, 'the line\'s text is quoted out of the machine\'s own log');
 });
 
 test('gate-integrity passes on what it MEASURED, not on a state of the world', () => {
@@ -957,6 +1694,19 @@ test('gate-integrity passes on what it MEASURED, not on a state of the world', (
   assert.match(hit.detail, /--no-verify/, 'and name the bypass it cannot see');
   assert.ok(!/no override in effect/.test(hit.detail),
     'a pass that asserts no override is in effect claims more than any check here can know');
+});
+
+// The GATE_OFF warning ended "and it is recorded", and preflight records nothing: it reads that the
+// file is there, and each use is the gates' to record - they say on each whether the line was
+// written (ADR-0225). Found while fixing their reason (independent audit 2026-11-04, FP-083 (H-2)).
+test('gate-integrity\'s GATE_OFF warning claims no record of its own, and says where a use is recorded', () => {
+  const dir = makePassingProject();
+  writeText(resolve(dir, PATHS.gateOff), 'deliberately off\n');
+  const hit = runCheck('gate-integrity', snapshot(dir)).find((f) => f.rule === 'gate-off');
+  assert.equal(hit?.severity, 'warn', JSON.stringify(hit));
+  assert.doesNotMatch(hit.detail, /and it is recorded/, 'preflight claims a record it never wrote');
+  assert.ok(hit.detail.includes(PATHS.overrides), `the warning does not say where a use is recorded: ${hit.detail}`);
+  assert.equal(fs.existsSync(resolve(dir, PATHS.overrides)), false, 'reading the corpus wrote an override line');
 });
 
 test('partial-render tells the reviewer where the note goes, and it is not front-matter', () => {
@@ -985,25 +1735,22 @@ test('a row named INSIDE a single-witness note is not thereby cited', () => {
   // exists, by pointing at a row that demonstrates it, turned that row into a citation.
   // The unknown read as corroborated while its own note denied it, and
   // `single-witness-stale` fired on a corpus that was correct. It caught its author three
-  // times in two days before the mechanism was changed rather than the prose.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/docs/limits | ten a minute | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/blog | a blog agreeing | research/raw/y.md |',
-  ], 'E-01 [single-witness: the vendor is the authority on its own limits, and E-02 shows what a third party repeating it is worth]');
+  // times in two days before the mechanism was changed rather than the prose. The two pages
+  // are compared ones (ADR-0210): cited, the pair would be corroboration and the note stale;
+  // a pair nothing compared would be `unjudged`, which a note settles, and prove nothing here.
+  const dir = twoDocuments('E-01 [single-witness: the vendor is the authority on its own limits, and E-02 shows what a third party repeating it is worth]');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'pass');
   assert.equal(findings[0].rule, 'single-witness',
     'the note mentioned E-02; mentioning is not citing');
+  assert.match(findings[0].detail, /^U-1 rests on E-01 alone/);
   assert.doesNotMatch(findings[0].detail, /stale/);
 });
 
 test('a row cited OUTSIDE the note still counts', () => {
   // The other half: stripping must not swallow real citations that happen to sit near one.
-  const dir = withEvidence(makePassingProject(), [
-    '| E-01 | 2026-09-14 | P | https://example.invalid/a | x | research/raw/x.md |',
-    '| E-02 | 2026-09-14 | P | https://other.invalid/b | x | research/raw/y.md |',
-  ], 'E-01 and E-02 both say so');
+  const dir = twoDocuments('E-01 and E-02 both say so');
 
   const findings = runCheck('corroboration', snapshot(dir));
   assert.equal(findings[0].severity, 'pass');
@@ -1155,6 +1902,11 @@ test('hygiene warns brief-unstamped for a drafted brief with no stamp, and for n
   assert.match(found[0].detail, /ADR-0055/);
   assert.match(found[0].detail, /--force/);
   assert.equal(runCheck('hygiene', snapshot(dir)).filter((f) => f.rule === 'brief-stale').length, 0, 'unstamped is not stale');
+  // Fable's review, 2026-12-24, F-74: one drafted by 0.9.5, whose stamp the kit wrote under its old name, was told the same, and
+  // the remedy put its review aside. It is named for what it is, with the one word to change.
+  corrupt(dir, PATHS.brief, (text) => `${text}\n<!-- research-kit:brief-draft body=${'0'.repeat(16)} inputs=${'0'.repeat(16)} gate=pass -->\n`);
+  const [old, ...more] = unstamped(snapshot(dir));
+  assert.deepEqual([more, /under its old name/.test(old.detail), /fetchproof:brief in it wherever it says research-kit:brief/.test(old.detail), /--force/.test(old.detail)], [[], true, true, false], old.detail);
   writeText(resolve(dir, PATHS.brief), '# A brief somebody wrote by hand\n\n## Intent\n\nBuild it.\n');
   assert.equal(unstamped(snapshot(dir)).length, 0, 'a legacy brief was never drafted, so it was never stamped');
 });
@@ -1210,6 +1962,12 @@ test('two subdomains of one company are one voice; two owners on one platform ar
   assert.equal(siteOf('https://api.example.co.uk/x'), 'example.co.uk');
   assert.notEqual(siteOf('https://alice.github.io/a'), siteOf('https://bob.github.io/b'));
   assert.notEqual(siteOf('https://firecrawl.dev/'), siteOf('https://serpapi.com/'));
+  // A port is no part of a site, and an address is one whole: http://1.2.3.4:8080 was the site "3.4", so one host was two voices and
+  // two addresses ending alike were one (Fable's review, 2026-12-24, F-86).
+  for (const [url, site] of [['http://1.2.3.4:8080/', '1.2.3.4'], ['http://1.2.3.4/', '1.2.3.4'], ['http://9.9.3.4:8080/', '9.9.3.4'], ['http://localhost:3000/a', 'localhost'],
+    ['https://docs.example.com:8443/', 'example.com'], ['https://docs.example.co.uk.:8443/', 'example.co.uk'], ['http://[2001:db8::1]:8080/', '[2001:db8::1]'], ['http://[2001:db8::1]/', '[2001:db8::1]']]) {
+    assert.equal(siteOf(url), site, url);
+  }
 });
 
 // Found 2026-10-01 (break-test, PR #188): `findings.push(...check.run(...))` passes every
@@ -1379,6 +2137,16 @@ test('cites-gone-page: a 410 in the keyless wording, by another transport than t
   assert.match(gone[0].detail, /found the page gone \(HTTP 410\)/);
 });
 
+// Fable's review, 2026-12-24, F-130: "rate limit exceeded" was looked for in the whole recorded text, which quotes the page's own
+// title, so a page that answered 404 under that title was a rate limit and never gone. The status is read, and the route says a limit.
+test('cites-gone-page: a 404 is gone whatever the page says of itself, a rate limit included', () => {
+  for (const answer of [transportError('HTTP 404 - the server said: "rate limit exceeded, retry after 30s"'), errorPage(404, 'Rate limit exceeded')]) {
+    const dir = makePassingProject();
+    refreshAnswered(dir, answer);
+    assert.deepEqual(goneFindings(dir).map((f) => f.status), [404], JSON.stringify(readCorpus(dir).ledger.entries.at(-1).error));
+  }
+});
+
 test('cites-gone-page: a refresh asked under another spelling of the URL is the same page, by urlKey', () => {
   const dir = makePassingProject();
   refreshAnswered(dir, errorPage(404), { url: 'http://www.example.invalid/docs/limits/#reading' });
@@ -1394,15 +2162,16 @@ test('cites-gone-page: a blank Raw cell still finds the row\'s own scrape, by th
   assert.equal(goneFindings(dir).length, 1, 'a blank Raw cell hid the gone page');
 });
 
-test('cites-gone-page: a busy server, a standing refusal, a rate limit or the kit\'s own refusal is not gone', () => {
+// Nor does such an answer bring a gone page back (Fable's review, 2026-12-24, F-41): only the URL's last entry was read, so
+// one more run of the collector on a bad day, its answer a 503 or a timeout, turned the gate green over a page found gone.
+test('cites-gone-page: a busy server, a standing refusal, a rate limit or the kit\'s own refusal is not gone, and brings no gone page back', () => {
   const answers = {
     'a 500': errorPage(500, 'Internal Server Error'),
     'a 503 from the keyless route': transportError('HTTP 503 - the server said: "try later"'),
     'a standing 403': errorPage(403, 'Forbidden'),
     'a 401': errorPage(401, 'Unauthorized'),
     'a 429': errorPage(429, 'Too Many Requests'),
-    'GitHub\'s rate-limited 403': transportError('HTTP 403 - the server said: "API rate limit exceeded for 203.0.113.9"'),
-    'a 404 worded as a rate limit': transportError('HTTP 404 - the server said: "rate limit exceeded, retry after 30s"'),
+    'GitHub\'s rate-limited 403': transportError('HTTP 403 - rate limited, x-ratelimit-remaining is 0 - the server said: "API rate limit exceeded for 203.0.113.9"'),
     'a timeout': transportError('the page did not answer within 60 s'),
     'an unanchored 404': transportError('404 not found'),
     // FAILED_STATUS is anchored: "HTTP 404" quoted inside other text is not the page's answer
@@ -1414,6 +2183,9 @@ test('cites-gone-page: a busy server, a standing refusal, a rate limit or the ki
     const dir = makePassingProject();
     assert.equal(refreshAnswered(dir, answer).status, 'failed', `${what}: the collector did not record a failure`);
     assert.deepEqual(goneFindings(dir), [], `${what} was read as a page that is gone`);
+    refreshAnswered(dir, errorPage(404));
+    refreshAnswered(dir, answer);
+    assert.equal(goneFindings(dir).length, 1, `${what} after a 404 ended the gone state with no page fetched`);
   }
 });
 
@@ -1615,8 +2387,7 @@ test('hygiene treats the quote-survived refresh as a refresh: no duplicate-url, 
 // while no module in either closure may name a network builtin.
 // A declaration starts a line or follows a semicolon on one (found 2026-10-26, Phase 4b mutation
 // I5: anchored at a line start only, an import of firecrawl.mjs written after the semicolon that
-// ends the fetch-failure.mjs import, on the same line, was not read). These comments hold no
-// quote marks: hardening's builtin scan pairs quotes across the regex literals here.
+// ends the fetch-failure.mjs import, on the same line, was not read).
 const STATIC_IMPORT = /(?:^|;)\s*(?:import|export)\b[^;'"]*?\bfrom\s*['"]([^'"]+)['"]|(?:^|;)\s*import\s*['"]([^'"]+)['"]/gm;
 const COLLECTOR_OR_TRANSPORT = /collect|firecrawl|transport|research|serpapi|searxng|search-session|browser-guard/;
 // The module builtin is refused with them: its createRequire loads any file by a string this

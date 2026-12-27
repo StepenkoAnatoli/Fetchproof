@@ -1,7 +1,7 @@
 # ADR-0146: The kit ships a skill set and a role-aware router
 
-- **Date:** 2026-10-06
-- **Status:** superseded in part by ADR-0190 (lead-orchestrator's received baseline is the owner's account copy of version 2.0, which ships the two references decision 3 noted as missing; auto-build's ledger pointer names lead-orchestrator's `references/run-ledger.md` again; break-test takes one lesson from the account copy; the rest stands)
+- **Date:** 2026-10-06 (amended 2026-12-24 and 2026-12-25, below)
+- **Status:** accepted, amended 2026-12-24 (an edited personal research-first is left as it is); superseded in part by ADR-0190 (lead-orchestrator's received baseline is the owner's account copy of version 2.0, which ships the two references decision 3 noted as missing; auto-build's ledger pointer names lead-orchestrator's `references/run-ledger.md` again; break-test takes one lesson from the account copy; the rest stands)
 - **Area:** lifts the feature freeze (ADR-0117) for one item: **the kit ships a skill set
   plus a role-aware router skill, deployed by the existing `install.mjs` path.** No
   command, flag, transport, provider, check or configuration key is added; `skillRoots`
@@ -77,7 +77,8 @@ names the set exactly, is enough).
    match; `Architectural tasks: proceed` withdrawn), `assets/claude-md-auto-build-mandate.md`
    (the same), `references/merge-protocol.md` (the merge command pins the approved head
    with `--match-head-commit`), and `scripts/pr-readiness.sh` (the usage line drops
-   `--timeout-minutes`, which the parser never accepted). Left as received, the shipped
+   `--timeout-minutes`, which the parser never accepted, and `--base` refuses a missing or
+   option-like value, which this list left out until 2026-12-27). Left as received, the shipped
    skill contradicted the kit note that governs it, and an agent reading only `SKILL.md`
    could build without an approval or merge a head nobody approved. Rejected: leaving the
    files as received and relying on the kit note alone - the reviewer showed `SKILL.md` did
@@ -194,3 +195,41 @@ names the set exactly, is enough).
 Revisit when the ADR-0145 comparison reports (if the set does not earn its place, it is
 cut back), or when a runtime the kit anchors discovers nested skills (then the set could
 live inside research-first).
+
+## Amendment, 2026-12-24 - the personal research-first has the set skills' rule
+
+The review from six points of view (2026-12-24, F-13): `install.mjs` wrote its research-first over the copy in each personal
+skill root, whatever that held, and said nothing. A set skill edited beside it was left as it is and named.
+
+The personal copy is now written only where it is the kit's: its SKILL.md is, by hash, what the kit last wrote there, what it
+would write now, or what the kit deployed on this machine has as its own. The last tells a copy written before its hash was
+recorded, since the install that wrote the copy deployed the kit from the same source. Any other is left as it is, and the
+install, its dry run and doctor name it. To take the kit's, rename or remove the folder and run `install.mjs` again. A copy
+that cannot be read refuses the install before anything is written.
+
+Not told from an edited one: a copy with no hash recorded whose own kit is on the machine no more. It is left and named, as a
+set skill in that state is.
+
+Rejected alternatives:
+
+- **A flag to write it over.** A new flag, for what removing a folder does.
+- **Write it over and keep the old one beside it.** The runtime then reads other words than the ones the operator chose.
+- **A list of every research-first the kit has shipped.** The deployed kit tells the copy it wrote, and a list grows with each
+  release.
+
+Trigger to revisit: a copy nobody edited that an install leaves.
+
+## Amendment, 2026-12-25 - every file of a skill is judged, and the set can be left out
+
+Fable's review, 2026-12-24, F-31 and F-39. ADR-0305 states the rule for every folder an install writes; for the skills:
+
+- Decision 5 and the amendment above told whose a skill is by its SKILL.md, and mirrored the rest. Files the operator had
+  put in a set skill were removed, and references he had changed were written over. SKILL.md still says whose the skill is.
+  Each other file is the kit's by its own bytes, and any that is not is left and named.
+- `skillSetHashes` gives way to a record beside the skills, which travels with a bound project.
+- `install.mjs --into` writes over no edited copy either. It had been the way to take the kit's copy back; renaming or
+  removing the folder first is that now.
+- `install.mjs --skill-set off` takes the set out of the personal and the bound folders, and no later install writes it
+  until `--skill-set on`. The set is installed by default, as before: whether it should be is the owner's to say.
+- The amendment above rejected a list of every version shipped, because it grows with each release. ADR-0305's is frozen:
+  it ends where the records begin.

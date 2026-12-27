@@ -1,7 +1,46 @@
 #!/bin/sh
-# fetchproof: hand this hook on to what git would have run without the kit (ADR-0112).
-# Every hook name git knows has a copy of this file; hand-on.sh beside it does the work.
-lib="$(dirname "$0")/hand-on.sh"
+# fetchproof: a merge's commit is judged before git makes it, as `git commit`'s is (ADR-0277). git runs this
+# hook, and no pre-commit, for a merge it commits itself (git 2.24 or newer; an older git runs no hook there);
+# git's own default pre-merge-commit runs pre-commit (githooks(5)). `git merge --no-verify` skips it, and a merge
+# it refuses is left for `git commit`, whose --no-verify - the override the gate names - completes it. The commit
+# gate beside this file judges the merge's result, which the index holds, and then hands on to the repository's
+# own pre-merge-commit (ADR-0112). This hook had handed on alone, so a clean merge or a `git pull` brought code
+# into a gated project the gate would have refused, unjudged (the phase-2 review of the gates and hooks, round 3,
+# 2026-11-15, finding 1).
+#
+# A merge a rebase makes again - `git rebase --rebase-merges` (or `git pull --rebase=merges`) with a strategy, a
+# strategy option or an octopus, which the sequencer makes by running `git merge` itself - is the rebase's, and is
+# handed on unjudged, as every other commit of a rebase is: `git rebase --no-verify` skips pre-rebase alone
+# (git-rebase(1)), so a refusal here left the operator no bypass, and `git rebase --continue` then made the merge
+# unjudged anyway (the same review, round 4, 2026-11-15, finding 5). The sequencer appends each command to
+# rebase-merge/done as it starts it, so a merge command is the file's last line while that merge runs (git's
+# sequencer.c, save_todo; the todo commands of git-rebase(1)) - and once the rebase has stopped at that merge too: a
+# `git merge` typed there, after `git merge --abort` or `git reset --hard`, was handed on as the rebase's (round 5,
+# 2026-11-27, finding 1). A stop leaves a mark the running merge does not have, as the sequencer clears each before it
+# goes on (sequencer.c, pick_commits): rebase-merge/message where the merge conflicted, REBASE_HEAD where it names a
+# commit to make again (`merge -C`), and the merge itself at the head of git-rebase-todo again where it could not start
+# and was rescheduled. So the merge is the rebase's only while done ends with a merge command and none of the three is
+# there, and a `git merge` typed at any stop of a rebase - an edit, a break, an exec, a pick or a merge - is judged.
+# GIT_REFLOG_ACTION tells nothing: git rebase does not set it, and the sequencer gives its `git merge` none
+# (builtin/rebase.c and sequencer.c, git 2.55.0).
+lib="${0%/*}/hand-on.sh"
+[ -f "$lib" ] && . "$lib"
+rebase_done=$(git rev-parse --git-path rebase-merge/done 2>/dev/null)
+rebase_doing=
+if [ -n "$rebase_done" ] && [ -f "$rebase_done" ]; then
+  rebase_doing=$(tail -n 1 "$rebase_done" | tr '\t' ' ' | sed 's/^ *//')
+  rebase_next=$(sed -n '1p' "$(git rev-parse --git-path rebase-merge/git-rebase-todo 2>/dev/null)" 2>/dev/null | tr '\t' ' ' | sed 's/^ *//')
+  if [ -f "$(git rev-parse --git-path rebase-merge/message 2>/dev/null)" ] || git rev-parse -q --verify REBASE_HEAD >/dev/null 2>&1 ||
+    [ "$rebase_next" = "$rebase_doing" ]; then
+    rebase_doing=
+  fi
+fi
+case "$rebase_doing" in
+  'merge '*|'m '*) ;;
+  *)
+    gate="${0%/*}/pre-commit"
+    [ -f "$gate" ] && . "$gate"
+    ;;
+esac
 [ -f "$lib" ] || exit 0
-. "$lib"
 hand_on "${0##*/}" "$@"

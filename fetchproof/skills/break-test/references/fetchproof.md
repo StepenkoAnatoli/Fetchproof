@@ -1,6 +1,6 @@
 # Fetchproof in a break test
 
-<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186); this file was received as references/research-kit.md. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof on 2026-10-20: the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186); this file was received as references/research-kit.md. Modified by Fetchproof on 2026-12-23: the last section gives preflight's own exit codes; on 2026-12-25: the machine's own config is named, the project spells the kit's standard place, and a quote may run over a line end; on 2026-12-27: the searches are keyless too (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 How the kit was actually used on 2026-10-03 to close the facts the probes could not observe, with the parts that cost time written down so they cost it once. The kit's own `README.md` and the `research-first` skill it installs are the reference for anything not covered here.
 
@@ -10,7 +10,9 @@ How the kit was actually used on 2026-10-03 to close the facts the probes could 
 
 ```sh
 export FETCHPROOF_HOME=/path/to/Fetchproof/fetchproof   # the kit folder inside the checkout
+export FETCHPROOF_CONFIG="$HOME/.agents/fetchproof.config.json"  # this machine's role and policy; without it, the defaults
 export FETCHPROOF_TRANSPORT=http-keyless                      # free; no key on this machine
+export FETCHPROOF_SEARCH_TRANSPORT=http-keyless               # and searches too, whatever route or key that config holds
 node "$FETCHPROOF_HOME/bin/doctor.mjs"                        # from the repository root
 ```
 
@@ -22,7 +24,7 @@ Read the whole verdict. At MoonAliza's root, `doctor` raised one *critical* that
 
 ```sh
 P=docs/research/$(date +%F)-break-test-external-facts
-node "$FETCHPROOF_HOME/bin/new-project.mjs" "$P" --topic "Facts the break test could not observe: ..." --kit "$FETCHPROOF_HOME"
+node "$FETCHPROOF_HOME/bin/new-project.mjs" "$P" --topic "Facts the break test could not observe: ..." --kit '$HOME/.agents/fetchproof'
 cd "$P"
 node "$FETCHPROOF_HOME/bin/decompose.mjs" --dry-run     # writes research/MAP.md; keyless, so spends nothing either way
 ```
@@ -49,7 +51,7 @@ Keep the thin captures: rewrite their `Finding` to say the page is client-render
 
 ## Review, gate, brief
 
-- A `[quote: ...]` must occur in the capture **on one line**. A sentence that wraps across two comment lines in a source file fails `citations/quote-not-found`; quote the part that sits on one line.
+- A `[quote: ...]` may run over a line end, but not over a mark that begins the next line, such as the `//` of a source file's comment (`citations/quote-not-found`): write `...` in the place of the mark.
 - `preflight` warnings seen with a keyless collection and documentation sources: `transport-not-metered` on every row (expected without a key), `corroboration/one-voice` when an unknown's rows all come from one host (two files of the same repository are two readings of one source), `raw-thin` for the client-rendered captures. Warnings pass under the `pluralist` policy; say in the report that the corpus is keyless.
 - `brief.mjs` drafts the handoff; its *Contradictions* and *Decision* sections are yours. The one contradiction this run: documentation at the 11.19.0 tag says scripts are "blocked by default" while the changelogs call the 11.x policy "opt-in" and date default-deny to 12.0.0. Resolved by reading both as: in 11.x the field's presence switches the policy on. Write what was **not** observed too (an npm 11 install without the field).
 
@@ -66,4 +68,4 @@ Commit the corpus before the report commit that cites its `E-nn` rows.
 
 ## Exit codes
 
-`PASS` 0 (checked, correct), `FAIL`/`REOPEN` 1 (checked, wrong), `INCOMPLETE` 2 (could not be checked), `BLOCKED` 3 (refused to start). Read the code, not the prose; `INCOMPLETE` is not a pass.
+`preflight` exits 0 on `PASS`, and on "not gated", where nothing was judged: read its last line too. 1 is `FAIL`; 2 is a wrong call, or a gate marker it cannot read.

@@ -1,6 +1,6 @@
 ---
 name: freshness-recheck
-description: Re-collects, on the collector, the pages a Fetchproof brief rests on before a build starts or a release ships, using research.mjs --refresh-days, so a vendor that changed a limit, price or schema is caught in the corpus before it reaches code. Use before a release, when a brief is older than its refreshDays, when a builder reports behaviour that contradicts the brief, or when the user asks whether the research is still current. Collector only.
+description: Re-collects, on the collector, the pages a Fetchproof brief rests on before a build starts or a release ships, by naming them in the plan's urls and running research.mjs --refresh-days, so a vendor that changed a limit, price or schema is caught in the corpus before it reaches code. Use before a release, when a brief is older than its refreshDays, when a builder reports behaviour that contradicts the brief, or when the user asks whether the research is still current. Collector only.
 ---
 
 # Freshness recheck
@@ -10,11 +10,13 @@ check the day has not moved on.
 
 ## Steps (collector only - a builder refuses to collect)
 
-1. `node "$HOME/.agents/fetchproof/bin/research.mjs" --status` - the budget, and the
-   corpus's age.
+1. `node "$HOME/.agents/fetchproof/bin/research.mjs" --status` - how many pages a run may take,
+   and what the corpus holds. `doctor.mjs` shows the Firecrawl balance.
 2. `node "$HOME/.agents/fetchproof/bin/research.mjs" --refresh-days <n> --dry-run` -
-   which captures are older than `n` days and would be re-collected. Choose `n` from how
-   fast the fact goes stale (the map's D-6 row), not from habit. For the rows a
+   which captures older than `n` days would be re-collected: `--refresh-days` reaches the pages
+   `research/plan.json` names in `urls`. A search for a closed unknown is not run again, so first see
+   that `urls` names each cited page, with the `type` its row has; `research/EVIDENCE.md` holds both.
+   Choose `n` from how fast the fact goes stale (the map's D-6 row), not from habit. For the rows a
    **volatile** requirement rests on (a price, rate limit, quota, API or schema version,
    plan or tier boundary - auto-build marks them), `n` is the project's `refreshDays`
    from `research/plan.json`, never longer.
@@ -25,8 +27,9 @@ check the day has not moved on.
    search again, those for closed unknowns included, keeping up to `perQuery` pages each
    within the run's scrape budget; the dry run lists what it would spend. `--only <text>`
    narrows the searches it runs again, not the plan's pages.
-3. Run it without `--dry-run`. Every re-collection spends a credit; when the account runs
-   out the run stops and asks - never pass `--fallback` on your own initiative.
+3. Run it without `--dry-run`. On Firecrawl each page collected again costs at least one credit,
+   a PDF one more for each of its pages, and a search asked again is charged again. When the
+   account runs out the run stops and asks - never pass `--fallback` on your own initiative.
 4. `node "$HOME/.agents/fetchproof/bin/preflight.mjs"` - a row superseded by a fresher
    capture **fails the gate** where an unknown still cites it, unless its quoted words
    survived the refresh (ADR-0193: `quote-survived-refresh`, shown with `--show-pass`). Either
@@ -35,9 +38,9 @@ check the day has not moved on.
    `cites-gone-page`: re-research the unknown, or record
    in the row's Finding that the page now answers HTTP 404 (or 410) and why the earlier
    reading still holds.
-5. If a fact changed: record it as a contradiction in the brief (old capture vs new),
-   redraft the brief, and tell the builder which E-## rows moved - `cite-in-code`
-   comments name them.
+5. If a fact changed: redraft the brief (`brief-writer`), record the change in it as a
+   contradiction (old capture vs new), and tell the builder which E-## rows moved -
+   `cite-in-code` comments name them.
 
 ## Rules
 
@@ -48,3 +51,6 @@ check the day has not moved on.
 
 - Never edit an old capture to match the new page. History stays; the new capture
   supersedes it.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

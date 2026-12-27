@@ -37,7 +37,7 @@ mandate - when any of these holds:
 | a secret, credential, token or personal data would be read, written, sent or logged | security and privacy |
 | a change touches authentication, permissions, CI, deploy, the gate or its hooks, branch protection, or another repository | the blast radius is beyond the task |
 | anything destructive: deleting data or branches, rewriting history, force-pushing, migrating data | it cannot be undone |
-| the kit's gate fails, the suite is red, `handoff` fails, `doctor` is not READY | a red result stops work |
+| `doctor` reports a blocker other than `preflight` and `ledger-missing` (the second only while `handoff` says that nothing has been collected in this project), or the suite is red; from Stage 2 on, also the kit's gate or `handoff` fails | a red result stops work |
 | break-test or an audit reports a Critical or S1 finding | the owner decides if it ships |
 | a research claim the design rests on proves wrong, or a fact is missing | the plan changed under the run |
 | the merge | the owner's word, for the exact head commit he saw (see Stage 8) |
@@ -82,11 +82,19 @@ node "$KIT/bin/handoff.mjs"      # did the corpus arrive whole (exit 0)
 node "$KIT/bin/brief.mjs" --state # authored, with both judged sections answered
 ```
 
+**While the project's own gate fails**, both gates let through `research/` and the scaffold's
+own files alone (ADR-0048). So a run that starts then keeps its folder at
+`research/orchestration/<YYYY-MM-DD>-<slug>/`, not `docs/orchestration/`, and a topic's own
+research project goes to `research/topics/<YYYY-MM-DD>-<topic>/`, not `docs/research/`.
+
 Also record the **kit version** (`doctor` prints it) and the **skill set that ran** (the
 names under the skill root), so the run can be compared under ADR-0145.
 
-An unresolved role or doctor blocker needs resolution. A chosen keyless collector
-does not need Firecrawl (ADR-0095); key presence alone is not a readiness verdict.
+An unresolved role or doctor blocker needs resolution. Two blockers do not: `preflight`
+and `ledger-missing` (the second only while `handoff` says that nothing has been collected in
+this project) say that this project's research is unfinished, and the table below goes on from
+there. A chosen keyless collector does not need Firecrawl (ADR-0095); key
+presence alone is not a readiness verdict.
 Readiness also needs a classified MAP, rewritten extractor Findings and an authored
 brief with both judged sections present and answered. A stamped brief's inputs must
 match the current corpus; `brief.mjs --state` reports state/sections, not currency.
@@ -140,9 +148,9 @@ is never used (ADR-0010).
   **volatile automatically** when any `E-##` it rests on states a price, a rate limit, a quota, an
   API or schema version, or a plan or tier boundary; the run may mark more rows volatile,
   never fewer. Only the owner can mark such a row `no`, in the Mandate, with his reason
-  recorded beside it. Volatile evidence must be younger than the project's
-  `research/plan.json` `refreshDays` (the stricter of that and `preflight`'s age limit),
-  not only younger than the machine's `maxAgeDays`.
+  recorded beside it. Volatile evidence must be no older than the project's
+  `research/plan.json` `refreshDays` (the stricter of that and `preflight`'s age limit);
+  the machine's `maxAgeDays` alone is not enough.
 - `day-one-tasks` turns every `KNOWN-UNKNOWN` row's verification step into the first work
   units and smoke tests. They run before anything that depends on them.
 
@@ -170,6 +178,11 @@ Any decision that set an alternative aside is written as a record with `adr-writ
   got-wrong line included.
 - `TRACEABILITY.md` links each requirement to its `E-##` row, then to the code, then to the
   test.
+
+## Stage 7: Audit
+
+**On a builder**, audit the project itself and collect nothing: a claim that no capture holds is
+`UNVERIFIED`, or a `fact-request`.
 
 ## Stage 8: Deliver and merge - stricter here
 
@@ -212,7 +225,7 @@ owner's word, and that word approves **one head commit**:
    moved in between is refused rather than merged. Any mismatch or red result is a stop.
 
 The same rule holds on a collector and a builder; merging collects nothing. **On a builder**
-two more conditions hold before the merge summary is even sent:
+three more conditions hold before the merge summary is even sent:
 
 - no `fact-request` in the run folder is still open;
 - `preflight` reports no evidence older than its age limit for any `E-##` row a requirement
@@ -221,25 +234,33 @@ two more conditions hold before the merge summary is even sent:
   `refreshDays` (read from `research/plan.json` and the row's Retrieved date - two files
   that already exist).
 
-A builder cannot re-check a fact itself, so a stale one is a `fact-request` for a
-`freshness-recheck` on the collector, and the run stops "awaiting collector".
+A builder cannot re-check a fact itself, so a stale one is a `fact-request`, and the run stops
+"awaiting collector". Once the capture is older than the plan's `refreshDays` it is sent as a file
+without `unknown`, since a request that names a `CLOSED` row is refused; until then a file does not
+have the page fetched again, so ask for a `freshness-recheck` in prose.
 
 ## Before the merge: freshness
 
 - **On a collector**, `freshness-recheck` re-collects the pages behind the `E-##` rows the
   code depends on (`research.mjs --refresh-days`), and behind every volatile requirement's
-  rows with `--refresh-days <refreshDays>` from `research/plan.json`. If a fact changed, the run returns to
-  Stage 1 for that topic and re-plans what depended on it; it does not merge.
+  rows with `--refresh-days <refreshDays>` from `research/plan.json`. It reaches the pages the plan
+  names in `urls`, so each of them has to be there first, with the `type` its row has. If a fact changed,
+  the run returns to Stage 1 for that topic and re-plans what depended on it; it does not merge.
 - **On a builder**, a fact that may be stale becomes a `fact-request`, and the merge waits
   (see Stage 8's builder conditions).
 
 ## Resuming: "continue the auto-build"
 
 Start with `resume-from-disk`: `RUN.md`, then `doctor`, `preflight`, `git status`, and the
-last commit report. Uncommitted changes are the interrupted unit, unverified. Facts already
-collected are reused (`--refresh-days`), never paid for twice.
+last commit report. Uncommitted changes, in a builder's worktree too, are the work of a unit that is not
+integrated: `RUN.md` says whether it was accepted. A capture no older
+than `refreshDays` is reused; a search is asked again, and charged again where Firecrawl answers
+it, until every unknown its `why` names is `CLOSED`.
 
 ## What this file does not change
 
 The stages, their order, the Mandate replies, the self-correction rule and the stop
 conditions are the SKILL.md's. This file only tightens them where the kit's rules apply.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

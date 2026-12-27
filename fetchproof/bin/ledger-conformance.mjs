@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run synthetic, offline qualification-ledger hash/signature vectors.
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {

@@ -116,12 +116,13 @@ private ones only on Pro or Team. So a Free repository converted to private lose
 `FETCHPROOF_COLLECTION_ENV` as well as `FIRECRAWL_API_KEY`.
 
 This ADR predicted the collector would stop at the **credential** check. It would in fact
-stop one step earlier, at "the protected environment is the one that approved this run",
+stop one step earlier, at "the protected environment is the one that approved this run"
+[since 2026-12-23 "this run is in the environment that was set up for it"],
 reporting that the environment did not supply its marker — which reads as a missing or
 auto-created environment rather than as a plan limitation. Still a refusal rather than a
 silent spend, and a worse diagnostic than expected. The step's message already names the
 right fix for the wrong reason; anybody hitting it on a Free private repository should read
-this paragraph first.
+this paragraph first. [Since 2026-12-23 the message names the plans that have environments there.]
 
 ### The unmeasured half, measured — 2026-09-21, later the same day
 
@@ -240,3 +241,21 @@ off is how an overstatement gets built on top of honest work.
 
 **Practical consequence:** research a subject you would not publish, and this route is the
 wrong one. Use a private repository, or collect locally.
+
+## Amendment, 2026-12-25 - a limit reached at any probe is not a measurement, a topic is looked for in what a response says, and the summary names hosts
+
+Prompted by the review from six points of view, 2026-12-24, F-121 and F-123.
+
+1. **A rate limit reached at any probe is "not measured", exit 3.** It was asked of the run's metadata alone. Reached after
+   that, it left the log and the download untried under "only the shape of the run is public", exit 0. The run, its jobs
+   and its artifacts are refused with 404, so a 403 there is no answer either; elsewhere a 403 counts as a limit where
+   its body says so.
+2. **The topic is looked for in each string of a JSON response**, and in the text as before. In the raw text a quote has a
+   backslash before it, so a topic holding one was never found.
+3. **The summary on the run's page names the host of each page collected**, which can name the subject. This record and the
+   kit's README said that a stranger learns the shape of a run and nothing of its contents. The probe does not read that
+   page; its closing lines, the README and collect.yml say so now. Whether GitHub shows a summary to a reader who is not
+   signed in was not measured.
+
+Rejected: **counts alone in the summary.** The hosts are what tells an operator, before the download, whether the run found
+the pages it was sent for. The rest of this record stands.

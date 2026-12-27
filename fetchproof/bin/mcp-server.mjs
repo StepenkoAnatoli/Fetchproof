@@ -18,14 +18,18 @@
 //       "fetchproof": {
 //         "command": "node",
 //         "args": ["<path>/fetchproof/bin/mcp-server.mjs"],
-//         "env": { "FETCHPROOF_GITHUB_TOKEN": "github_pat_..." }
+//         "env": { "FETCHPROOF_GITHUB_TOKEN": "${FETCHPROOF_GITHUB_TOKEN}" }
 //       }
 //     }
 //   }
 //
+// Claude Code and Gemini CLI fill the reference in from the environment they were started in. The
+// token itself is never written into a project's `.mcp.json`, a file meant to be committed.
+//
 // The token needs exactly one permission - Actions: read and write, on the one repository
 // holding the collector workflow. See the front-page README.
 
+import '../lib/require-node.mjs';
 import { requireRuntime, honourEnvProxy } from '../lib/runtime.mjs';
 import { createStdioLoop, exitWhenSettled, handle, SUPPORTED_VERSIONS, SERVER_INFO, TOOLS } from '../lib/mcp.mjs';
 import { tokenFromEnv, TOKEN_VARS, redact } from '../lib/dispatch.mjs';
@@ -101,7 +105,7 @@ await honourEnvProxy();
 // so at the top of the log the client already captures.
 const { token, from, detail } = tokenFromEnv();
 process.stderr.write(token
-  ? `fetchproof mcp: protocols ${SUPPORTED_VERSIONS.join(", ")}, token from ${from}\n`
+  ? `fetchproof mcp: protocols ${SUPPORTED_VERSIONS.join(", ")}, token from ${from}${detail && ` (${detail})`}\n`
   : `fetchproof mcp: ${detail}. Tools will refuse until it is set.\n`);
 
 // One connection, one session. A stdio server serves exactly one client, so this object

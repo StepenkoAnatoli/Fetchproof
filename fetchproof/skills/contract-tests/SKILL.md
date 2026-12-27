@@ -26,3 +26,6 @@ executable: when the code drifts from the research, a test goes red.
 - A known unknown gets no contract test - its first task is `day-one-tasks`.
 - Do not call the live service in the suite unless the project already does; the claims
   are the contract, the fixtures carry them.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

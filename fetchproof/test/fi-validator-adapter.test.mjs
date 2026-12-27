@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { test, describe, assert, assertEqual, cleanup, tempDir } from './harness.mjs';
+import { test, describe, assert, assertEqual, cleanup, tempDir, equalWork, withinCost } from './harness.mjs';
 import { rawZip } from './artifact-fixtures.mjs';
 import { readFiWorkbookProjection } from '../lib/fi-validator.mjs';
 
@@ -90,16 +90,28 @@ function zerosDeflated(mib) {
   const block = zlib.deflateRawSync(Buffer.alloc(1024 * 1024), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
   return Buffer.concat([...Array(mib).fill(block), Buffer.from([0x03, 0x00])]);   // + an empty final block
 }
+// What the projection inflated is recorded, not timed: each inflation's ceiling and the bytes it
+// gave. The bounds these tests held were absolute - 2 s, and 1 s below - the flake class of
+// independent audit 2026-11-04, FP-042 (C-6); "refused before it is inflated", "stopped mid-inflate"
+// and "read once" are counts of what zlib was asked, and "linear" is timed against itself (equalWork).
 function workbookProjectionOf(bytes) {
   const dir = tempDir('fp-fi-bomb-');
+  const inflate = zlib.inflateRawSync;
+  const inflations = [];
+  zlib.inflateRawSync = function counted(buffer, options) {
+    const record = { ceiling: options?.maxOutputLength ?? null, bytes: null };
+    inflations.push(record);
+    const body = inflate.call(this, buffer, options);
+    record.bytes = body.length;
+    return body;
+  };
   try {
     const file = path.join(dir, 'completed.xlsx');
     fs.writeFileSync(file, bytes);
     const errors = [];
-    const started = Date.now();
     const projection = readFiWorkbookProjection(file, errors);
-    return { projection, errors, elapsed: Date.now() - started };
-  } finally { cleanup(dir); }
+    return { projection, errors, inflations };
+  } finally { zlib.inflateRawSync = inflate; cleanup(dir); }
 }
 
 test('#318 a workbook entry over the per-entry ceiling is refused as WB-PACKAGE-UNTRUSTED before it is inflated', () => {
@@ -107,7 +119,7 @@ test('#318 a workbook entry over the per-entry ceiling is refused as WB-PACKAGE-
   const r = workbookProjectionOf(rawZip([{ name: 'xl/workbook.xml', deflated: zerosDeflated(256), declareSize: size }]));
   assertEqual(r.projection, null);
   assert(r.errors.some((e) => e.code === 'WB-PACKAGE-UNTRUSTED' && /per-entry limit/.test(e.message)), JSON.stringify(r.errors));
-  assert(r.elapsed < 2000, `took ${r.elapsed} ms - the entry was inflated before it was judged`);
+  assertEqual(r.inflations.length, 0, `the entry was inflated before it was judged: ${JSON.stringify(r.inflations)}`);
 });
 
 test('#318 a workbook entry expanding 1000:1 is refused by its ratio, from the central directory', () => {
@@ -119,7 +131,8 @@ test('#318 a workbook entry expanding 1000:1 is refused by its ratio, from the c
 test('#318 a workbook entry whose declared size lies is stopped mid-inflate, not expanded whole', () => {
   const r = workbookProjectionOf(rawZip([{ name: 'xl/workbook.xml', deflated: zerosDeflated(256), declareSize: 1000 }]));
   assert(r.errors.some((e) => e.code === 'WB-PACKAGE-UNTRUSTED' && /xl\/workbook\.xml/.test(e.message)), JSON.stringify(r.errors));
-  assert(r.elapsed < 2000, `took ${r.elapsed} ms - the entry was inflated past its declared size`);
+  assert(r.inflations.length > 0 && r.inflations.every((i) => i.ceiling !== null && i.ceiling <= 1001),
+    `the entry was inflated past the 1000 bytes it declares: ${JSON.stringify(r.inflations)}`);
 });
 
 test('#318 a truncated workbook (an entry running past the end of the file) is refused, not read as short sheets', () => {
@@ -148,16 +161,16 @@ test('#318 a well-formed workbook still projects its sheets and statuses through
 // workbook.xml naming one 1 MiB sheet hundreds of times turned a 1.4 KB file into minutes of
 // CPU, past every byte bound. A workbook with the wrong sheet count is now refused before any
 // sheet is read (validateFiBundle fails it as WB-SHEET-ID), and each sheet is read at most once.
-function sheetBomb(refs, { names = (i) => `s${i}` } = {}) {
+function sheetBomb(refs, { names = (i) => `s${i}`, sheetIds = () => 1, entries = [] } = {}) {
   const cell = '<c r="A1" t="inlineStr"><is><t>x</t></is></c>';
   const sheet = `<worksheet><sheetData><row r="1">${cell.repeat(Math.floor((1024 * 1024 - 64) / cell.length))}</row></sheetData></worksheet>`;
-  const workbook = `<workbook><sheets>${Array.from({ length: refs }, (_, i) => `<sheet name="${names(i)}" sheetId="1"/>`).join('')}</sheets></workbook>`;
-  return rawZip([{ name: 'xl/workbook.xml', data: workbook, deflate: true }, { name: 'xl/worksheets/sheet1.xml', data: sheet, deflate: true }]);
+  const workbook = `<workbook><sheets>${Array.from({ length: refs }, (_, i) => `<sheet name="${names(i)}" sheetId="${sheetIds(i)}"/>`).join('')}</sheets></workbook>`;
+  return rawZip([{ name: 'xl/workbook.xml', data: workbook, deflate: true }, { name: 'xl/worksheets/sheet1.xml', data: sheet, deflate: true }, ...entries]);
 }
 
 test('#318 a workbook naming one large sheet 500 times is refused by its sheet count before any sheet is parsed', async () => {
   const r = workbookProjectionOf(sheetBomb(500));
-  assert(r.elapsed < 2000, `took ${r.elapsed} ms - the sheet was parsed once per reference`);
+  assertEqual(r.inflations.length, 1, `the workbook names 500 sheets, and more than workbook.xml was inflated: ${JSON.stringify(r.inflations)}`);
   assertEqual(r.projection.sheets.length, 500);
   const input = createSyntheticFiEvidenceBundle({ workbookMode: 'opaque' });
   try {
@@ -167,11 +180,30 @@ test('#318 a workbook naming one large sheet 500 times is refused by its sheet c
   } finally { cleanup(input.root); }
 });
 
+// "Parsed once" is a cost, not an inflation: with the parse kept no longer, the sheet is still
+// inflated once and is parsed 32 times - five seconds here, against the 2 s the test held. So the
+// projection is timed against itself (withinCost): the 32 names on the one sheet against the same
+// workbook with only Index on it, and the other 31 on a sheet of one cell.
 test('#318 a sheet referenced by every one of the 32 names is inflated and parsed once', () => {
-  const r = workbookProjectionOf(sheetBomb(32, { names: (i) => ['Index', 'Roll-up', ...Array.from({ length: 30 }, (_, n) => `FI-${String(n + 1).padStart(2, '0')}`)][i] }));
+  const names = (i) => ['Index', 'Roll-up', ...Array.from({ length: 30 }, (_, n) => `FI-${String(n + 1).padStart(2, '0')}`)][i];
+  const r = workbookProjectionOf(sheetBomb(32, { names }));
   assertEqual(r.errors.length, 0, JSON.stringify(r.errors));
   assertEqual(r.projection.sheets.length, 32);
-  assert(r.elapsed < 2000, `took ${r.elapsed} ms - the sheet was read once per reference`);
+  assert(r.inflations.length <= 2, `${r.inflations.length} inflations of a workbook of two entries - the sheet was read once per reference`);
+
+  const dir = tempDir('fp-fi-once-');
+  try {
+    const onOne = path.join(dir, 'one-sheet.xlsx');
+    const indexOnly = path.join(dir, 'index-only.xlsx');
+    fs.writeFileSync(onOne, sheetBomb(32, { names }));
+    fs.writeFileSync(indexOnly, sheetBomb(32, { names, sheetIds: (i) => (i === 0 ? 1 : 2), entries: [{ name: 'xl/worksheets/sheet2.xml',
+      data: '<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>', deflate: true }] }));
+    const read = (file) => () => { const errors = []; readFiWorkbookProjection(file, errors); return errors; };
+    const { over, result: errors } = withinCost(read(onOne), read(indexOnly), {
+      say: (ratio, light, heavy) => `32 names on the one sheet took ${ratio}x as long as Index alone on it (${light} ms -> ${heavy} ms)` });
+    assertEqual(errors.length, 0, JSON.stringify(errors));
+    assert(over === null, `the sheet was parsed once per name: ${over}`);
+  } finally { cleanup(dir); }
 });
 
 // #318 review: every pattern the projection read XML with - the cell, its <v> and <t>, the
@@ -183,20 +215,32 @@ function namedWorkbook(entries) {
   const workbook = `<workbook><sheets>${FI_SHEET_NAMES.map((name, i) => `<sheet name="${name}" sheetId="${i + 1}"/>`).join('')}</sheets></workbook>`;
   return rawZip([{ name: 'xl/workbook.xml', data: workbook, deflate: true }, ...entries.map((e) => ({ ...e, deflate: true }))]);
 }
-const KIB256 = (unit) => unit.repeat(Math.floor((256 * 1024) / unit.length));
-for (const [label, bytes] of [
-  ['an unclosed <c> in a sheet', () => namedWorkbook([{ name: 'xl/worksheets/sheet1.xml', data: KIB256('<c a>') }])],
-  ['an unclosed <v> in one cell', () => namedWorkbook([{ name: 'xl/worksheets/sheet1.xml', data: `<c r="A1">${KIB256('<v>')}</c>` }])],
-  ['an unclosed <t> in one cell', () => namedWorkbook([{ name: 'xl/worksheets/sheet1.xml', data: `<c r="A1">${KIB256('<t>')}</c>` }])],
-  ['an unclosed <si> in the shared strings', () => namedWorkbook([{ name: 'xl/sharedStrings.xml', data: KIB256('<si>') }])],
-  ['an unclosed <t> in one shared string', () => namedWorkbook([{ name: 'xl/sharedStrings.xml', data: `<si>${KIB256('<t>')}</si>` }])],
-  ['an unclosed <sheet> tag', () => rawZip([{ name: 'xl/workbook.xml', data: KIB256('<sheet '), deflate: true }])],
-  ['a <sheet> tag of names with no sheetId', () => rawZip([{ name: 'xl/workbook.xml', data: `<sheet ${KIB256('name="a" ')}>`, deflate: true }])],
+// Timed against itself (equalWork): 64 KiB against eight workbooks of 8 KiB. A quarter of the
+// review's 256 KiB tells linear from quadratic as well, and costs a regression seconds, not minutes.
+const KIB64 = (unit) => Math.floor((64 * 1024) / unit.length);
+for (const [label, unit, bytes] of [
+  ['an unclosed <c> in a sheet', '<c a>', (data) => namedWorkbook([{ name: 'xl/worksheets/sheet1.xml', data }])],
+  ['an unclosed <v> in one cell', '<v>', (data) => namedWorkbook([{ name: 'xl/worksheets/sheet1.xml', data: `<c r="A1">${data}</c>` }])],
+  ['an unclosed <t> in one cell', '<t>', (data) => namedWorkbook([{ name: 'xl/worksheets/sheet1.xml', data: `<c r="A1">${data}</c>` }])],
+  ['an unclosed <si> in the shared strings', '<si>', (data) => namedWorkbook([{ name: 'xl/sharedStrings.xml', data }])],
+  ['an unclosed <t> in one shared string', '<t>', (data) => namedWorkbook([{ name: 'xl/sharedStrings.xml', data: `<si>${data}</si>` }])],
+  ['an unclosed <sheet> tag', '<sheet ', (data) => rawZip([{ name: 'xl/workbook.xml', data, deflate: true }])],
+  ['a <sheet> tag of names with no sheetId', 'name="a" ', (data) => rawZip([{ name: 'xl/workbook.xml', data: `<sheet ${data}>`, deflate: true }])],
 ]) {
-  test(`#318 ${label} (256 KiB) is read in linear time`, () => {
-    const r = workbookProjectionOf(bytes());
-    assertEqual(r.errors.length, 0, JSON.stringify(r.errors));
-    assert(r.elapsed < 1000, `took ${r.elapsed} ms`);
+  test(`#318 ${label} (64 KiB) is read in linear time`, () => {
+    const dir = tempDir('fp-fi-linear-');
+    let made = 0;
+    const workbook = (units) => {
+      const at = path.join(dir, `completed-${made += 1}.xlsx`);
+      fs.writeFileSync(at, bytes(unit.repeat(units)));
+      return at;
+    };
+    const read = (at) => { const errors = []; readFiWorkbookProjection(at, errors); return errors; };
+    try {
+      const { superlinear, result: errors } = equalWork(workbook, read, { size: KIB64(unit) });
+      assertEqual(errors.length, 0, JSON.stringify(errors));
+      assert(superlinear === null, `${label}: ${superlinear}`);
+    } finally { cleanup(dir); }
   });
 }
 

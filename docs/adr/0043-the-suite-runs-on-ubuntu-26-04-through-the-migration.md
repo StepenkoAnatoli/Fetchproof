@@ -1,7 +1,7 @@
 # ADR-0043 — The suite runs on ubuntu-26.04 through the ubuntu-latest migration
 
 - **Date:** 2026-09-26
-- **Status:** accepted, temporary (see the trigger)
+- **Status:** accepted, temporary; ended 2026-12-23, below
 - **Area:** CI, support policy
 - **Evidence:** `docs/decisions/2026-09-26-actions-node24/research/EVIDENCE.md` E-08
 
@@ -51,3 +51,11 @@ support-policy test pins the three-entry matrix deliberately.
 `platform (ubuntu-latest)` log reading `Image: ubuntu-26.04`), and no later than 2026-11-30.
 Then revert the matrix to `[ubuntu-latest, windows-latest]`, the support-policy test with it,
 and the README sentence that names this ADR.
+
+## Amendment, 2026-12-23 - the leg is removed
+
+`ubuntu-latest` is Ubuntu 26.04 (the runner-images README, read that day), so both Linux legs ran one
+image. The leg is out of the matrix, with its entry in the support-policy test and the sentences in README
+and `AGENTS.md`, 23 days after the last date the trigger allows. No log of this repository's runs was read:
+GitHub's own list of images stands in for the line the trigger names. No leg runs 24.04 any more (the
+phase-2 review of the docs, round 3, 2026-12-23, finding 25).

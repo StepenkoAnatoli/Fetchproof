@@ -1,7 +1,19 @@
 #!/bin/sh
-# fetchproof: hand this hook on to what git would have run without the kit (ADR-0112).
-# Every hook name git knows has a copy of this file; hand-on.sh beside it does the work.
-lib="$(dirname "$0")/hand-on.sh"
+# fetchproof: git am's commit is judged before git makes it, as `git commit`'s is (ADR-0277). git am runs this
+# hook, and no pre-commit, once a patch is applied and before its commit is made; git's own default
+# pre-applypatch runs pre-commit (githooks(5)), and `git am --no-verify` skips it (git-am(1), git 2.40 or newer).
+# The commit gate beside this file judges the applied patch, which the index holds, and then hands on to the
+# repository's own pre-applypatch (ADR-0112). git am marks its session with rebase-apply/applying. `git rebase
+# --apply` runs this hook too, under a session marked rebasing, and its --no-verify skips pre-rebase alone
+# (git-rebase(1)): a refusal there would leave the operator no bypass, so a rebase's commits are handed on
+# unjudged here, as the merge backend's are - the one hook it runs for each commit, prepare-commit-msg, is one
+# --no-verify does not skip (githooks(5)). This hook had handed on alone (the phase-2 review of the gates and
+# hooks, round 3, 2026-11-15, finding 1).
+lib="${0%/*}/hand-on.sh"
+[ -f "$lib" ] && . "$lib"
+if [ -f "$(git rev-parse --git-path rebase-apply/applying 2>/dev/null)" ]; then
+  gate="${0%/*}/pre-commit"
+  [ -f "$gate" ] && . "$gate"
+fi
 [ -f "$lib" ] || exit 0
-. "$lib"
 hand_on "${0##*/}" "$@"

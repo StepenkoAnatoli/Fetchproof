@@ -60,7 +60,7 @@ All `/api/` routes need the token header; POSTs need `Content-Type: application/
 | `POST /api/run {command}` | one of `doctor`, `handoff`, `preflight`, `update-preview`, `update`; one at a time |
 | `GET /api/requests` | request queue, collection settings, daily meter, results, and recent output |
 | `POST /api/autocollect {settings}` | validate and save machine-local auto-collect settings; arm or stop the timer |
-| `POST /api/requests/check` | check for builder requests; on a collector, may collect validated requests within configured caps and commit/push results |
+| `POST /api/requests/check` | check for builder requests; on a collector in Automatic, may collect validated requests within configured caps and commit/push results; in Off, pull and list them |
 | `POST /api/requests/resume` | clear the pause after credit exhaustion; later checks may continue the partial request |
 
 ## Data flow

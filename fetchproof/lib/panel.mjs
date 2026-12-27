@@ -7,8 +7,8 @@
 //   - which project folder it is looking at, chosen explicitly, never searched for;
 //   - the project's topic and BRIEF.md, read and never written (ADR-0056).
 //
-// It never collects on a command from the page. The one way pages are fetched through it is
-// auto-collect (ADR-0148): a builder's request file, validated, run on a collector only,
+// It collects nothing of its own. The one way pages are fetched through it is auto-collect
+// (ADR-0148), while its mode is Automatic: a builder's request file, validated, run on a collector only,
 // within the per-request and daily caps the operator set here, by the same research.mjs. A
 // builder machine refuses it, as it refuses research.mjs itself.
 //
@@ -23,13 +23,15 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
-import { KIT_VERSION, readJson, readText, homeCommand } from './core.mjs';
-import { KIT_HOME, configPath, readMachineConfig, saveConfig, repoTopLevel } from './machine.mjs';
+import { KIT_VERSION, readJson, readText, readDocumentState, homeCommand, leadsOut, envWithout, REPOSITORY_NAMES } from './core.mjs';
+import { briefState } from './brief.mjs';
+import { KIT_HOME, configPath, readMachineConfig, saveConfig, runGit } from './machine.mjs';
 import { SEARCH_KEY } from './transport.mjs';
-import { createAutoCollect, execFile } from './auto-collect.mjs';
+import { createAutoCollect, execFile, notStarted } from './auto-collect.mjs';
 import { REQUESTS_DIR, saveAutoCollect } from './requests.mjs';
+import { printableLine, printableLines } from './render.mjs';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const PANEL_KIT_ROOT = path.resolve(SELF_DIR, '..');
@@ -87,35 +89,52 @@ export function projectTopic(project) {
 }
 
 /**
+ * Whether the project holds a brief: the scaffold's, which every project has, is none, as `brief.mjs --state` says (Fable's review,
+ * 2026-12-24, F-73). One that leads out or cannot be read is there; `/api/brief` and the checks name what is wrong with it.
+ */
+function hasBrief(project) {
+  const file = path.join(project, 'research', 'BRIEF.md');
+  if (leadsOut(project, file)) return true;
+  const read = readDocumentState(file);
+  return !read.absent && (read.text === undefined || briefState(read.text) !== 'template');
+}
+
+/**
  * What the collector hands a builder: the push on this machine, then the builder's own steps.
  * The builder is any AI agent or a person, on another machine; this text is
  * pasted to it. It restates the kit's rule, not a new one: the collector collects, the
  * builder builds, and a missing fact goes back to the collector (AGENTS.md, ADR-0010).
- * Commands are spelled for the standard install, because the text travels (ADR-0050).
+ * Commands are spelled for the standard install, because the text travels (ADR-0050), and each is one line with no
+ * comment after it, which cmd.exe would hand to the command.
+ *
+ * The topic is plan.json's, which a builder's request (`topic`, through auto-collect) or a clone writes, and it is named
+ * as `printableLine` prints it, as every other printer of a topic does. It was named raw, so a topic holding U+2028
+ * set a line of its own among the numbered steps for a reader that ends a line there, and tag characters carried text
+ * no one sees on screen into the text pasted to an agent (the phase-2 review of the CLI output and escaping, round 4,
+ * 2026-11-15, finding 9; ADR-0218, amended 2026-11-15).
  */
 export function builderInstructions({ topic = '', brief = false } = {}) {
   const collector = [
     brief
       ? 'research/BRIEF.md is present. Complete the checks below before handing off dependent work.'
-      : 'research/BRIEF.md does not exist yet - phase 1 is unfinished. The collector must complete it before dependent building.',
+      : 'research/BRIEF.md is not written yet - phase 1 is unfinished. The collector must complete it before dependent building.',
     'On the collector (this machine), verify handoff, preflight PASS, and reviewed research:',
     `  ${homeCommand('handoff.mjs')}`,
     `  ${homeCommand('preflight.mjs')}`,
-    `  ${homeCommand('brief.mjs', '--state')}  # must say authored; inspect its judged sections and current inputs`,
+    `  ${homeCommand('brief.mjs', '--state')}`,
+    '  The last must say authored; inspect its judged sections and current inputs.',
     '  Check that the map is classified, Findings are rewritten, and the authored brief is complete.',
     '  A stamped brief must match the current corpus; the existing unstamped compatibility still applies.',
-    'After those checks succeed, commit and push the corpus. Replace the report placeholders with observed results:',
-    '  git add research/',
+    'After those checks succeed, commit and push the corpus, with the files new-project.mjs wrote beside it (leave out any the project does not have). Replace the report placeholders with observed results:',
+    '  git add .gitattributes .gitignore AGENTS.md START_HERE.md docs/ARCHITECTURE.md research/',
     '  git add -f research/raw/.fetches.jsonl',
-    '  git commit -m "research: corpus and brief" \\',
-    '    -m "what changed: collected corpus and builder brief" \\',
-    '    -m "why: complete the phase-one handoff" \\',
-    '    -m "what you verified: <actual commands/results, labeled verified, untested or expected>" \\',
-    '    -m "what you got wrong: <record the correction and proof, or nothing to report>"',
+    // One line, for PowerShell, cmd.exe and sh alike: a backslash continues a line in an sh alone, and over five lines
+    // the other two committed nothing, then pushed nothing (the phase-2 review of the docs, round 2, 2026-12-23, finding 6).
+    '  git commit -m "research: corpus and brief" -m "what changed: collected corpus and builder brief" -m "why: complete the phase-one handoff" -m "what you verified: <actual commands/results, labeled verified, untested or expected>" -m "what you got wrong: <record the correction and proof, or nothing to report>"',
     '  git push',
   ];
   const builder = [
-    `You are the BUILDER for this project${topic ? `: "${topic}"` : ''}. Begin phase 2 only after the collector's review and the checks below succeed.`,
+    `You are the BUILDER for this project${topic ? `: "${printableLine(topic)}"` : ''}. Begin phase 2 only after the collector's review and the checks below succeed.`,
     '1. Pull or clone the repository. Declare this machine a builder, once:',
     `     ${homeCommand('install-hooks.mjs', '--role builder')}`,
     '2. Check the corpus arrived whole - it must exit 0:',
@@ -131,8 +150,10 @@ export function builderInstructions({ topic = '', brief = false } = {}) {
     `   ${REQUESTS_DIR}/<id>.json (id: lower-case letters, digits, dashes), commit it and push:`,
     '     { "fact": "<one fact, as a question a page answers>", "blocks": "<the decision it changes>",',
     '       "urls": ["https://<the page that owns the fact>"], "queries": ["<search, if no page is known>"] }',
-    '   Optional: "prefer" (owner domains), "unknown" (an existing U-n row), "maxPages",',
-    '   "topic" (a whole new research project instead of one fact).',
+    '   Optional: "prefer" (owner domains), "unknown" (an existing U-n row that is not CLOSED), "maxPages",',
+    '   "topic" (a whole new research project instead of one fact). To have a closed fact checked again, leave "unknown"',
+    '   out once its capture is older than the plan\'s refreshDays (30 days unless changed); until then a request does not',
+    '   fetch the page again, so ask the collector in prose for a freshness-recheck.',
     '   The collector collects it automatically and pushes the corpus with <id>.result.json beside the',
     '   request. Pull and read the result and evidence. A collected result records delivery; dependent work',
     '   waits for the collector to record reviewed Findings, close the unknowns and update the current brief.',
@@ -157,10 +178,39 @@ function existingAncestor(dir) {
   }
 }
 
-/** Rule 6: the key is never written into a repository, whatever FETCHPROOF_CONFIG says. */
+/**
+ * Why no key is saved in the folder `dir`: a repository holds it, or git does not say that none does; '' where it does (Rule
+ * 6, ADR-0296).
+ *
+ * git is asked twice where the shell the panel was started from sets one of `REPOSITORY_NAMES`, and a repository by either
+ * answer refuses: without them, for the repository that holds the folder, and with them, for one the shell lays over it. A
+ * GIT_DIR naming a bare repository, or a folder that is not there, had answered for every folder on the machine, "none", and
+ * the key went into a config inside a repository (the phase-2 review of the tests and harness, round 7, 2026-12-23,
+ * finding 1). GIT_CEILING_DIRECTORIES goes from the first question too: it stops git's look above it, and the repository is
+ * there all the same. And a git that does not answer - none on PATH, a repository it will not read, a config it cannot - is
+ * not one that said "none". Asked in English, by `LC_ALL`, for its words are read.
+ */
+function repositoryOver(dir, env) {
+  const ask = (without) => runGit(['rev-parse', '--show-toplevel'], { cwd: dir, env: { ...envWithout(without, env), LC_ALL: 'C' } });
+  const unsaid = (answer) => `git did not say whether the machine config's folder, ${dir}, is in a repository (${answer.missing ? 'it could not be started there; it may not be on PATH' : answer.message}), and a key never goes into one (Rule 6), so it was not saved.`;
+  const own = ask([...REPOSITORY_NAMES, 'GIT_CEILING_DIRECTORIES']);
+  if (own.ok) return `the machine config is inside the repository at ${own.out}; a key never goes into a repository (Rule 6). Point FETCHPROOF_CONFIG outside it.`;
+  if (!/^fatal: not a git repository \(or any/i.test(own.message)) return unsaid(own);
+  const names = Object.keys(env).filter((name) => REPOSITORY_NAMES.includes(name.toUpperCase()));
+  if (!names.length) return '';
+  const theirs = ask([]);
+  if (theirs.ok) {
+    const them = names.length === 1 ? 'it' : 'them';
+    return `with ${names.join(' and ')} as the shell the panel was started from sets ${them}, git works from the machine config's folder in the repository whose work tree is ${theirs.out}; `
+      + `a key never goes into a repository (Rule 6). Start the panel from a shell without ${them}, and point FETCHPROOF_CONFIG outside that work tree if it holds the config.`;
+  }
+  return /^fatal: (?:not a git repository|this operation must be run in a work tree)/i.test(theirs.message) ? '' : unsaid(theirs);
+}
+
+/** Rule 6: the key is never written into a repository, whatever FETCHPROOF_CONFIG says: why it is not (`repositoryOver`), or ''. */
 export function configInsideRepository(env = process.env) {
   const file = configPath(env);
-  const parentRepo = repoTopLevel({ cwd: existingAncestor(path.dirname(file)), env });
+  const parentRepo = repositoryOver(existingAncestor(path.dirname(file)), env);
   if (parentRepo) return parentRepo;
   let target = file;
   const seen = new Set();
@@ -176,7 +226,7 @@ export function configInsideRepository(env = process.env) {
     } catch { break; }
   }
   try { target = fs.realpathSync.native(target); } catch { /* dangling destination: inspect its existing parent */ }
-  return repoTopLevel({ cwd: existingAncestor(path.dirname(target)), env }) || '';
+  return repositoryOver(existingAncestor(path.dirname(target)), env);
 }
 
 function sameCopy(a, b) {
@@ -215,13 +265,14 @@ export function createPanel({
     take(name) { if (running) return false; running = name; return true; },
     release(name) { if (running === name) running = null; },
   };
+  const redact = (text) => SEARCH_KEY.redact(text, SEARCH_KEY.read(env, readMachineConfig(env).settings));
   const auto = createAutoCollect({
     project: () => currentProject,
     env,
     kitRoot,
     nodePath,
     exec: autoExec,
-    redact: (text) => SEARCH_KEY.redact(text, SEARCH_KEY.read(env, readMachineConfig(env).settings)),
+    redact,
     lock,
   });
   let port = 0;
@@ -241,7 +292,7 @@ export function createPanel({
   function state() {
     const read = readMachineConfig(env);
     const topic = projectTopic(currentProject);
-    const brief = fs.existsSync(path.join(currentProject, 'research', 'BRIEF.md'));
+    const brief = hasBrief(currentProject);
     return {
       kitVersion: KIT_VERSION,
       role: read.settings.role,
@@ -287,7 +338,11 @@ export function createPanel({
       req.on('end', () => {
         if (oversized) return;
         const text = Buffer.concat(chunks).toString('utf8');
-        try { resolve(text ? JSON.parse(text) : {}); } catch { reject(Object.assign(new Error('the request is not JSON'), { status: 400 })); }
+        let body = {};
+        try { if (text) body = JSON.parse(text); } catch { reject(Object.assign(new Error('the request is not JSON'), { status: 400 })); return; }
+        // Every route reads the body's fields: a `null` answered 500 (Fable's review, 2026-12-24, F-73).
+        if (body && typeof body === 'object' && !Array.isArray(body)) resolve(body);
+        else reject(Object.assign(new Error('the request is not a JSON object'), { status: 400 }));
       });
       req.on('error', reject);
     });
@@ -308,13 +363,18 @@ export function createPanel({
       try {
         child = spawn(nodePath, [script, ...spec.args], { cwd: currentProject, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
       } catch (err) {
-        resolve({ command: name, code: null, output: `could not start ${spec.script}: ${err.message}\n` });
+        resolve({ command: name, code: null, output: notStarted(spec.script, currentProject, err) });
         return;
       }
       const timer = setTimeout(() => { child.kill(); }, timeout);
       child.stdout.on('data', keep);
       child.stderr.on('data', keep);
-      child.on('error', (err) => { output += `could not start ${spec.script}: ${err.message}\n`; });
+      // As in auto-collect's `execFile`: the pipes of a program Windows would not start in this folder raise a read error
+      // each, which ended the panel; what is said of it names the folder (`notStarted`).
+      for (const stream of [child.stdout, child.stderr]) {
+        stream.on('error', (err) => { if (child.pid !== undefined) output += `\n[the rest could not be read: ${err.message}]\n`; });
+      }
+      child.on('error', (err) => { output += notStarted(spec.script, currentProject, err); });
       child.on('close', (code, signal) => {
         clearTimeout(timer);
         if (truncated) output += '\n[output cut at 1 MB]\n';
@@ -330,6 +390,9 @@ export function createPanel({
     if (req.method === 'GET' && route === '/api/brief') {
       const file = path.join(currentProject, 'research', 'BRIEF.md');
       let size;
+      // The project's own file only (`leadsOut`, ADR-0270): a clone's link at research/BRIEF.md had the panel show the file
+      // it named (the phase-2 review of the locks, round 7, 2026-11-13, F3's class).
+      if (leadsOut(currentProject, file)) return refuse(res, 403, 'research/BRIEF.md is not a file of this project by its real path - a link on its path leads out of the project, names nothing or loops; the panel shows only the project files');
       try { size = fs.statSync(file).size; } catch { return refuse(res, 404, 'this project has no research/BRIEF.md yet'); }
       if (size > MAX_BRIEF_BYTES) return refuse(res, 413, 'research/BRIEF.md is larger than the panel shows; open it in an editor');
       return send(res, 200, { path: file, text: readText(file, '') });
@@ -355,11 +418,14 @@ export function createPanel({
     if (route === '/api/key/search') {
       const problem = keyProblem(body.key);
       if (problem) return refuse(res, 400, problem);
-      const inside = configInsideRepository(env);
-      if (inside) return refuse(res, 409, `the machine config is inside the repository at ${inside}; a key never goes into a repository (Rule 6). Point FETCHPROOF_CONFIG outside it.`);
+      // An empty key clears the saved one, and puts none anywhere.
+      const inside = body.key.trim() ? configInsideRepository(env) : '';
+      if (inside) return refuse(res, 409, inside);
       try { saveConfig({ [SEARCH_KEY.configKey]: body.key.trim() }, env); }
       catch (err) {
-        if (err.code === 'CONFIG-UNREADABLE') return refuse(res, 409, err.message);
+        // And a config another program will not let the save read (ADR-0252): refused with nothing written, its
+        // words shown, as a config that does not parse is.
+        if (err.code === 'CONFIG-UNREADABLE' || err.code === 'FILE_UNREADABLE') return refuse(res, 409, err.message);
         throw err;
       }
       return send(res, 200, { saved: true, keys: keyState() });
@@ -412,6 +478,7 @@ export function createPanel({
         return await api(req, res, route);
       } catch (err) {
         if (err.status === 413) res.setHeader('Connection', 'close');
+        if (!err.status) process.stderr.write(`panel: ${printableLines(redact(String(err.stack ?? err)))}\n`);
         return refuse(res, err.status ?? 500, err.status ? err.message : 'the panel hit an error; the terminal that started it has the detail');
       }
     }

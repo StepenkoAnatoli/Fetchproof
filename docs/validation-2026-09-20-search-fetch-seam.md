@@ -233,6 +233,12 @@ file is never dead code and the opt-in mechanism is itself covered.
 FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs
 ```
 
+_Noted 2026-11-09:_ since 2026-10-02 this command cannot turn the test on. `bin/selftest.mjs`
+removes `SERPAPI_API_KEY` and `FIRECRAWL_API_KEY` and gives the run a scratch home (ADR-0123), so
+the opt-in arrives and the key does not; the OFF test passed in its place until 2026-11-09, and
+since then the test reports `UNSUP NO-LIVE-KEY` (ADR-0247). The run recorded below predates the
+scrub.
+
 It scaffolds a temp project, so a live run never touches this repository's corpus — and a
 second test asserts exactly that, because a live test quietly collecting into the real
 corpus would put unreviewed captures behind the gate.

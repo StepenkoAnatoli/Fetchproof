@@ -19,8 +19,12 @@ research/raw/.usage.jsonl
 research/raw/.failures.jsonl
 research/raw/.diagnostics.jsonl
 research/raw/.fetches.lock
+# A recovery claim left beside the lock by a process killed while recovering it (ADR-0226).
+research/raw/.fetches.lock.recover-*
 # The gate's override log is this machine's record of a bypass (ADR-0081); doctor reads it here.
 research/overrides.log
+# What a command killed while it wrote a file left beside it (ADR-0079).
+.*.tmp-*
 
 # The chain IS evidence and must travel. The explicit negation is here so a broader
 # dotfile rule added later cannot silently exclude it - this repository lost its ledger

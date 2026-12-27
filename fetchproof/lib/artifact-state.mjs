@@ -1,10 +1,10 @@
-// Shared approval derivation: producer policy and portable package baseline (ADR-0160).
+// Shared approval derivation: producer policy and portable package baseline (ADR-0160, ADR-0221).
 import { PATHS, resolve, relative, projectFile, readText, sha256 } from './core.mjs';
-import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture, requestedUrl, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { verifyHandoff } from './handoff.mjs';
-import { runPreflight } from './preflight.mjs';
-import { briefState, reviewedBy, draftStamp, briefInputsHash, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
+import { runPreflight, verdictContext } from './preflight.mjs';
+import { briefState, reviewedBy, draftStamp, briefInputsHash, judgedSection, JUDGED_SECTIONS, sameAsDrafted } from './brief.mjs';
 import { firstFinding } from './finding.mjs';
 
 export function deriveState(root, { corpus = null, env = {} } = {}) {
@@ -44,13 +44,23 @@ function legacyMarker(text) {
 function derive(root, { corpus = null, env = {}, context = null, legacyFormat = false } = {}) {
   const snapshot = corpus ?? readCorpus(root);
 
-  // The gate. `env` defaults to an EMPTY object rather than process.env: a producer must
-  // not be able to inherit a GATE_OFF or an override from whatever shell it ran in, and
-  // reading the ambient environment is exactly how that would happen.
+  // The gate, judged by this machine's policy unless a context is given (the portable one is).
+  // `env` defaults to an EMPTY object rather than process.env, which keeps the packaging SHELL's
+  // overrides out, and only those: a FETCHPROOF_CONFIG or FETCHPROOF_HOME exported there cannot
+  // pick another config, and git is asked for the repository's hooksPath with none of the shell's
+  // GIT_* variables. The machine config in the OS home is read, so its `evidencePolicy` decides
+  // the package as it decides this machine's preflight: strict fails the transport-provenance,
+  // capture-completeness and corroboration warnings the portable baseline only reports. That is
+  // intended (the owner's decision of 2026-11-08, D11 a; ADR-0160, ADR-0221): the policy can only
+  // withhold approval, a validator re-derives every claimed one on the portable baseline, and it
+  // notes a package that claims less. GATE_OFF is a file in the project, read from there; it only
+  // warns, and it never travels (EXCLUDED in artifact.mjs). The read writes nothing: a verdict read
+  // leaves the config's last-good snapshot alone (independent audit 2026-11-04, FP-002 (A-2)).
   let verdict = null;
   let blockingFindings = [];
   try {
-    verdict = runPreflight(root, { corpus: snapshot, env, context });
+    const ctx = context ?? verdictContext(root, { corpus: snapshot, env, refreshLastGood: false });
+    verdict = runPreflight(root, { corpus: snapshot, env, context: ctx });
     blockingFindings = (verdict.findings ?? [])
       .filter((f) => f.severity === 'fail')
       .map((f) => ({
@@ -62,7 +72,7 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
     blockingFindings = [{ code: 'preflight/unrunnable', message: `the gate could not run: ${err.message}`, remedy: null }];
   }
 
-  const handoff = verifyHandoff(root, { corpus: snapshot });
+  const handoff = verifyHandoff(root, { corpus: snapshot, packaged: true });
   const gatePass = Boolean(verdict?.pass) && blockingFindings.length === 0 && handoff.ok;
 
   // Review, derived.
@@ -76,6 +86,8 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
   // with hygiene's brief-stale warning beside it. A brief with no stamp predates ADR-0055 (the
   // root's own and ten decision briefs do): its currency cannot be checked, so it keeps the
   // approval and hygiene's brief-unstamped says so (ADR-0138); a redraft with --force stamps it.
+  // Answered means holding a word the reviewer wrote: a section left blank, or holding only the
+  // drafter's prompt once its marker was deleted, is `empty` (ADR-0208), and the brief a draft.
   const briefText = snapshot.brief?.text ?? '';
   const stamp = draftStamp(briefText);
   const briefComplete = JUDGED_SECTIONS.every((key) => judgedSection(briefText, key)?.answered);
@@ -117,16 +129,52 @@ function derive(root, { corpus = null, env = {}, context = null, legacyFormat = 
   };
 }
 
+const BACKSLASH = String.fromCharCode(92);
+// A Finding that is a web address alone, read without the backslashes a writer puts in one (ADR-0207).
+const LONE_URL = /^https?:\/\/\S+$/i;
+
 /**
  * A Finding cell identical to what the extractor produces from the same capture was
  * never rewritten. Negative evidence only, and that is stated rather than implied: this
  * cannot tell a good claim from a bad one, and does not try.
+ *
+ * Identical in its letters and digits (`sameAsDrafted`, ADR-0208), not in its bytes: any byte
+ * difference counted as a rewrite, so the extractor's sentence with a full stop appended made
+ * `findingsReviewed` true and the package APPROVED_BRIEF (independent audit 2026-11-04,
+ * FP-021 (F-2)). A word or a figure changed still counts; how much was changed is not graded.
+ * A backslash a writer put before a `<` or a `|` is neither a letter nor a digit, so a cell
+ * escaped as the writers write one compares as the sentence it holds, and so does one that is not.
+ *
+ * Over a page with no title from which the extractor takes no sentence, the collector drafted the URL
+ * it ASKED for, and the capture records the URL it got: behind a redirect the two differ, and an
+ * untouched row read as rewritten (the fresh-eyes re-review of ab08129, a lead it found outside its
+ * task; ADR-0212). There, a Finding that is one http(s) URL and nothing else is the collector's draft,
+ * and so is one the same as a URL the capture's fetches asked for, which the ledger's command records
+ * (`requestedUrl`): an asked URL holding a space is no lone URL, and its untouched row read as
+ * rewritten (the re-review of c0bdbbf, C36b-F5; ADR-0212, amended). And one the same as a URL the
+ * plan asks for (`research/plan.json`'s `urls`): a fetch whose command names no URL - a ledger an
+ * older collector wrote, a transport that records none - asked for one there, and the row read as
+ * rewritten as before (found while fixing the re-review of c0bdbbf, C36b-F5; ADR-0212's second
+ * amendment).
  */
 export function findingsReviewState(root, corpus) {
   const rows = corpus.evidence ?? [];
   if (!rows.length) return { reviewed: false, unrewritten: [], unresolved: [] };
   const unrewritten = [];
   const unresolved = [];
+  // The URLs the fetches that wrote each capture asked for, read once - by the capture's name as
+  // the joins read it (`rawPath`, ADR-0248).
+  const asked = new Map();
+  for (const entry of corpus.ledger?.entries ?? []) {
+    if (entry?.op !== 'scrape' || !entry.raw) continue;
+    const url = requestedUrl(entry.cmd);
+    const file = rawPath(entry.raw);
+    if (url) asked.set(file, [...(asked.get(file) ?? []), url]);
+  }
+  // And the URLs the plan asks for, a plain URL or one with its reason (`planProblems`).
+  const planned = (Array.isArray(corpus.plan?.urls) ? corpus.plan.urls : [])
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.url))
+    .filter((url) => typeof url === 'string' && url.trim());
   for (const row of rows) {
     const capture = captureOf(corpus, row);
     if (!capture?.file) { unresolved.push(row.id); continue; }
@@ -144,7 +192,47 @@ export function findingsReviewState(root, corpus) {
     const { front, body } = parseCapture(text);
     const extracted = String(firstFinding(body, front.title || front.url || row.url || '') ?? '').trim();
     if (!extracted) continue;
-    if (String(row.finding ?? '').trim() === extracted) unrewritten.push(row.id);
+    // A backslash a writer put before `<` (ADR-0207) is neither a letter nor a digit, so a row the
+    // collector wrote escaped still compares as drafted (the fresh-eyes review of #441 and #442, M-H1).
+    if (sameAsDrafted(row.finding, extracted)) unrewritten.push(row.id);
+    else if (!front.title && !firstFinding(body, '')
+      && (LONE_URL.test(String(row.finding ?? '').split(BACKSLASH).join('').trim())
+        || (asked.get(capture.file) ?? []).some((url) => sameAsDrafted(row.finding, url))
+        || planned.some((url) => sameAsDrafted(row.finding, url)))) unrewritten.push(row.id);
   }
   return { reviewed: unrewritten.length === 0 && unresolved.length === 0, unrewritten, unresolved };
+}
+
+/** The warnings a reader of the text is shown: the rest say how an approval was re-derived, and stay in --json (ADR-0221). */
+const READ_ALOUD = new Set(['BELOW-PORTABLE-BASELINE', 'CREDENTIAL-SHAPED-TEXT', 'SOURCE-NOT-COMPARED']);
+
+/**
+ * A validation's warnings as the lines `validate`, `create`, collect-remote and the MCP server print of them: each
+ * message, and after the last of those that share a remedy, that remedy once.
+ */
+export function noteLines(warnings) {
+  const notes = warnings.filter((w) => READ_ALOUD.has(w.code));
+  return notes.flatMap((w, i) => [`note: ${w.message}`, ...(w.remedy && w.remedy !== notes[i + 1]?.remedy ? [`      ${w.remedy}`] : [])]);
+}
+
+/**
+ * `whatRemains(state)` -> what is left to do with a package that validated PASS and does not
+ * authorize building, by the state its manifest gives: the sentence collect-remote and the MCP
+ * server print after it. Both said "Three review steps remain" whatever the state, so a package
+ * whose map was classified, one whose review was done but for the gate, and one whose collection
+ * stopped before it collected anything were each sent to three steps (independent audit 2026-11-04,
+ * FP-074 (F-11); ADR-0232). A count is given where the state fixes it - REVIEW_REQUIRED is a package
+ * none of whose review is done - and elsewhere the manifest's `nextActions` names what remains: the
+ * validation result does not carry it.
+ *
+ * It lives here, beside the states it reads, and not in dispatch.mjs (which re-exports it): bin/artifact.mjs,
+ * which never fetches, imports it without the module whose functions default to the network, so the proxy
+ * test's construction does not count `artifact` as a command that fetches.
+ */
+export function whatRemains(state) {
+  if (state === 'COLLECTION_FAILED') {
+    return 'Collection stopped before anything was collected, so there is nothing to review: reports/problems.json inside the package says why.';
+  }
+  if (state === 'REVIEW_REQUIRED') return 'Three review steps remain, and README-FIRST.md inside the package lists them.';
+  return 'README-FIRST.md inside the package lists the three review steps, and its manifest\'s nextActions names what is still to do.';
 }

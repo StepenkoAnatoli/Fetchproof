@@ -38,9 +38,10 @@
 // characters of nothing"`, and it is not meant to.
 
 import fs from 'node:fs';
-import { resolve, exists, readText, writeText, sha256, PATHS, HEADERS } from './core.mjs';
+import { resolve, exists, readText, readDocumentState, notText, writeText, sha256, removeFile, PATHS, HEADERS, ownPath, leadsOut } from './core.mjs';
 import { readLedger, readCaptures, parseTable, CAPTURE_MAX_BYTES } from './corpus.mjs';
 import { appendFetch, withLock } from './provenance.mjs';
+import { printableLine } from './render.mjs';
 
 import { kitCommand } from './core.mjs';
 /** The ledger op that marks a registered prior. */
@@ -117,7 +118,8 @@ export function unrecordedDetail({ files, rows }) {
  */
 export function readPrior(root, { entries = null, onDisk = null } = {}) {
   const abs = resolve(root, PRIOR_PATH);
-  const text = readText(abs, null);
+  // A prior that is not the project's own file is not read (`leadsOut`, ADR-0270): the brief quotes it whole.
+  const text = leadsOut(root, abs) ? null : readText(abs, null);
   const list = entries ?? [];
   const entry = priorOf(list);
   const scrapesBefore = entry
@@ -158,9 +160,9 @@ function textRefusal(text) {
 /**
  * The refusals the corpus's collection decides. Each only ACCUMULATES - a registered prior, a
  * scrape and a capture stay while a collection runs - so one decided on a read taken without
- * the lock is never wrong.
+ * the lock is never wrong. research.mjs asks it too, before it says that a prior can still be registered.
  */
-function collectionRefusal(root, entries, onDisk = null) {
+export function collectionRefusal(root, entries, onDisk = null) {
   if (priorOf(entries)) {
     return 'this corpus already has a registered prior, and a prior you can re-register is a prior you can '
       + `retry until it is right. Read the one on record: ${kitCommand('prior.mjs')}`;
@@ -173,7 +175,11 @@ function collectionRefusal(root, entries, onDisk = null) {
   }
   const unrecorded = unrecordedCollection(entries, onDisk ?? collectedOnDisk(root));
   if (unrecorded) {
-    return `${unrecordedDetail(unrecorded)}. A prediction registered now would be dated before evidence `
+    // The names of the captures on disk are quoted as one line: bin/prior.mjs prints this refusal through
+    // `printableLines`, which keeps a line feed as a line end, and a name holding one - a POSIX checkout allows it -
+    // wrote a line of its own there (the phase-2 review of the CLI output, 2026-11-10, F1; ADR-0218, amended). The
+    // gate's finding and the brief quote `unrecordedDetail` as it is: a finding's detail is data that travels.
+    return `${printableLine(unrecordedDetail(unrecorded))}. A prediction registered now would be dated before evidence `
       + 'already in hand';
   }
   return null;
@@ -191,8 +197,10 @@ export function readPriorSource(abs, label = abs) {
     return { text: null, refusal: `${label} is ${(size / 1024 / 1024).toFixed(1)} MB, over the `
       + `${CAPTURE_MAX_BYTES / 1024 / 1024} MB a prior may be - not read. A prediction is a paragraph, and the brief quotes it whole` };
   }
-  const text = readText(abs, null);
-  return text === null ? { text: null, refusal: `cannot read ${label}` } : { text, refusal: null };
+  // A document (`readDocumentState`): one saved as UTF-16 was registered with a NUL beside every letter, and no second time.
+  const read = readDocumentState(abs);
+  if (read.text !== undefined) return { text: read.text, refusal: null };
+  return { text: null, refusal: read.encoding ? `${label} ${read.unreadable}, ${notText(read).why} - no prior was registered; ${notText(read).step}, then run this again` : `cannot read ${label}` };
 }
 
 /** Why `registerPrior` refused, or null if it would proceed. Exported so the CLI and the tests agree. */
@@ -226,31 +234,50 @@ function refused(refusal) {
  * collection refusals only accumulate, and taking the lock first made `prior` on a collected
  * corpus wait out a running collection (up to two minutes, then LOCK_HELD) to be told what
  * the ledger already said (review, 2026-10-18).
+ *
+ * Returns `{ entry, entries, onDisk }`: the entry chained, the ledger's entries as they stand after it - the ones read
+ * under the lock, and it - and what `collectedOnDisk` found there, so a caller judges where the prior stands from what
+ * was decided on (`readPrior(root, { entries, onDisk })`). `prior` read the ledger back for its success line, with a
+ * reader that answered no ledger for a reading another program refused, and said "the gate will fail it", exit 1, of
+ * a prior on record before every page (round 5 of the phase-2 review of the locks, 2026-11-13, F7).
  */
 export function registerPrior(root, text, { at = null } = {}) {
-  const early = textRefusal(text) ?? collectionRefusal(root, readLedger(root).entries);
+  // Both readings of the ledger are strict: one that is there and cannot be read is refused, FILE_UNREADABLE, with
+  // nothing written (ADR-0252). Read as no ledger, a reading another program refused for a moment was a ledger that
+  // "records no collection", and the refusal told the operator to restore it with git checkout - losing every
+  // entry not yet committed - or to remove a capture; and where no capture stood beside the scrapes it recorded,
+  // the prior was chained after them, a late prior the gate fails and the ledger keeps (named not covered by
+  // ADR-0252, the sweep of its class, 2026-11-10).
+  const early = textRefusal(text) ?? collectionRefusal(root, readLedger(root, { strict: true }).entries);
   if (early) throw refused(early);
+  // Refused for a held lock, it says what did not happen in its own words: the collector's speak of what a run collected
+  // (the phase-2 review of the locks, round 9, 2026-11-15, F9).
   return withLock(root, () => {
-    const refusal = priorRefusal(root, text, { entries: readLedger(root).entries });
+    const entries = readLedger(root, { strict: true }).entries;
+    // The disk is asked only where the ledger records no scrape, as `collectionRefusal` and `readPrior` ask it.
+    const onDisk = entries.some((e) => e?.op === 'scrape') ? null : collectedOnDisk(root);
+    const refusal = priorRefusal(root, text, { entries, onDisk });
     if (refusal) throw refused(refusal);
     const body = `${String(text).trim()}\n`;
-    const abs = resolve(root, PRIOR_PATH);
+    // The project's own file, or nothing is written (`ownPath`, ADR-0270).
+    const abs = ownPath(root, resolve(root, PRIOR_PATH));
     writeText(abs, body);
     try {
-      return appendFetch(root, {
+      const entry = appendFetch(root, {
         op: PRIOR_OP,
         raw: PRIOR_PATH,
         bodySha256: sha256(Buffer.from(body, 'utf8')),
         completeness: 'unspecified',
         ...(at ? { at } : {}),
       });
+      return { entry, entries: [...entries, entry], onDisk };
     } catch (err) {
       // The file without the entry is the state `priorRefusal` reports as un-registered, and
       // leaving it behind would block a retry on a corpus that never got a prior at all. The
       // ledger refuses for real reasons - a torn tail, a damaged chain - so this has to unwind
       // rather than leave a half-registration that reads like hand-written prose.
-      try { fs.rmSync(abs, { force: true }); } catch { /* the thrown refusal is the report */ }
+      try { removeFile(abs); } catch { /* the thrown refusal is the report */ }
       throw err;
     }
-  });
+  }, { outcome: 'No prior was registered.' });
 }

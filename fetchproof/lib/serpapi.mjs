@@ -25,10 +25,10 @@
 // rendezvous `http-transport.mjs` uses. The key travels on that pipe rather than in argv
 // or the environment, so it never appears in the process table.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './machine.mjs';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailure } from './runtime.mjs';
+import { loadConfig, readVariable } from './machine.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 
 export const name = 'serpapi';
 
@@ -73,7 +73,7 @@ const SELF = fileURLToPath(import.meta.url);
  * kit knows to leave the search side on the fetch provider (FR-5).
  */
 export function readKey({ env = process.env, config = null } = {}) {
-  const fromEnv = typeof env[KEY_ENV] === 'string' ? env[KEY_ENV].trim() : '';
+  const fromEnv = readVariable(env, KEY_ENV);
   if (fromEnv) return fromEnv;
   const fromConfig = config && typeof config[CONFIG_KEY] === 'string' ? config[CONFIG_KEY].trim() : '';
   return fromConfig;
@@ -112,17 +112,21 @@ export function runJob(job, { timeout = DEFAULT_TIMEOUT, spawn = spawnSync, node
   });
   // A child that outlived its timeout is the vendor not answering; say that, not "spawnSync ETIMEDOUT"
   // (found 2026-09-27 on a real run, where it named a node binary instead of SerpAPI).
-  if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `SerpAPI did not answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
+  if (result.error?.code === 'ETIMEDOUT') return { ok: false, unanswered: true, error: `SerpAPI did not answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
   const overflow = outputOverflow(result, 'SerpAPI');
   if (overflow) return { ok: false, error: overflow };
-  if (result.error) return { ok: false, error: result.error.message };
+  // Another program's words, recorded without the environment's secrets; a child that printed nothing is one line of
+  // its stderr, never the stack whole (the phase-2 review of the transports, round 2, 2026-11-14, F1).
+  if (result.error) return { ok: false, error: withoutSecrets(result.error.message, env) };
   const text = String(result.stdout ?? '').trim();
-  if (!text) return { ok: false, error: String(result.stderr || 'serpapi transport produced no output').trim() };
+  if (!text) return { ok: false, error: childEnded(result, 'the SerpAPI child', env) };
+  let answer;
   try {
-    return JSON.parse(text);
+    answer = JSON.parse(text);
   } catch (err) {
-    return { ok: false, error: `serpapi transport emitted unparseable output: ${err.message}` };
+    return { ok: false, error: withoutSecrets(`serpapi transport emitted unparseable output: ${err.message}`, env) };
   }
+  return typeof answer?.error === 'string' && answer.error ? { ...answer, error: withoutSecrets(answer.error, env) } : answer;
 }
 
 // ---------------------------------------------------------------- payload
@@ -168,7 +172,17 @@ export function searchId(payload) {
  * on a repeat. Over-counting a free tier is the safe direction to be wrong in.
  */
 export function searchesUsed(payload) {
-  return payload && !payload.error ? 1 : 0;
+  return payload && !searchFailed(payload) ? 1 : 0;
+}
+
+/**
+ * Whether the vendor says this search failed. `error` alone does not: it is set for a failed search and for one Google has
+ * no results for alike, and the second is a success, status "Success", which costs a search
+ * (serpapi.com/api-status-and-error-codes and /faq, read 2026-12-24). Read as a failure, it was a search left to ask again,
+ * and each repeat bought the same empty answer, uncounted (the phase-2 review of the docs, round 5, 2026-12-24, finding 3).
+ */
+function searchFailed(payload) {
+  return Boolean(payload?.error) && payload.search_metadata?.status !== 'Success';
 }
 
 /**
@@ -344,7 +358,8 @@ export function search(query, {
   // thing to do is stop it leaving the machine and say so.
   if (apiKey.length >= 8 && text.includes(apiKey)) {
     return {
-      ok: false, query: '[query withheld: it contained your API key]', results: [], cmd,
+      // Refused for its text, as a query the Firecrawl CLI cannot take is (`textRefused` in firecrawl.mjs).
+      ok: false, textRefused: true, query: '[query withheld: it contained your API key]', results: [], cmd,
       provider: name, searchId: null,
       error: 'refusing to search for a string that contains your SerpAPI key. '
         + 'Sending it would store your credential as a search term on the vendor\'s systems. '
@@ -356,14 +371,15 @@ export function search(query, {
   const scrub = (value) => redact(value, apiKey);
 
   if (!answer.ok) {
+    // One given up on at its deadline (`unanswered`) had been sent, so the vendor may have counted it: said, as the Firecrawl route
+    // says it (Fable's review, 2026-12-24, F-131). The session counts it among the searches asked either way.
     return { ok: false, query: text, results: [], cmd, provider: name, searchId: null,
-      error: scrub(answer.error || 'serpapi request failed') };
+      error: `${scrub(answer.error || 'serpapi request failed')}${answer.unanswered ? '. SerpAPI may still have run the search and counted it' : ''}` };
   }
 
   const payload = answer.payload;
-  // Documented: "If a search has failed, `error` will contain an error message." This is
-  // also how an exhausted monthly allowance arrives - a normal outcome, not a crash.
-  if (payload && typeof payload.error === 'string' && payload.error) {
+  // This is also how an exhausted monthly allowance arrives - a normal outcome, not a crash.
+  if (typeof payload?.error === 'string' && searchFailed(payload)) {
     return { ok: false, query: text, results: [], cmd, provider: name, searchId: searchId(payload),
       error: scrub(payload.error) };
   }
@@ -379,6 +395,14 @@ export function search(query, {
     // No result-count parameter is sent (IR-4); the cap is applied here.
     results: limit > 0 ? results.slice(0, limit) : results,
   };
+}
+
+/**
+ * Whether a failure's text says that the account has no searches left. The vendor answers 429 for that and for its hourly
+ * limit alike, and tells them apart by this sentence (serpapi.com/api-status-and-error-codes, read 2026-12-26).
+ */
+export function creditsExhausted(text) {
+  return /account has run out of searches/i.test(String(text ?? ''));
 }
 
 /**
@@ -464,11 +488,14 @@ async function child() {
     ? accountUrl(job.apiKey, endpoint)
     : requestUrl(job.query, job.apiKey, endpoint);
 
+  const budget = job.timeout ?? DEFAULT_TIMEOUT;
+  let signal = null;
   try {
+    signal = AbortSignal.timeout(budget);
     const response = await fetch(url, {
       redirect: 'follow',
       headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(job.timeout ?? DEFAULT_TIMEOUT),
+      signal,
     });
     // Bounded before it is parsed, as the keyless page is (Arena break test 9): the child
     // output limit bounds what reaches the parent, not what this child downloads.
@@ -493,9 +520,11 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: true, statusCode: response.status, payload }));
   } catch (err) {
     // `err.message` can contain the request URL, and the request URL contains the key;
-    // fetchFailure cuts a URL in the cause to its host.
-    // The parent redacts on receipt; this keeps the child from being the one that leaks.
-    process.stdout.write(JSON.stringify({ ok: false, error: fetchFailure(err) }));
+    // fetchFailure, which fetchFailureWithin reads through, cuts a URL in the cause to its host.
+    // The parent redacts on receipt; this keeps the child from being the one that leaks. The
+    // budget running out is said with the budget, where fetch's words named none (found while
+    // fixing independent audit 2026-11-04, FP-053 (E-10)).
+    process.stdout.write(JSON.stringify({ ok: false, error: fetchFailureWithin(err, { signal, budget }) }));
   }
 }
 

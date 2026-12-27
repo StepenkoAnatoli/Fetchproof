@@ -1,6 +1,6 @@
 # ADR-0190 - The kit vendors lead-orchestrator 2.0, and break-test's parallel-shell lesson
 
-- **Date:** 2026-10-22
+- **Date:** 2026-10-22 (amended 2026-12-23, 2026-12-24, 2026-12-25 and 2026-12-27, below)
 - **Status:** accepted
 - **Area:** `fetchproof/skills/lead-orchestrator/` (`SKILL.md` and its references),
   `fetchproof/skills/break-test/SKILL.md` and `references/probe-recipes.md`, one pointer in
@@ -179,3 +179,82 @@ break-test):
   auto-build before ADR-0146 fixed it.
 - The owner prefers to ship 2.0's own integration reference. Its content is in the 2026-10-22
   backup.
+
+## Amendment, 2026-12-23 - six received files say what a second run pays for again, give a command on one line, or give preflight's own exit codes
+
+lead-orchestrator's `SKILL.md`, `references/agent-briefs.md` and `references/run-ledger.md`, and
+subproject-discovery's `SKILL.md`, said that credits spent are never paid for twice, or that cached pages are
+never fetched twice. The kit reuses a capture no older than the plan's `refreshDays`, and asks a search again,
+for which Firecrawl charges again, until every unknown its `why` names is `CLOSED` (ADR-0127): the words were
+untrue of a resume and of a second run alike (the phase-2 review of the docs, round 2, 2026-12-23, finding 2).
+They say now what is reused and what is paid for again. The researcher's brief also names the files the
+scaffold writes beside `research/` among what is committed (finding 18).
+
+subproject-discovery's and gap-audit's `SKILL.md` printed `new-project.mjs` over two lines joined by a backslash,
+which continues a line in an sh alone; it is one line (finding 6's class).
+
+Round 3 of that review, the same day: the words on a second run say that a search is charged again where
+Firecrawl answers it (finding 7), and subproject-discovery's `SKILL.md` says what a PDF costs and that with a
+SerpAPI key each search counts on its plan (findings 1 and 13). Its step 6 and break-test's
+`references/fetchproof.md` gave preflight the release validators' exit codes; they give its own, 0 where
+nothing was judged among them (finding 19).
+
+Decision 1's "Nothing else is changed" and its "The other three are byte-identical to the account copy and carry
+none" no longer hold for `references/run-ledger.md`, which carries a notice now. Each of the six files' notices,
+and `NOTICE`, name the change; the baselines recorded above stand.
+
+Rejected: leaving the received words to the kit's own note beside lead-orchestrator. An agent reads the sentence
+where it stands.
+
+## Amendment, 2026-12-24 - three received files name a research project's gate as preflight does
+
+auto-build's stop conditions, in its `SKILL.md` and `references/mandate.md`, and lead-orchestrator's recovery
+table named a research project "INCOMPLETE or BLOCKED". Those are states of the kit's release validators. A
+research project's gate is preflight, which prints `PASS`, `FAIL` or "not gated", so no research project was ever
+in the state the rule named. They say "does not PASS" now, which covers the other two (the phase-2 review of the
+docs, round 4, finding 23). The three files' notices, and `NOTICE`, name the change; the baselines recorded above
+stand.
+
+## Amendment, 2026-12-25 - seven received files agree with the kit's rules on a builder, on a quote and on deleting a branch
+
+Fable's review, 2026-12-24, F-75 to F-77.
+
+- gap-audit's and subproject-discovery's `SKILL.md` had an agent use other fetch tools where the kit was not ready, and grade what
+  they brought up to `WELL-SUPPORTED`; on a builder, where `doctor` ends `READY` and nothing may collect, that was all they left it.
+  They stop on a builder now, where a missing fact is a `fact-request`, and a claim that rests on a page the kit did not fetch is
+  `UNVERIFIED`. auto-build's `references/stage-handoffs.md` says so of gap-audit.
+- break-test's recipe for a kit run from a checkout set `FETCHPROOF_HOME` alone, so the commands read the config beside the checkout,
+  and a builder, or a strict or fail-closed machine, ran on the defaults. `references/fetchproof.md` names the machine's own config,
+  and spells the kit's standard place in the project it scaffolds. `SKILL.md` points to that recipe, and collects nothing on a builder.
+- The same two files said that a quote stands on one line of its capture. It may run over a line end (ADR-0087).
+- auto-build's `SKILL.md` and `references/merge-protocol.md` removed every branch and worktree of the run after the merge, where the
+  kit's note leaves deleting a branch to the owner and break-test leaves its own for review. They remove what the Mandate named.
+- gap-audit, subproject-discovery and break-test name the contract's `## Build intent` in the loop they give, as the gate asks for
+  one (ADR-0208, amended that day).
+
+The files' notices, and `NOTICE`, name the change; the baselines recorded above stand.
+
+## Amendment, 2026-12-27 - eleven received files agree on who commits a unit, on a base that moved, and on what the owner approves
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 7, 12, 13, 15, 18, 22 and 23.
+
+- **A builder commits nothing, and the lead commits each unit.** lead-orchestrator had a builder commit each green step to its branch, and
+  the lead cherry-pick it. In a scaffolded project the commit gate refuses code without its row in `docs/ARCHITECTURE.md`, no builder
+  owns that file, and with a row from each builder the second cherry-pick conflicts in it. A builder or a fixer leaves its work in its
+  worktree now, as the kit's own `AGENTS.md` has it, and the lead commits one unit at a time with its row. `SKILL.md`,
+  `references/agent-briefs.md`, `references/careful-execution.md` and `references/run-ledger.md` say so, in the resume steps, the
+  ledger's evidence and the cleanup too. The kit note says who writes the row. Both briefs and the discipline block say how a guard taken out
+  for a test is put back, from a copy: with nothing committed, `git checkout` gives back the commit the unit started from (the last review
+  before the push, 2026-12-27, finding 4).
+- **A base that moved comes into a pushed branch by a merge.** A rebased branch can be pushed by force alone, and the same page forbids
+  that. auto-build's `SKILL.md`, `references/merge-protocol.md` and `scripts/pr-readiness.sh`, and lead-orchestrator's recovery table.
+  The head such a merge makes needs its own approval, as any other does.
+- **`scripts/pr-readiness.sh` ends by asking for the owner's reply that approves the head it printed.** It named the Mandate's
+  `GO MERGE`, which approves no head (ADR-0146, decision 6). Its notice names the change of 2026-10-06 to `--base` as well.
+- **The Mandate has a line for the run's other worktrees and branches,** in `references/mandate.md`, its standing section and
+  `assets/claude-md-auto-build-mandate.md`. Stage 8 removes what the Mandate named, and no line could name the builders' or break-test's.
+- gap-audit's `SKILL.md` has a builder collect nothing, where it said to stop: an audit has parts that need no collecting, and
+  auto-build's Stage 7 is this skill.
+- break-test's recipe sets the search route beside the fetch route: what it calls keyless had searched by the machine's own.
+
+The files' notices, and `NOTICE`, name the change; the baselines recorded above stand.

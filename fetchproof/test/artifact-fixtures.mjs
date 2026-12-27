@@ -17,13 +17,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { sha256, canonicalJson, resolve, today } from '../lib/core.mjs';
+import { sha256, canonicalJson, resolve, today, readText, writeText, PATHS } from '../lib/core.mjs';
 import { crc32 } from '../lib/archive.mjs';
 import { createArtifact } from '../lib/artifact.mjs';
 import { renderBrief } from '../lib/brief.mjs';
 import { readCorpus } from '../lib/corpus.mjs';
+import { writeRaw, bodyHashOf } from '../lib/collect.mjs';
+import { appendFetch } from '../lib/provenance.mjs';
+import { runResearch } from '../lib/research-run.mjs';
 import { MANIFEST_PATH, MANIFEST_DIGEST_PATH } from '../lib/artifact-validator.mjs';
-import { tempDir, makePassingProject } from './harness.mjs';
+import { tempDir, makePassingProject, makeProject } from './harness.mjs';
 
 // ---------------------------------------------------------------- a writer with no opinions
 
@@ -38,11 +41,22 @@ import { tempDir, makePassingProject } from './harness.mjs';
  *                  in the test to be built (pair it with `declareSize`)
  *   `descriptor`   write the CRC-32 and sizes in a data descriptor after the body, with
  *                  bit 3 set in both headers and zeros in the local one, as a streaming
- *                  writer does
+ *                  writer does: `true` or 16 with the signature, 12 without it, 24 and 20 the
+ *                  same with ZIP64's 8-byte sizes
  *   `zip64Local`   give the local header's sizes as ZIP64 does - 0xFFFFFFFF in both size
  *                  fields, the real ones in a ZIP64 extra field (0x0001) - with 32-bit sizes
  *                  in the directory, as Python's zipfile writes with `force_zip64` (a
  *                  `descriptor` beside it stays in its 32-bit form; the reader reads none)
+ *   `nameBytes`    store these bytes as the name, in place of `name` as UTF-8
+ *   `utf8Flag`     set or clear bit 11, the UTF-8 name flag, in both headers; by default it is
+ *                  set for a name past ASCII, as the kit's writer, .NET and Info-ZIP's zip set it -
+ *                  a reader judges an unflagged name past ASCII by another rule (ADR-0271)
+ *   `localExtra`, `centralExtra`  extra-field records appended to the local header's and the
+ *                  directory record's extra field, as they are
+ *   `host`         the host byte of "version made by" (3 Unix by default with `unixMode`, else 0
+ *                  FAT), so an entry another host made can carry a mode too
+ *   `externalAttributes`  the directory record's four bytes of external attributes, as they are
+ *                  (by default the mode `unixMode` gives, in the high 16 bits)
  */
 export function rawZip(entries) {
   const locals = [];
@@ -50,28 +64,35 @@ export function rawZip(entries) {
   let offset = 0;
 
   for (const entry of entries) {
-    const name = Buffer.from(entry.name, 'utf8');
+    const name = entry.nameBytes ?? Buffer.from(entry.name, 'utf8');
     const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(String(entry.data ?? ''), 'utf8');
     const deflate = entry.deflate === true;
     const stored = entry.deflated ?? (deflate ? zlib.deflateRawSync(data, { level: 9 }) : data);
     const method = deflate || entry.deflated ? 8 : 0;
     const uncompressed = entry.declareSize ?? data.length;
     const crc = crc32(data);
-    const flags = entry.descriptor === true ? 0x8 : 0;
+    const utf8 = entry.utf8Flag ?? /\P{ASCII}/u.test(String(entry.name ?? ''));
+    const descriptor = entry.descriptor === true ? 16 : entry.descriptor ?? 0;
+    const flags = (descriptor ? 0x8 : 0) | (utf8 ? 0x800 : 0);
     const zip64 = entry.zip64Local === true;
-    const extra = Buffer.alloc(zip64 ? 20 : 0);
+    const zip64Extra = Buffer.alloc(zip64 ? 20 : 0);
     if (zip64) {
-      extra.writeUInt16LE(0x0001, 0);
-      extra.writeUInt16LE(16, 2);
-      extra.writeBigUInt64LE(BigInt(uncompressed), 4);
-      extra.writeBigUInt64LE(BigInt(stored.length), 12);
+      zip64Extra.writeUInt16LE(0x0001, 0);
+      zip64Extra.writeUInt16LE(16, 2);
+      zip64Extra.writeBigUInt64LE(BigInt(uncompressed), 4);
+      zip64Extra.writeBigUInt64LE(BigInt(stored.length), 12);
     }
-    const trailer = Buffer.alloc(flags ? 16 : 0);
-    if (flags) {
-      trailer.writeUInt32LE(0x08074b50, 0);
-      trailer.writeUInt32LE(crc, 4);
-      trailer.writeUInt32LE(stored.length, 8);
-      trailer.writeUInt32LE(uncompressed, 12);
+    const extra = Buffer.concat([zip64Extra, entry.localExtra ?? Buffer.alloc(0)]);
+    const centralExtra = entry.centralExtra ?? Buffer.alloc(0);
+    const trailer = Buffer.alloc(descriptor);
+    if (descriptor) {
+      const at = descriptor === 16 || descriptor === 24 ? 4 : 0;
+      if (at) trailer.writeUInt32LE(0x08074b50, 0);
+      trailer.writeUInt32LE(crc, at);
+      for (const [i, size] of [stored.length, uncompressed].entries()) {
+        if (descriptor >= 20) trailer.writeBigUInt64LE(BigInt(size), at + 4 + i * 8);
+        else trailer.writeUInt32LE(size, at + 4 + i * 4);
+      }
     }
 
     const local = Buffer.alloc(30);
@@ -81,18 +102,18 @@ export function rawZip(entries) {
     local.writeUInt16LE(method, 8);
     local.writeUInt16LE(0, 10);
     local.writeUInt16LE(0, 12);
-    local.writeUInt32LE(flags ? 0 : crc, 14);
-    local.writeUInt32LE(zip64 ? 0xffffffff : flags ? 0 : stored.length, 18);
-    local.writeUInt32LE(zip64 ? 0xffffffff : flags ? 0 : uncompressed, 22);
+    local.writeUInt32LE(descriptor ? 0 : crc, 14);
+    local.writeUInt32LE(zip64 ? 0xffffffff : descriptor ? 0 : stored.length, 18);
+    local.writeUInt32LE(zip64 ? 0xffffffff : descriptor ? 0 : uncompressed, 22);
     local.writeUInt16LE(name.length, 26);
     local.writeUInt16LE(extra.length, 28);
     locals.push(local, name, extra, stored, trailer);
 
     const head = Buffer.alloc(46);
     head.writeUInt32LE(0x02014b50, 0);
-    // The high byte of versionMadeBy is the source filesystem. 3 is Unix, and only a
-    // Unix-made entry carries a mode the reader will read.
-    head.writeUInt16LE(entry.unixMode === undefined ? 20 : (3 << 8) | 20, 4);
+    // The high byte of versionMadeBy is the source filesystem: 3 is Unix, 0 FAT. An extractor
+    // reads a mode in the external attributes whatever host made the entry (ADR-0271, amended).
+    head.writeUInt16LE(((entry.host ?? (entry.unixMode === undefined ? 0 : 3)) << 8) | 20, 4);
     head.writeUInt16LE(20, 6);
     head.writeUInt16LE(flags, 8);
     head.writeUInt16LE(method, 10);
@@ -102,13 +123,13 @@ export function rawZip(entries) {
     head.writeUInt32LE(stored.length, 20);
     head.writeUInt32LE(uncompressed, 24);
     head.writeUInt16LE(name.length, 28);
-    head.writeUInt16LE(0, 30);
+    head.writeUInt16LE(centralExtra.length, 30);
     head.writeUInt16LE(0, 32);
     head.writeUInt16LE(0, 34);
     head.writeUInt16LE(0, 36);
-    head.writeUInt32LE(entry.unixMode === undefined ? 0 : (entry.unixMode << 16) >>> 0, 38);
+    head.writeUInt32LE(entry.externalAttributes ?? (entry.unixMode === undefined ? 0 : (entry.unixMode << 16) >>> 0), 38);
     head.writeUInt32LE(offset, 42);
-    central.push(head, name);
+    central.push(head, name, centralExtra);
 
     offset += local.length + name.length + extra.length + stored.length + trailer.length;
   }
@@ -188,6 +209,62 @@ function answerSection(text, heading, body) {
   let end = start + 1;
   while (end < lines.length && !/^## /.test(lines[end])) end += 1;
   return [...lines.slice(0, start + 1), '', body, '', ...lines.slice(end)].join('\n');
+}
+
+/** A page captured into `root` as the collector writes one, the capture and its ledger entry; its path. */
+export function capturePage(root, url, markdown) {
+  const page = { url, transport: 'stub-transport', completeness: 'full' };
+  const { file } = writeRaw(root, { ...page, title: 'A page', markdown });
+  appendFetch(root, { ...page, type: 'S', raw: file, bodySha256: bodyHashOf(root, file), omitted: '', cmd: 'stub' });
+  return file;
+}
+
+/**
+ * A project the collector filled, by its own run over a stand-in transport, from one page a search found, `at` that address,
+ * that prints an example key and an address with a token, both in its title and its best sentence: `{ root, key, token, adapter }`.
+ */
+export function printsAKey({ at = 'https://keys.example/access', ...options } = {}) {
+  const key = `AKIA${'Q'.repeat(16)}`;
+  const token = `?token=${'a1b2c3d4'.repeat(3)}`;
+  const page = { title: `Keys such as ${key} and /v1${token}`, transport: 'stub-transport', statusCode: 200, completeness: 'full', omitted: '', cmd: 'stub',
+    markdown: `# Access keys\n\n## Limits\n\nEvery key such as ${key}, sent as /v1${token}, is limited to 100 requests per minute and team.\n\nMore words follow here, enough for a page of its own.\n` };
+  const adapter = {
+    name: page.transport,
+    search: (query) => ({ ok: true, query, cmd: 'stub', results: [{ url: at, title: page.title }] }),
+    runScrape: (url) => ({ ok: true, url, ...page }),
+  };
+  const root = makeProject(tempDir('fp-prints-a-key-'), { content: true });
+  const plan = resolve(root, PATHS.plan);
+  writeText(plan, `${JSON.stringify({ ...JSON.parse(readText(plan)), topic: 'Access keys', queries: [{ q: 'access keys', why: 'U-1' }] }, null, 2)}\n`);
+  runResearch(root, { adapter, ...options });
+  return { root, key, token, adapter };
+}
+
+// ---------------------------------------------------------------- the producing machine
+
+/**
+ * Run `fn(home)` with the OS home at a scratch folder whose machine config is `config`, and put the
+ * home back after. `createArtifact` reads the machine config with `env` left empty, so the OS home's
+ * `.agents/fetchproof.config.json` is the one it reads, as `artifact create` does (ADR-0221).
+ * `fn` must be synchronous: no other test may run while the home is moved.
+ */
+export function withMachineConfig(config, fn) {
+  const home = tempDir('fp-producer-home-');
+  fs.mkdirSync(path.join(home, '.agents'), { recursive: true });
+  fs.writeFileSync(path.join(home, '.agents', 'fetchproof.config.json'), `${JSON.stringify(config)}\n`, 'utf8');
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  try {
+    const result = fn(home);
+    if (result && typeof result.then === 'function') throw new Error('withMachineConfig takes a synchronous function');
+    return result;
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- packaging

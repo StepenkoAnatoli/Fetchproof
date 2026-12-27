@@ -1,21 +1,21 @@
 // checks.mjs - the ordered contract-check registry (ADR-0004).
 //
-// Thirteen checks, in reporting order. Every check is a pure function of the corpus
-// snapshot plus options; none reads the filesystem beyond `exists()` on a path the
-// corpus already resolved, and `readPrior`, which reads the one file the ledger points at.
+// Thirteen checks, in reporting order. Every check is a function of the corpus
+// snapshot plus options, and reads only files the snapshot names.
 //
 // A check emits findings. It never decides what a finding MEANS for the build - that is
 // the verdict's single judgement, in lib/preflight.mjs.
 
-import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, urlKey, readText, kitCommand, compareText } from './core.mjs';
-import { captureOf, traceOf, citedIds, parseCapture, ledgerRank, requestedUrl } from './corpus.mjs';
-import { documentGroups, closestPair } from './similarity.mjs';
+import { hostOf, siteOf, PATHS, HEADERS, resolve, exists, ageInDays, isoDay, urlKey, readText, kitCommand, compareText } from './core.mjs';
+import { captureOf, traceOf, citedIds, nearMissIds, stripReviewNotes, parseCapture, ledgerRank, requestedUrl, malformedOverridesDetail, seenText, shownText } from './corpus.mjs';
+import { documentGroups, closestPair, MIN_SHINGLES, SHINGLE_WORDS } from './similarity.mjs';
 import { coverageOfUniversals } from './dimensions.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { readPrior, onDiskOf, unrecordedDetail, PRIOR_PATH } from './prior.mjs';
-import { quoteAnchors, anchorFound, quoteTooShort, quoteTooShortOnRaw, unreadableQuoteMarkers, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS } from './quotes.mjs';
-import { draftStamp, briefInputsHash, briefState } from './brief.mjs';
-import { goneStatus } from './fetch-failure.mjs';
+import { quoteAnchors, quotePlace, quoteTooShort, quoteTooShortOnRaw, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures, sameText, MIN_QUOTE_WORDS, MIN_QUOTE_CHARS, MAX_QUOTE_FRAGMENTS } from './quotes.mjs';
+import { draftStamp, briefInputsHash, briefState, redraftCommand, oldNameRemedy } from './brief.mjs';
+import { goneStatus, standingFailure } from './fetch-failure.mjs';
+import { rawPath, spellingKey, misspelledCapture, misspelledCitation, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
 
 const VALID_STATUSES = ['CLOSED', 'KNOWN-UNKNOWN'];
 const MIN_CAPTURE_CHARS = 200;
@@ -27,13 +27,12 @@ function finding(severity, check, rule, detail, extra = {}) {
 // The calendar day a retrieval value names, or null. The collector writes the same `today()`
 // into the capture's front-matter and the table's Retrieved cell, but a capture written
 // before 2026-09-19 carries a full timestamp (`2026-09-13T17:38:25.128Z`) against a
-// day-only cell, so the two are compared as days, never as strings.
+// day-only cell, so the two are compared as days, never as strings. The day is `isoDay`'s,
+// the grammar `ageInDays` reads: a cell such as `2026/09/20` was taken at this machine's
+// midnight and named the day before east of UTC (independent audit 2026-11-04, FP-012 (B-3);
+// ADR-0244), and is now no day, as unparseable-date says.
 function retrievedDay(value) {
-  const text = String(value ?? '').trim();
-  const iso = text.match(/^\d{4}-\d{2}-\d{2}/);
-  if (iso) return iso[0];
-  const parsed = Date.parse(text);
-  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString().slice(0, 10);
+  return isoDay(value);
 }
 
 // The date freshness is judged by. The table's Retrieved cell is typed and hand-editable;
@@ -77,9 +76,11 @@ function discoveryContract(corpus) {
   if (!corpus.intent.trim()) {
     // Missing and empty are different fixes: a renamed heading read as "is empty" while the
     // intent sat under its new name (found 2026-09-27).
-    out.push(finding('fail', 'discovery-contract', 'build-intent', corpus.intentHeading === false
-      ? `${PATHS.discovery} has no "## Build intent" heading - the gate reads the intent from under that exact heading`
-      : '## Build intent is empty - state what is being built, for whom, and what "done" means'));
+    out.push(finding('fail', 'discovery-contract', 'build-intent', corpus.intentHidden
+      ? `${PATHS.discovery}:${corpus.intentHidden} heads a Build intent that GitHub does not show - the heading or its text stands in a comment, a code block, `
+        + 'an HTML block or a link definition, or is struck through; move it out, so that whoever reads the contract sees what is being built'
+      : corpus.intentHeading === false ? `${PATHS.discovery} has no "## Build intent" heading - the gate reads the intent from under that exact heading`
+        : '## Build intent is empty, still the scaffold\'s own words, or opens with TODO or TBD - state what is being built, for whom, and what "done" means'));
   }
   if (!corpus.unknowns.length) {
     out.push(finding('fail', 'discovery-contract', 'no-unknowns',
@@ -98,27 +99,75 @@ function discoveryContract(corpus) {
 // ---------------------------------------------------------------- 2. citations
 
 /**
- * The evidence table this corpus lost, as `{ rule, detail }`, or null (ADR-0199). A missing
+ * The evidence table this corpus lost, as `{ rule, detail, hidden }`, or null (ADR-0199). A missing
  * `research/EVIDENCE.md`, a directory in its place, or a file holding no evidence table was read
  * as an empty table: corpus-shape said the corpus parsed cleanly, citations vouched for its zero
  * rows, and a corpus of known-unknowns passed (independent audit 2026-11-04, FP-011). Both
  * checks name it, in every gated project, as raw-missing and contract-missing are named.
+ * `hidden`: where the reader named why it read no table there, the remedy that fixes it in place
+ * (`hiddenTable`); null where the file is to be restored. `fix`: for a file not read because it leads out of the
+ * project through a link (`file-outside`, ADR-0270), the rule's own step - it was "not a readable file", to restore
+ * "from git", which holds the link (the phase-2 review of the locks, round 8, 2026-11-15, F10).
  */
 function lostEvidenceTable(corpus) {
   const file = corpus.evidenceFile;
   if (file.present && file.found) return null;
+  if (!file.present && file.outside) {
+    return { rule: 'evidence-missing', detail: `${PATHS.evidence} ${file.outside.what}, so it was not read`, hidden: null, fix: file.outside.fix };
+  }
   if (!file.present) {
     return {
       rule: 'evidence-missing',
       detail: file.unreadable
         ? `${PATHS.evidence} is not a readable file (a directory, or a file that could not be read)`
         : `${PATHS.evidence} does not exist`,
+      hidden: null,
     };
   }
   return {
     rule: 'evidence-unparsed',
     detail: `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}, outside a code block or an HTML comment)`,
+    hidden: hiddenTable(corpus, PATHS.evidence),
   };
+}
+
+/**
+ * The remedy for a table the reader named as there and unread in `rel` - its `table-split` from the
+ * branch that reads no table - or null. A block never closed above the header is named with the line
+ * it starts at, and how to close it (the problem's `hiddenBy`); any other cause, a header GitHub makes
+ * no table of or a table no check can judge, is hygiene's table-split, which names it and the fix, as
+ * ADR-0233 sends a map's reader there. "Restore the file" was the evidence table's remedy where a fence
+ * or a comment left open above it hid it, and restoring it undid every edit since (review of #441,
+ * finding 3). Exported for handoff's `handoff-evidence-unparsed`, which said "rewritten or damaged in transit" of the
+ * same table (the same finding's class in another module, found while fixing it in ce76cf4).
+ */
+export function hiddenTable(corpus, rel) {
+  const why = corpus.problems.find((p) => p.kind === 'table-split' && p.artifact === rel);
+  if (!why) return null;
+  return why.hiddenBy
+    ? `the table is there, but its header at line ${why.line} is ${why.hiddenBy.block} - ${why.hiddenBy.close}`
+    : `the table is there, but hygiene's table-split at ${rel}:${why.line} names what keeps it from GitHub - make that fix`;
+}
+
+/** A quote's first `size` characters, for a finding that does not print the whole of it. */
+function quoteOpening(quote, size = 40) {
+  const chars = [...quote];
+  return chars.length > size ? `${chars.slice(0, size).join('')}...` : quote;
+}
+
+/** Where a quote is that is not `found` (`quotePlace`), before its capture's name. */
+const PLACE = { missing: 'is not in', cut: 'is only inside a longer word or number in', struck: 'is only in struck-through text in' };
+
+/**
+ * The captures one check call compares quotes with, each read and normalized once for the call
+ * (`comparedCaptures`, ADR-0217): read and normalized again for each quote, a Finding of some
+ * hundreds of quotes over one large capture could hold the gate past the commit hook's watchdog.
+ */
+function capturesToCompare(corpus) {
+  return comparedCaptures((file) => {
+    const text = readText(resolve(corpus.root, file));
+    return text === null ? null : parseCapture(text).body;
+  });
 }
 
 function citations(corpus) {
@@ -127,10 +176,14 @@ function citations(corpus) {
   const lost = lostEvidenceTable(corpus);
   if (lost) {
     return [finding('fail', 'citations', lost.rule,
-      `${lost.detail} - every citation rests on a row of that table, so none can be checked; restore the file (from git, or from the handoff it came in) rather than editing the citations that now point at nothing`)];
+      `${lost.detail} - every citation rests on a row of that table, so none can be checked; `
+      + (lost.fix ? lost.fix
+        : `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file (from git, or from the handoff it came in) rather than editing'} `
+          + 'the citations that now point at nothing'))];
   }
   const out = [];
   let quoted = 0;
+  const compared = capturesToCompare(corpus);
   for (const row of corpus.evidence) {
     if (!row.url) {
       out.push(finding('fail', 'citations', 'row-url', `${row.id} has no URL`, { row: row.id, line: row.line }));
@@ -149,6 +202,18 @@ function citations(corpus) {
       out.push(finding('warn', 'citations', 'row-type', `${row.id} has source type "${row.type || '(blank)'}" - expected P, S, or L`, { row: row.id, line: row.line }));
     }
     const capture = captureOf(corpus, row);
+    // A Raw cell naming its capture in another spelling is that capture where letter case folds and
+    // no capture where it does not. It read "no cached page behind it", beside an uncited-capture
+    // warning for the file, and handoff called the intact ledger lost (independent audit 2026-11-04,
+    // FP-049 (E-6)); now it is named as what it is, with both spellings, on every machine (ADR-0248).
+    const misspelled = capture ? null : misspelledCitation(corpus, row);
+    if (misspelled) {
+      out.push(finding('fail', 'citations', 'raw-spelling',
+        `${row.id} cites ${misspelled.cited}, which is the capture ${misspelled.file} spelled another way - ${TWO_SPELLINGS}, `
+        + `so the row cites it on one machine and nothing on the next; ${misspellingFix(misspelled)}`,
+        { row: row.id, line: row.line, file: misspelled.file }));
+      continue;
+    }
     if (!capture) {
       out.push(finding('fail', 'citations', 'raw-missing',
         `${row.id} cites ${row.raw || row.url} with no cached page behind it - a claim without a capture is not evidence`,
@@ -186,9 +251,19 @@ function citations(corpus) {
     // denies - the same class as an edited capture - so it blocks under every policy.
     const anchors = quoteAnchors(row.finding);
     if (anchors.length) {
-      const body = parseCapture(readText(resolve(corpus.root, capture.file)) ?? '').body;
       for (const anchor of anchors) {
         quoted += 1;
+        // At most MAX_QUOTE_FRAGMENTS fragments, asked before anything else (ADR-0217): the search
+        // can cost one read of every occurrence per fragment, and a crafted quote of a thousand
+        // took about 2 s over a 200 KB capture, growing with the capture toward the hook's
+        // watchdog (review of #442, finding 2). It is never compared, so it blocks for the reason
+        // quote-unreadable does: a quote nothing compares is a quotation nothing checks.
+        if (quoteTooManyFragments(anchor)) {
+          out.push(finding('fail', 'citations', 'quote-too-many-fragments',
+            `${row.id} quotes "${quoteOpening(anchor.quote)}" in ${anchor.fragments.length} fragments, split on its ellipses - a quote may hold at most ${MAX_QUOTE_FRAGMENTS}, and one with more is not compared with its capture; quote fewer pieces of the passage, or split it into several [quote: ...] markers of at most ${MAX_QUOTE_FRAGMENTS} fragments each`,
+            { row: row.id, line: row.line }));
+          continue;
+        }
         // Short in words AND in characters, per fragment: a long token of one "word" anchors one
         // exact line, and an ellipsis does not turn three one-word fragments into a sentence.
         // Measured on the compared text (ADR-0191); the comparison is skipped only for a quote
@@ -201,11 +276,14 @@ function citations(corpus) {
             { row: row.id, line: row.line }));
           if (quoteTooShortOnRaw(anchor)) continue;
         }
-        if (!anchorFound(anchor.fragments, body)) {
-          out.push(finding('fail', 'citations', 'quote-not-found',
-            `${row.id} quotes "${anchor.quote}", which does not occur in ${capture.file} - copy the passage from the capture, or drop the marker and paraphrase`,
-            { row: row.id, line: row.line }));
-        }
+        // The capture as compared, read and normalized once for the whole check (ADR-0217).
+        const place = quotePlace(anchor, compared.of(capture.file));
+        if (place === 'found') continue;
+        out.push(finding('fail', 'citations', place === 'struck' ? 'quote-struck-through' : 'quote-not-found',
+          `${row.id} quotes "${anchor.quote}", which ${place === 'missing' ? 'does not occur in' : PLACE[place]} ${capture.file} - `
+          + (place === 'struck' ? 'the page took those words back: quote what it says now, or copy its ~~ marks into the quote to cite them as withdrawn'
+            : 'copy the passage from the capture, or drop the marker and paraphrase'),
+          { row: row.id, line: row.line }));
       }
     }
   }
@@ -223,8 +301,10 @@ function provenance(corpus) {
   const chain = corpus.chain ?? verifyLedger(corpus.root, { corpus });
 
   if (!chain.present) {
-    return [finding('fail', 'provenance', 'ledger-missing',
-      `${PATHS.ledger} is absent - evidence must be fetched, not typed, and the ledger is what proves it`)];
+    // A ledger that leads out of the project is not read (`readLedger`, ADR-0270), and is named so, not "absent".
+    return [finding('fail', 'provenance', 'ledger-missing', chain.outside
+      ? `${PATHS.ledger} ${chain.outside.what} - not read, so nothing proves the evidence was fetched; ${chain.outside.fix}`
+      : `${PATHS.ledger} is absent - evidence must be fetched, not typed, and the ledger is what proves it`)];
   }
   // Which repair applies to an unparsed line. `doctor --fix-arity` drops a torn LAST line - an
   // interrupted append - and nothing else; a broken line inside the chain is restored from git.
@@ -241,10 +321,14 @@ function provenance(corpus) {
       { line: problem.line, file: problem.file, kind: problem.kind }));
   }
 
+  // A capture a ledger entry names in another spelling: verifyLedger names the two (`raw-spelling`),
+  // and an entry is there, so the capture is not "hand-written" (ADR-0248).
+  const respelled = new Set(chain.problems.filter((p) => p.rule === 'raw-spelling').map((p) => spellingKey(p.file)));
   for (const row of corpus.evidence) {
     const trace = traceOf(corpus, row);
     if (!trace.capture) continue; // citations already named it
     if (!trace.fetch) {
+      if (respelled.has(spellingKey(trace.capture.file))) continue;
       out.push(finding('fail', 'provenance', 'fetch-entry-exists',
         `${row.id} cites ${trace.capture.file} with no entry in the ledger - a hand-written capture is not evidence`,
         { row: row.id, line: row.line }));
@@ -264,6 +348,14 @@ function provenance(corpus) {
 
   if (!out.some((f) => f.severity !== 'pass')) {
     out.push(finding('pass', 'provenance', 'chain-intact', `chain of ${chain.entries.length} entries verifies`));
+  }
+  // A ledger rewritten and chained again verifies as one never touched does, and the entry that says so was named by nothing
+  // (Fable's review, 2026-12-24, F-96). The kit writes none now.
+  for (const entry of chain.entries.filter((e) => e.op === 'migration')) {
+    const why = quoteOpening(String(entry.reason || entry.note || ''), 200);
+    out.push(finding('warn', 'provenance', 'ledger-migrated',
+      `${PATHS.ledger}:${entry.line} records that the ledger was rewritten on ${String(entry.at ?? '').slice(0, 10) || 'a day it does not say'}${why ? `: "${why}"` : ''} - the entries `
+      + 'above it were chained anew then, so compare them with the ledger git holds from before', { line: entry.line, file: PATHS.ledger }));
   }
   return out;
 }
@@ -358,18 +450,48 @@ function transportProvenance(corpus) {
 
 function gateIntegrity(corpus, options = {}) {
   const out = [];
+  // It ended "and it is recorded", which nothing here does: this reads the file's presence, and each
+  // use is the gates' to record - they say on each use whether the line was written (ADR-0225).
+  // Found while fixing that reason of theirs (independent audit 2026-11-04, FP-083 (H-2)).
   if (corpus.gateOff) {
     out.push(finding('warn', 'gate-integrity', 'gate-off',
-      `${PATHS.gateOff} is present - the gate is deliberately off for this repository, and it is recorded`));
+      `${PATHS.gateOff} is present - the gate is deliberately off for this repository; the commit and edit gates record each use of it in ${PATHS.overrides}, when they can write that log`));
   }
-  if (options.localHooksPath) {
+  // An empty value is one too: git then runs none of the gate's hooks, and a truthiness test had read it as unset (the
+  // phase-2 review of the gates and hooks, round 4, 2026-11-15, finding 9; ADR-0131).
+  if (typeof options.localHooksPath === 'string') {
+    const shown = options.localHooksPath === '' ? '"" (empty, so git runs none of the gate\'s hooks)' : options.localHooksPath;
     out.push(finding('warn', 'gate-integrity', 'local-hooks-path',
-      `this repository sets core.hooksPath=${options.localHooksPath}, which displaces the machine-wide commit gate`));
+      `this repository sets core.hooksPath=${shown}, which displaces the machine-wide commit gate`));
   }
-  const recent = corpus.overrides.length;
-  if (recent) {
+  // Each override once - one kind with one detail - and the lines that record it. Lines were the
+  // count, and a line is not an override: doctor wrote one for a standing local hooksPath on every
+  // run, and the edit gate writes one for research/GATE_OFF on every edit it judges, so
+  // "N overrides recorded" grew with routine runs (independent audit 2026-11-04, FP-018 (E-4);
+  // ADR-0236). A line that is no record is named apart, and counted as no override (FP-050 (E-7)).
+  const recorded = new Map();
+  for (const entry of corpus.overrides) {
+    const key = `${entry.kind}\t${entry.detail}`;
+    recorded.set(key, { kind: entry.kind, detail: entry.detail, lines: (recorded.get(key)?.lines ?? 0) + 1 });
+  }
+  // A GATE_OFF is one override by its kind alone: its detail names the gate that used it, "commit
+  // gate" or "edit gate", and one research/GATE_OFF both gates used read as two overrides (the phase-2
+  // review of the gates and hooks, 2026-11-10, F6). Each gate's lines are named beside it.
+  const overrides = [];
+  for (const use of recorded.values()) {
+    const same = use.kind === 'GATE_OFF' ? overrides.find((one) => one.kind === use.kind) : null;
+    if (same) same.uses.push(use);
+    else overrides.push({ kind: use.kind, uses: [use] });
+  }
+  const counted = (n) => `${n} line${n === 1 ? '' : 's'}`;
+  if (overrides.length) {
     out.push(finding('warn', 'gate-integrity', 'overrides-recorded',
-      `${recent} override${recent === 1 ? '' : 's'} recorded in ${PATHS.overrides}`));
+      `${overrides.length} override${overrides.length === 1 ? '' : 's'} recorded in ${PATHS.overrides}: `
+        + overrides.map(({ kind, uses }) => `${kind} ${uses.map(({ detail, lines }) => `${detail ? `${detail} ` : ''}(${counted(lines)})`).join(' and ')}`).join(', ')));
+  }
+  const malformed = corpus.overridesMalformed ?? [];
+  if (malformed.length) {
+    out.push(finding('warn', 'gate-integrity', 'overrides-malformed', malformedOverridesDetail(malformed)));
   }
   // "No override RECORDED" is what was measured. "No override in effect" is what this used
   // to say, and the two differ by the escape hatch the kit documents most prominently:
@@ -394,16 +516,80 @@ function gateIntegrity(corpus, options = {}) {
 
 // ---------------------------------------------------------------- 6. unknown-closure
 
+// The words of a cell that cites no row which are written like an ID of `letter`'s table - `e-19`,
+// or `E-22` with an en dash - named, and still not read as citations: the finding said "cites no
+// E-## row" of a cell that showed one, and sent the agent to collect evidence it held
+// (independent audit 2026-11-04, FP-037 (B-7); ADR-0244). An ID it holds that no reader sees there (`seenText`) is named too.
+function nearMissNote(cell, letter, column) {
+  const unseen = citedIds(stripReviewNotes(cell)).filter((id) => id.startsWith(`${letter}-`));
+  if (unseen.length) return ` - ${unseen.join(', ')} in its ${column} cell is struck through, or stands in a comment, a tag or a link's target, and cites nothing`;
+  const near = [...new Map(nearMissIds(stripReviewNotes(cell))
+    .filter((m) => m.id.startsWith(`${letter}-`)).map((m) => [m.text, m])).values()];
+  if (!near.length) return '';
+  const one = near.length === 1;
+  return ` - ${near.map((m) => `\`${m.text}\``).join(', ')} in its ${column} cell ${one ? 'is not read as a citation' : 'are not read as citations'}: `
+    + `write ${near.map((m) => m.id).join(', ')}, a capital ${letter} and a plain hyphen`;
+}
+
+/**
+ * `(row, unknown) => words`: how a stale row's page is collected again. `--refresh-days` reaches the pages the plan's `urls` name, and
+ * a search whose unknowns are CLOSED is not run again (ADR-0127), so a page a search found is reached once `urls` holds it.
+ * The line said "re-collect with --refresh-days" alone, and that run collected nothing and left the same line (the phase-2
+ * review of the docs, round 4, 2026-12-24, finding 1). A page the plan does not hold is named as the one to add - held by the
+ * row's URL, or by the one its own fetch asked for, where that was redirected - and with no plan to read, the rule is said.
+ *
+ * The entry is printed whole, with the row's own type: one without a type is P, so the line made a PRIMARY row of a page the
+ * reviewer had graded S or L, and `secondary-only` or `lead-only` was said no more (round 5 of that review, finding 2). A page the plan
+ * names already gets the type of its entry there, so where that is another than the row's, the line has it changed first: the first
+ * entry for the page, as the run fetches that one. It is shown at the address the row or its fetch has, not as the plan spells it, which
+ * may hold a password. And a page whose last fetch was refused for good within the limit (`standingFailure`) is not asked again by
+ * that flag: the collector leaves it alone, by the same rule (`recentlyGone`), for as many days as the flag names (the same round,
+ * finding 6). Nor does a run end the line where the page's last capture is within the limit and no row names it: one that found the page unchanged
+ * gets no row from a run (`leftOut`), so the line names it and the row to write by hand (the last review before the push, 2026-12-27, finding 10).
+ */
+function refreshRemedy(corpus, maxAgeDays) {
+  const days = Math.max(0, Math.floor(maxAgeDays));
+  const urls = corpus.plan?.urls;
+  // The plan's pages in its order, each with the type a run gives it (`runResearch`).
+  const planned = Array.isArray(urls) && urls.map((entry) => (typeof entry === 'string' ? { url: entry } : entry ?? {}))
+    .map(({ url, type, why }) => ({ key: urlKey(url), type: String(type || 'P').trim().toUpperCase(), why }));
+  const entries = corpus.ledger?.entries ?? [];
+  const rank = ledgerRank(entries);
+  const { last, landedScrape } = fetchIndex(entries);
+  return (row, unknown) => {
+    const kept = corpus.captures.byFile.get(rawPath(entries[landedScrape.get(urlKey(row.url))]?.raw));
+    const since = ageInDays(kept?.retrieved);
+    if (since !== null && since <= days && !corpus.evidence.some((e) => spellingKey(e.raw || captureOf(corpus, e)?.file) === spellingKey(kept.file))) {
+      return `${kept.file} is already a fresher capture of the same URL, and no evidence row names it: write its row in ${PATHS.evidence} ${BY_HAND}, then re-read it and move the citation`;
+    }
+    const asked = requestedUrl(entries[rank.get(row.raw || captureOf(corpus, row)?.file)]?.cmd);
+    const address = new Map([asked, row.url].filter(Boolean).map((url) => [urlKey(url), url]));
+    const held = planned && planned.find(({ key }) => address.has(key));
+    const fetched = entries[last.get(held ? held.key : urlKey(row.url))];
+    const age = ageInDays(fetched?.at);
+    const refused = fetched?.op === 'fail' && age !== null && age <= days ? standingFailure(fetched.error, { sameRoute: true }) : null;
+    const first = refused ? `its last fetch, on ${String(fetched.at).slice(0, 10)}, got no page (${refused.why}): cite another page, or ` : '';
+    const again = refused ? 're-collect with --force, which fetches the plan\'s pages and asks its searches again' : `re-collect with --refresh-days ${days}`;
+    if (!planned || !/^https?:\/\//i.test(row.url)) return `${first}${again}; that reaches the pages \`urls\` names in ${PATHS.plan}, so add a page a search found there first, with the type its row has`;
+    const grade = ['P', 'S', 'L'].includes(row.type) ? row.type : '';
+    const entry = (url, why) => `{ "url": ${JSON.stringify(url)}, "type": "${grade || '<P, S or L>'}", "why": ${JSON.stringify(why)} }`;
+    if (!held) return `${first}add ${entry(row.url, unknown.id)} to \`urls\` in ${PATHS.plan}, then ${again}${refused ? '' : ': a search for a closed unknown is not run again'}`;
+    if (!grade || held.type === grade) return `${first}${again}`;
+    return `${first}give the page's first entry in \`urls\` in ${PATHS.plan} the row's type, ${entry(address.get(held.key), held.why || unknown.id)}, then ${again}`;
+  };
+}
+
 function unknownClosure(corpus, options = {}) {
   const out = [];
   const maxAgeDays = options.maxAgeDays ?? 180;
   const byId = new Map(corpus.evidence.map((row) => [row.id.toUpperCase(), row]));
+  const collectAgain = refreshRemedy(corpus, maxAgeDays);
 
   for (const unknown of corpus.unknowns) {
     if (unknown.status === 'KNOWN-UNKNOWN') {
-      if (!unknown.evidence.trim()) {
+      if (!seenText(unknown.evidence).trim()) {
         out.push(finding('fail', 'unknown-closure', 'verification-step',
-          `${unknown.id} is KNOWN-UNKNOWN with an empty Evidence cell - name the day-one verification step`,
+          `${unknown.id} is KNOWN-UNKNOWN with an empty Evidence cell${unknown.evidence.trim() ? ', as GitHub shows it' : ''} - name the day-one verification step`,
           { row: unknown.id, line: unknown.line }));
       }
       continue;
@@ -413,7 +599,7 @@ function unknownClosure(corpus, options = {}) {
     const cited = unknown.cites.filter((id) => /^E-\d+$/i.test(id));
     if (!cited.length) {
       out.push(finding('fail', 'unknown-closure', 'no-evidence',
-        `${unknown.id} is CLOSED but cites no E-## row`, { row: unknown.id, line: unknown.line }));
+        `${unknown.id} is CLOSED but cites no E-## row${nearMissNote(unknown.evidence, 'E', 'Evidence')}`, { row: unknown.id, line: unknown.line }));
       continue;
     }
     for (const id of cited) {
@@ -437,7 +623,7 @@ function unknownClosure(corpus, options = {}) {
         out.push(finding('warn', 'unknown-closure', 'stale-evidence',
           fresher
             ? `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${fresher.id} is already a fresher capture of the same URL; re-read it and move the citation`
-            : `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - re-collect with --refresh-days`,
+            : `${unknown.id} rests on ${id}, retrieved ${age} days ago${judged} (limit ${maxAgeDays}) - ${collectAgain(row, unknown)}`,
           { row: unknown.id, line: unknown.line }));
       }
       if (row.type === 'L') {
@@ -468,14 +654,57 @@ function unknownClosure(corpus, options = {}) {
 
 // ---------------------------------------------------------------- 7. subtopic-coverage
 
+/**
+ * A file that is there and holds no table any check reads, as `{ rule, detail, remedy }`, or null
+ * (ADR-0233): something at the path that is not a readable file (`<name>-unreadable`), or a file
+ * holding no table with `header`'s columns outside a code block or an HTML comment
+ * (`<name>-unparsed`). `artifact` is the snapshot's `{ present, found, unreadable }` for it. Where
+ * the reader named why it found no table - a block above it never closed, a header GitHub makes no
+ * table of - hygiene fails it as a `table-split` at the header's line, with the fix, and the remedy
+ * sends the reader there rather than to git. One not read because it leads out of the project through a link is named
+ * with the rule's step (`artifact.outside`, ADR-0270): it was "not a readable file", to make so "from git", which holds
+ * the link (the phase-2 review of the locks, round 8, 2026-11-15, F10).
+ */
+function unreadTable(corpus, { name, rel, header, artifact = {}, what }) {
+  if (artifact.outside) return { rule: `${name}-unreadable`, detail: `${rel} ${artifact.outside.what}, so it was not read`, remedy: artifact.outside.fix };
+  if (artifact.unreadable) {
+    return { rule: `${name}-unreadable`, detail: `${rel} is not a readable file (a directory, or a file that could not be read)`,
+      remedy: 'make it a readable file again, from git' };
+  }
+  if (!artifact.present || artifact.found) return null;
+  const why = corpus.problems.find((p) => p.kind === 'table-split' && p.artifact === rel);
+  return {
+    rule: `${name}-unparsed`,
+    detail: `${rel} holds no ${what} (a header row of ${header.join(' | ')}, outside a code block or an HTML comment)`,
+    remedy: why ? `hygiene's table-split at ${rel}:${why.line} names what keeps that table from GitHub, and the fix`
+      : 'restore the table from git, or move it out of the code block or the comment that holds it',
+  };
+}
+
 function subtopicCoverage(corpus) {
   const out = [];
+  // A map that is there and that no check reads is a coverage claim lost, not one never made: its GAP
+  // rows passed unjudged under the one warning a project with no map gets (independent audit
+  // 2026-11-04, FP-011's residual, its harness case S21 and open question 9; the owner's decision of
+  // 2026-11-08, D5 b; ADR-0233). A map that is not there keeps that warning (AGENTS.md, rule 1).
+  const lost = unreadTable(corpus, { name: 'map', rel: PATHS.map, header: HEADERS.subtopics, what: 'subtopic table',
+    artifact: { present: corpus.map.present, found: corpus.map.table?.found, unreadable: corpus.map.unreadable, outside: corpus.map.outside } });
+  if (lost) {
+    return [finding('fail', 'subtopic-coverage', lost.rule,
+      `${lost.detail} - the map is there, so its rows are a coverage claim, and no check reads them: a GAP among them passes unjudged; ${lost.remedy}`)];
+  }
   if (!corpus.map.present || !corpus.subtopics.length) {
     return [finding('warn', 'subtopic-coverage', 'no-coverage-claim',
       `no coverage claim: ${PATHS.map} has no subtopic rows, so the gate cannot tell a thorough contract from a shallow one`)];
   }
 
   const unknownIds = new Set(corpus.unknowns.map((u) => u.id.toUpperCase()));
+  // An unknown whose row ID hygiene fails as malformed, a near miss of its ID (`U-1` with a
+  // non-breaking hyphen), is that one finding: each COVERED row citing U-1 failed again as citing
+  // an unknown that does not exist, five more fails for one character (independent audit 2026-11-04,
+  // FP-037 (B-7), its case T10). Those rows are judged once the ID is written as the table's are.
+  const misspelt = new Set(corpus.problems.filter((p) => p.kind === 'malformed-id' && p.artifact === PATHS.discovery)
+    .flatMap((p) => nearMissIds(p.row).filter((m) => m.text === p.row).map((m) => m.id)));
   for (const row of corpus.subtopics) {
     if (row.status === 'GAP' || !row.status) {
       out.push(finding('fail', 'subtopic-coverage', 'gap',
@@ -484,9 +713,9 @@ function subtopicCoverage(corpus) {
       continue;
     }
     if (row.status === 'DISMISSED') {
-      if (!row.coveredBy.trim()) {
+      if (!seenText(row.coveredBy).trim()) {
         out.push(finding('fail', 'subtopic-coverage', 'dismissed-without-reason',
-          `${row.id} is DISMISSED with no reason - a dismissal without a reason is a silent gap wearing a label`,
+          `${row.id} is DISMISSED with no reason${row.coveredBy.trim() ? ' that GitHub shows' : ''} - a dismissal without a reason is a silent gap wearing a label`,
           { row: row.id, line: row.line }));
       }
       continue;
@@ -495,10 +724,10 @@ function subtopicCoverage(corpus) {
       const cited = row.cites.filter((id) => /^U-\d+$/i.test(id));
       if (!cited.length) {
         out.push(finding('fail', 'subtopic-coverage', 'covered-without-citation',
-          `${row.id} is COVERED but cites no U-## unknown`, { row: row.id, line: row.line }));
+          `${row.id} is COVERED but cites no U-## unknown${nearMissNote(row.coveredBy, 'U', 'Covered by')}`, { row: row.id, line: row.line }));
       }
       for (const id of cited) {
-        if (unknownIds.has(id.toUpperCase())) continue;
+        if (unknownIds.has(id.toUpperCase()) || misspelt.has(id.toUpperCase())) continue;
         out.push(finding('fail', 'subtopic-coverage', 'covered-by-unknown-that-does-not-exist',
           `${row.id} cites ${id}, which is not a row in ${PATHS.discovery}`, { row: row.id, line: row.line }));
       }
@@ -712,17 +941,20 @@ function isReleasedHistory(corpus, row, superseded = supersededRows(corpus)) {
  * stayed current, and a claim resting on a deleted page passed the gate: the quiet failure
  * ADR-0026 exists to prevent (found 2026-10-25, plan v0.4 §8).
  *
- * Gone means: the LAST ledger entry for the row's URL (a scrape or a fail, by urlKey, whichever
- * transport ran it) is a failure the collector's own `standingFailure` reads as gone, recorded
- * after the scrape that wrote the row's capture. "Last" and "after" are ledger POSITION, not the
+ * Gone means: after the scrape that wrote the row's capture the ledger records a failure for the
+ * row's URL (by urlKey, whichever transport ran it) that the collector's own `standingFailure`
+ * reads as gone, and no scrape of that URL since. A later failure of another kind - a 503, a
+ * timeout, a rate limit, a refusal - got no page either and ends nothing: until 2026-12-24 only
+ * the URL's last entry was read, so running the collector again on a bad day turned the gate green
+ * (Fable's review, F-41). "Since" and "after" are ledger POSITION, not the
  * entries' dates: the ledger is append-only and hash-chained, so its order is the order the
  * fetches happened, while until 2026-10-04 a scrape entry carried midnight of its day and a
  * fail the real time, so dates put a morning 404 after the scrape that followed it. A page that
  * came back - a scrape after the 404 - is current again, and a refresh that replaced the row is
  * `cites-superseded-row`'s to report. So is a page that moved: a later scrape that ASKED for the
  * row's URL and got content, wherever it landed, ends the gone state, and the move is judged
- * instead (ADR-0193 decision 8). Filed under the landed URL, that scrape is not the URL's last
- * entry, so until 2026-10-26 the earlier 404 stayed the last word and the reader was told a
+ * instead (ADR-0193 decision 8). That scrape is filed under the landed URL, so until 2026-10-26
+ * the earlier 404 stayed the last word and the reader was told a
  * moved page was gone (G1-fix review 1, C). A row whose capture no fetch recorded has no scrape to be
  * after; provenance fails it already. A blank Raw cell is the capture its URL names, as
  * `supersededRows` ranks it.
@@ -750,23 +982,19 @@ function goneAfterScrape(corpus, row, rank, fetches, { findingExempts = true } =
 }
 
 /**
- * ADR-0194's ledger question for one URL, with no row in it: is the LAST entry filed under `url`
- * (by urlKey) a fail `goneStatus` reads as gone, after ledger position `after`, with no scrape
- * that asked for `url` since? `{ status, day }` or null. `goneAfterScrape` asks it of a row's URL
+ * ADR-0194's ledger question for one URL, with no row in it: is there a fail filed under `url`
+ * (by urlKey) that `goneStatus` reads as gone, after ledger position `after`, with no scrape
+ * that landed on `url` or asked for it since? `{ status, day }` of the last, or null. `goneAfterScrape` asks it of a row's URL
  * after the row's capture; a moved citation also asks it of the address the move came through,
  * after the move, and an ordinary refresh of the address its replacement's own fetch asked for,
  * after that fetch (`goneThroughOwnAsk`; ADR-0193 decision 8).
  */
 function goneSince(corpus, url, after, fetches) {
   const key = urlKey(url);
-  const last = fetches.last.get(key);
-  if (last === undefined || last <= after) return null;
-  const entry = corpus.ledger.entries[last];
-  if (entry.op !== 'fail') return null;
-  if ((fetches.askedScrape.get(key) ?? -1) > last) return null;
-  const status = goneStatus(entry.error);
-  if (status === null) return null;
-  return { status, day: String(entry.at ?? '').slice(0, 10) };
+  const at = fetches.gone.get(key) ?? -1;
+  if (at <= after || at < Math.max(fetches.landedScrape.get(key) ?? -1, fetches.askedScrape.get(key) ?? -1)) return null;
+  const entry = corpus.ledger.entries[at];
+  return { status: goneStatus(entry.error), day: String(entry.at ?? '').slice(0, 10) };
 }
 
 /**
@@ -789,26 +1017,29 @@ function goneThroughOwnAsk(corpus, row, rank, fetches) {
 /**
  * The ledger's positions, keyed once per corpus, each urlKey -> its LAST position:
  * - `last`: each URL's last scrape-or-fail entry, by the URL it was filed under;
+ * - `gone`: each URL's last failure that found the page gone (`goneStatus`), by the same URL;
  * - `landedScrape`: each URL's last scrape, by the URL it landed on (its `url`);
  * - `askedScrape`: each URL's last scrape, by the URL it asked for (`requestedUrl` of its
  *   command; a command naming no URL is read as asking for where it landed).
- * Only scrapes enter the last two: a failure is ADR-0194's (gone) or changes nothing, never a
+ * No failure enters the last two: it is ADR-0194's (gone) or changes nothing, never a
  * move. Until 2026-10-26 a move was found by walking the ledger once per citation, three URL
  * parses a step (G1-fix review 1, F: 4 s at 1000 entries and 300 citations).
  */
 function fetchIndex(entries) {
   const last = new Map();
+  const gone = new Map();
   const landedScrape = new Map();
   const askedScrape = new Map();
   (entries ?? []).forEach((e, i) => {
     if ((e?.op !== 'scrape' && e?.op !== 'fail') || !e.url) return;
     const landed = urlKey(e.url);
     last.set(landed, i);
+    if (e.op === 'fail' && goneStatus(e.error) !== null) gone.set(landed, i);
     if (e.op !== 'scrape') return;
     landedScrape.set(landed, i);
     askedScrape.set(urlKey(requestedUrl(e.cmd) || e.url), i);
   });
-  return { last, landedScrape, askedScrape };
+  return { last, gone, landedScrape, askedScrape };
 }
 
 /**
@@ -837,8 +1068,8 @@ function fetchIndex(entries) {
  * three joins won, so a later move of the old address was judged over the row's own URL - a
  * pass where the row's URL had lost the quote, a reopen where it had kept it. A later scrape that
  * landed on the row's URL - the page came back, or a refresh through the redirect again - is the
- * last word and an ordinary refresh, `supersededRows`' to judge, even when no row names its
- * capture (hygiene warns `uncited-capture`): wider than "asked for", and said so in ADR-0193
+ * last word and an ordinary refresh, `supersededRows`' to judge, or `unnamedRefresh`'s when no
+ * row names its capture: wider than "asked for", and said so in ADR-0193
  * decision 8. Only scrapes count (`fetchIndex`). A trailing slash or `www.` is one urlKey, so not
  * a move.
  */
@@ -859,13 +1090,40 @@ function movedAfterScrape(corpus, row, rank, fetches) {
   // The row naming the landed capture, the last in table order (two rows naming one capture are
   // hygiene's to report). Never the cited row itself: its capture's scrape is at or before its
   // rank, and this one is after it.
-  const named = corpus.evidence.filter((r) => last.raw && r.raw === last.raw);
+  const file = rawPath(last.raw);                 // as a Raw cell is read (ADR-0248)
+  const named = corpus.evidence.filter((r) => file && r.raw === file);
   const asked = requestedUrl(last.cmd) || last.url;
   return {
-    asked, landed: last.url, day: String(last.at ?? '').slice(0, 10), file: last.raw, at,
+    asked, landed: last.url, day: String(last.at ?? '').slice(0, 10), file, at,
     through: urlKey(asked) === key ? null : row.url,
     row: named.length ? named[named.length - 1] : null,
   };
+}
+
+/**
+ * The newest capture of a cited row's page, kept by a later refresh of its URL, when no evidence row names it:
+ * `{ file, day }`, or null. A refresh of a changed page writes a capture, a ledger entry and a row, and
+ * `supersededRows` reads rows alone: with that one row deleted the old row was current again, and a claim the kit's
+ * own ledger shows replaced passed (Fable's review, 2026-12-24, F-17). Asked of a page that has not moved since
+ * (`movedAfterScrape`, which judges the capture it landed on). `named` holds the captures the rows name, each by its
+ * `spellingKey`: a Raw cell that spells one otherwise names it, and is `raw-spelling`'s to report. A refresh that found the
+ * same text replaced nothing: the hashes of the two files differ by the day they hold, so it is the text below that is
+ * compared (the phase-2 review of the reader, 2026-12-26, F7). Nor did one that found the text of `current`, the row that
+ * replaced this one, whose capture the quotes are judged against then: a run writes no row for it (`leftOut`), and the message named that run
+ * (the last review before the push, 2026-12-27, finding 9). The last row of the table is not always that one: a page that changed and changed
+ * back on one day leaves the changed page's row last, and the cited row current.
+ */
+function unnamedRefresh(corpus, row, current, rank, fetches, named, compared) {
+  if (!row?.url) return null;
+  const own = rank.get(row.raw || captureOf(corpus, row)?.file);
+  const at = fetches.landedScrape.get(urlKey(row.url)) ?? -1;
+  if (own === undefined || at <= own) return null;
+  const { [own]: was, [at]: now } = corpus.ledger.entries;
+  const file = rawPath(now.raw);
+  if (!file || named.has(spellingKey(file)) || (was.bodySha256 && was.bodySha256 === now.bodySha256)
+    || sameText(compared, rawPath(was.raw), file)) return null;
+  if (corpus.captures.byFile.has(current?.raw) && sameText(compared, current.raw, file)) return null;
+  return { file, day: String(now.at ?? '').slice(0, 10) };
 }
 
 // What the recheck can say, and what it cannot: it ends every pass and every reopen of a
@@ -881,12 +1139,13 @@ const REFRESH_LIMIT = 'Refresh confirmation detects whether the quoted words are
  * and the old quote would be "found" in the very page it is compared with (plan v0.4 §2). A
  * file that is gone or unreadable is a problem, never an empty page that "lacks" the words.
  */
-function namedCaptureBody(corpus, row) {
+function namedCaptureBody(corpus, row, compared) {
   if (!row.raw) return { problem: `${row.id} names no capture in its Raw cell, and the recheck reads only the capture a row names` };
   const capture = ownCapture(corpus, row);
-  const text = capture ? readText(resolve(corpus.root, capture.file)) : null;
-  if (text === null) return { problem: `${row.id} names ${row.raw}, which is not on disk or could not be read as a capture` };
-  return { capture, body: parseCapture(text).body };
+  // Read once for the check call, however many citations recheck it, and compared as
+  // `compared.of(capture.file)`, normalized once too, only when a quote is (ADR-0217).
+  if (!capture || !compared.readable(capture.file)) return { problem: `${row.id} names ${row.raw}, which is not on disk or could not be read as a capture` };
+  return { capture };
 }
 
 /** The ledger's scrape that wrote `file` - the position `ledgerRank` gives it - or null. */
@@ -945,23 +1204,32 @@ function driftAttribution(corpus, rank, old, replacement, capture) {
  * replacement found the page gone (`gone`, asked without ADR-0194's Finding exemption), and a
  * page that is gone is not one whose words survived, whatever its last capture held.
  */
-function quoteRecheck(corpus, rank, id, replacement, gone) {
+function quoteRecheck(corpus, rank, id, replacement, gone, compared) {
   const old = corpus.evidence.find((row) => row.id.toUpperCase() === id.toUpperCase());
   if (!old) return { reason: `${id} is not in the evidence table, so it has nothing to recheck.` };
   const anchors = quoteAnchors(old.finding);
   if (!anchors.length) return { reason: `${old.id} carries no quote to recheck.` };
+  // Refused by `citations` and never compared (ADR-0217), too short or not, so it cannot vouch for
+  // a refresh either: a state the recheck cannot judge reopens.
+  const crowded = anchors.find((anchor) => quoteTooManyFragments(anchor));
+  if (crowded) {
+    return { reason: `${old.id}'s quote "${quoteOpening(crowded.quote)}" holds ${crowded.fragments.length} fragments, more than `
+      + `the ${MAX_QUOTE_FRAGMENTS} a quote may hold (quote-too-many-fragments), so it is not compared and cannot be rechecked.` };
+  }
   const usable = anchors.filter((anchor) => !quoteTooShort(anchor));
   if (!usable.length) return { reason: `Every quote ${old.id} carries is too short to anchor anything (quote-too-short), so none can be rechecked.` };
   if (gone) return { reason: `A refresh on ${gone.day} found ${gone.place ?? 'the page'} gone (HTTP ${gone.status}), so no capture of it is current.` };
 
-  const baseline = namedCaptureBody(corpus, old);
+  const baseline = namedCaptureBody(corpus, old, compared);
   if (baseline.problem) return { reason: `${baseline.problem}, so its quote has no baseline to recheck.` };
-  const unfounded = usable.find((anchor) => !anchorFound(anchor.fragments, baseline.body));
+  // The first usable quote not found in `file`, with how it stands there.
+  const lostIn = (file) => usable.map((anchor) => ({ quote: anchor.quote, place: quotePlace(anchor, compared.of(file)) })).find(({ place }) => place !== 'found');
+  const unfounded = lostIn(baseline.capture.file);
   if (unfounded) {
-    return { reason: `${old.id}'s quote "${unfounded.quote}" is not in its own capture ${baseline.capture.file}, so it has no baseline to recheck against.` };
+    return { reason: `${old.id}'s quote "${unfounded.quote}" ${PLACE[unfounded.place]} its own capture ${baseline.capture.file}, so it has no baseline to recheck against.` };
   }
 
-  const fresh = namedCaptureBody(corpus, replacement);
+  const fresh = namedCaptureBody(corpus, replacement, compared);
   if (fresh.problem) return { reason: `${fresh.problem}, so the recheck could not look.` };
   const file = fresh.capture.file;
   // An error page kept as a capture (before 2026-09-28) can hold the words - a cached copy, a
@@ -982,9 +1250,9 @@ function quoteRecheck(corpus, rank, id, replacement, gone) {
   if (Number.isInteger(status) && status >= 400) {
     return { reason: `${replacement.id}'s capture ${file} is an HTTP ${status} page - words found on an error page are not the page's.` };
   }
-  const lost = usable.find((anchor) => !anchorFound(anchor.fragments, fresh.body));
+  const lost = lostIn(file);
   if (!lost) return { survived: true, file };
-  return { reason: `${old.id}'s quote "${lost.quote}" is not in ${replacement.id}'s capture ${file}. `
+  return { reason: `${old.id}'s quote "${lost.quote}" ${PLACE[lost.place]} ${replacement.id}'s capture ${file}. `
     + driftAttribution(corpus, rank, old, replacement, fresh.capture) };
 }
 
@@ -998,7 +1266,7 @@ function quoteRecheck(corpus, rank, id, replacement, gone) {
  * move - asked for X, landed on Y - because the reader must judge whether Y is still the page the
  * claim was about, which no string check can, and both end with the limit line.
  */
-function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fetches) {
+function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fetches, compared) {
   const move = `the refresh${moved.day ? ` on ${moved.day}` : ''} asked for ${moved.asked}`
     + (moved.through ? ` - the address ${id}'s own fetch asked for before it landed on ${moved.through} -` : '')
     + ` and landed on ${moved.landed}, a different page`;
@@ -1028,7 +1296,7 @@ function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fe
   const recheck = !current ? null
     : onward ? { reason: `${current.url} has moved on since: the refresh${onward.day ? ` on ${onward.day}` : ''} asked for ${onward.asked} `
       + `and landed on ${onward.landed}. A move after a move is not followed, so ${current.id}'s capture is not rechecked.` }
-    : quoteRecheck(corpus, rank, id, current, gone);
+    : quoteRecheck(corpus, rank, id, current, gone, compared);
   if (recheck?.survived) {
     return finding('pass', 'evidence-supersession', 'quote-survived-refresh',
       `${id}'s quoted words occur in ${current.id}'s capture ${recheck.file}, and ${move}, ${recorded}. `
@@ -1038,21 +1306,31 @@ function movedCitation(corpus, rank, unknown, id, moved, goneOwn, superseded, fe
   }
   return finding('fail', 'evidence-supersession', 'cites-superseded-row',
     `${unknown.id} rests on ${id}, and ${move}, `
-    + (current ? `${recorded}. ` : `and no evidence row names its capture ${moved.file}. `)
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+    + (current ? `${recorded}. ` : `and no evidence row names its capture ${moved.file}, so give it one. `)
+    + `Re-read it, then ${MOVE_THE_CITATION}`
     + (recheck ? `${recheck.reason} ` : '') + REFRESH_LIMIT,
     fields);
 }
+
+// How a capture that no evidence row names gets its row without a run.
+const BY_HAND = 'by hand with the page\'s URL, the capture\'s date and that file in the Raw cell';
+
+// What ends a reopened citation. A reason recorded with the citation left where it was ended nothing, in whichever place it was written, though
+// the words offered it (the phase-2 review of the reader, 2026-12-26, F26; ADR-0026, amended).
+const MOVE_THE_CITATION = 'move the citation to it, and record there why the earlier reading still holds, if it does. ';
 
 function evidenceSupersession(corpus) {
   const out = [];
   const superseded = supersededRows(corpus);
   const rank = ledgerRank(corpus.ledger?.entries);
   const fetches = fetchIndex(corpus.ledger?.entries);
+  // Every capture the quote recheck compares, read and normalized once for this call (ADR-0217).
+  const compared = capturesToCompare(corpus);
   // The first row under each ID, as a find would return it, looked up once per citation, not scanned.
   const byId = new Map();
   for (const e of corpus.evidence) if (!byId.has(e.id.toUpperCase())) byId.set(e.id.toUpperCase(), e);
   const rowOf = (id) => byId.get(id.toUpperCase());
+  const named = new Set(corpus.evidence.map((e) => spellingKey(e.raw || captureOf(corpus, e)?.file)));
 
   // A citation of a superseded row reopens (ADR-0026) unless its quoted words survived the
   // refresh (ADR-0193). Either way the citation stays where it is: moving it is the act of
@@ -1063,11 +1341,21 @@ function evidenceSupersession(corpus) {
       // is the newest word on that page, so it is judged before - and instead of - any earlier
       // refresh that superseded the row by URL.
       const moved = movedAfterScrape(corpus, rowOf(id), rank, fetches);
+      const unnamed = moved ? null : unnamedRefresh(corpus, rowOf(id), superseded.get(id.toUpperCase()), rank, fetches, named, compared);
+      if (unnamed) {
+        out.push(finding('fail', 'evidence-supersession', 'cites-superseded-row',
+          `${unknown.id} rests on ${id}, and the refresh on ${unnamed.day} kept a newer capture of its page, ${unnamed.file}, that no evidence row names. `
+          + `Put its row back in ${PATHS.evidence} - from git, ${BY_HAND}, or by `
+          + 'a run of research.mjs whose plan names the page, which writes it from a capture still fresh that the file does not name elsewhere. Then re-read it, and '
+          + MOVE_THE_CITATION + REFRESH_LIMIT,
+          { row: unknown.id, line: unknown.line, superseded: id, file: unnamed.file }));
+        continue;
+      }
       const replacement = superseded.get(id.toUpperCase());
       if (!moved && !replacement) continue;
       const gone = goneAfterScrape(corpus, rowOf(id), rank, fetches, { findingExempts: false });
       if (moved) {
-        out.push(movedCitation(corpus, rank, unknown, id, moved, gone, superseded, fetches));
+        out.push(movedCitation(corpus, rank, unknown, id, moved, gone, superseded, fetches, compared));
         continue;
       }
       // The replacement can have moved since, through the address its own fetch asked for - a
@@ -1087,7 +1375,7 @@ function evidenceSupersession(corpus) {
         ? { reason: `${replacement.url} has moved on since: the refresh${onward.day ? ` on ${onward.day}` : ''} asked for ${onward.asked}`
           + (onward.through ? ` - the address ${replacement.id}'s own fetch asked for -` : '')
           + ` and landed on ${onward.landed}. A move is the newest word on the page, so ${replacement.id}'s capture is not rechecked.` }
-        : quoteRecheck(corpus, rank, id, replacement, goneHere);
+        : quoteRecheck(corpus, rank, id, replacement, goneHere, compared);
       if (recheck.survived) {
         out.push(finding('pass', 'evidence-supersession', 'quote-survived-refresh',
           `${id}'s quoted words occur in ${replacement.id}'s capture ${recheck.file}. `
@@ -1098,7 +1386,7 @@ function evidenceSupersession(corpus) {
       }
       out.push(finding('fail', 'evidence-supersession', 'cites-superseded-row',
         `${unknown.id} rests on ${id}, which has been superseded by ${replacement.id} - a fresher capture of the same URL `
-        + `(${replacement.retrieved}). Re-read it, then move the citation or record why the earlier reading still holds. `
+        + `(${replacement.retrieved}). Re-read it, then ${MOVE_THE_CITATION}`
         + `${recheck.reason} ${REFRESH_LIMIT}`,
         { row: unknown.id, line: unknown.line, superseded: id, by: replacement.id }));
     }
@@ -1129,19 +1417,55 @@ function evidenceSupersession(corpus) {
 
 // ---------------------------------------------------------------- 10. collection-attempts
 
+// The http(s) URLs a cell names, read as GitHub shows it (`shownText`): each run from a scheme to the next white space,
+// and that run with its trailing punctuation off, one character at a time up to `TRAILING` of them, as a sentence or a
+// bracket may end there; a longer tail is no URL's, and each try parses the run again. No try is made of a run that
+// ends in a path segment of one or two dots, with nothing after them but question marks (`DOT_END`): GitHub takes
+// trailing dots and question marks off a link, so none it shows ends so, and the URL parser reads such a segment as
+// the folder it is in or the one above - `.../billing/...` was tried as `.../billing/..`, the host's root, so a
+// KNOWN-UNKNOWN naming a page the ledger never fetched read as reached for where the ledger held the root under
+// another spelling (the re-review of 90d6b4e, C41-F3). A backslash counts as a slash there, as the parser reads it.
+const TRAILING = 8;
+const DOT_END = new RegExp(`[/${String.fromCharCode(92).repeat(2)}][.][.]?[?]*$`);
+function namedUrls(text) {
+  const out = [];
+  for (const [run] of shownText(text).matchAll(/https?:\/\/\S+/gi)) {
+    let url = run;
+    for (let cut = 0; url && cut <= TRAILING; cut += 1) {
+      if (!DOT_END.test(url)) out.push(url);
+      if (!/[!-/:-@[-`{-~]$/.test(url)) break;
+      url = url.slice(0, -1);
+    }
+  }
+  return out;
+}
+
 function collectionAttempts(corpus) {
   const out = [];
+  let reached = null;
   for (const unknown of corpus.unknowns) {
     if (unknown.status !== 'KNOWN-UNKNOWN') continue;
     // An attempt counts when the ledger holds any entry for a URL the row names - directly,
     // or through an E-row it cites. The citation is the stronger proof: an E-row is a
     // CAPTURE of its URL. Until 2026-09-26 only a literal URL counted, so a KNOWN-UNKNOWN
     // citing the page it reached for was warned as never attempted.
+    // The E-row's URL is compared with the ledger's as a URL (`urlKey`), as this check's
+    // neighbours compare it: the writers write the cell with its `<` as `%3C` (ADR-0207), and the
+    // ledger keeps the URL as fetched, so compared as strings a page the kit fetched read as
+    // never reached for, and failed the gate under --strict (the re-review of c0bdbbf, C36b-F3).
+    // A URL the Evidence text names is compared so too: the text is Markdown, and a URL holding a `<` is written there
+    // with a backslash before it - as the reader's remedy asks, and as `appendRow` writes a cell, a backslash before its
+    // `:` too - or as `%3C`, as the writers write a URL cell, or `&lt;`. Matched as a string in the cell as written, a
+    // KNOWN-UNKNOWN that named the page it failed to fetch read as never reached for, and failed the gate under
+    // --strict (found while fixing the re-review of c0bdbbf, C36b-F3). Read as GitHub shows it (`shownText`), each
+    // URL it names is compared by `urlKey`; the cell as written is still matched as a string.
     const citedUrls = unknown.cites
       .map((id) => corpus.evidence.find((row) => row.id.toUpperCase() === id.toUpperCase())?.url)
       .filter(Boolean);
-    const attempted = corpus.ledger.entries.some((entry) => entry.url
-      && (unknown.evidence.includes(entry.url) || citedUrls.includes(entry.url)));
+    reached ??= new Set(corpus.ledger.entries.filter((entry) => entry.url).map((entry) => urlKey(entry.url)));
+    const attempted = citedUrls.some((url) => reached.has(urlKey(url)))
+      || namedUrls(unknown.evidence).some((url) => reached.has(urlKey(url)))
+      || corpus.ledger.entries.some((entry) => entry.url && unknown.evidence.includes(entry.url));
     if (attempted) continue;
     out.push(finding('warn', 'collection-attempts', 'unknown-attempted',
       `${unknown.id} is KNOWN-UNKNOWN with no recorded fetch attempt - an unreachable fact should have been reached for`,
@@ -1193,8 +1517,13 @@ function hygiene(corpus) {
         && (held.retrieved !== row.retrieved || fetchedEach(row));
       // The same ID twice is duplicate-id's to name, not a second row citing the same URL.
       if (!isRefresh && held.id.toUpperCase() !== row.id.toUpperCase()) {
-        out.push(finding('warn', 'hygiene', 'duplicate-url',
-          `${row.id} cites the same URL as ${held.id} on the same day - one row per fetched page`,
+        // The days are the two Retrieved cells': "on the same day" was said of rows dated apart
+        // (independent audit 2026-11-04, FP-036 (B-6)).
+        const dated = (r) => (r.retrieved ? `retrieved ${r.retrieved}` : 'with no Retrieved date');
+        const pair = held.retrieved === row.retrieved
+          ? `${row.id} cites the same URL as ${held.id} ${row.retrieved ? `on the same day, ${row.retrieved}` : 'and neither row gives a Retrieved date'}`
+          : `${row.id}, ${dated(row)}, cites the same URL as ${held.id}, ${dated(held)}`;
+        out.push(finding('warn', 'hygiene', 'duplicate-url', `${pair} - one row per fetched page`,
           { row: row.id, line: row.line }));
       }
     }
@@ -1221,10 +1550,7 @@ function hygiene(corpus) {
   const stamp = corpus.brief?.present ? draftStamp(corpus.brief.text) : null;
   if (stamp && stamp.inputs !== briefInputsHash(corpus)) {
     out.push(finding('warn', 'hygiene', 'brief-stale',
-      `${PATHS.brief} was drafted before the contract or evidence last changed - `
-      + (stamp.edited
-        ? `redraft with ${kitCommand('brief.mjs', '--force')} (the edited brief is kept as a backup) and carry your judgements over`
-        : `redraft with ${kitCommand('brief.mjs')}`),
+      `${PATHS.brief} was drafted before the contract or evidence last changed - redraft with ${redraftCommand(stamp)}`,
       { file: PATHS.brief }));
   }
   // A drafted brief with no stamp was drafted before ADR-0055 gave drafts one. Its currency
@@ -1232,21 +1558,30 @@ function hygiene(corpus) {
   // approval nothing can check is otherwise silent (found 2026-10-03, review of the G1 fix).
   const state = corpus.brief?.present ? briefState(corpus.brief.text) : 'template';
   if (!stamp && (state === 'draft' || state === 'authored')) {
-    out.push(finding('warn', 'hygiene', 'brief-unstamped',
-      `${PATHS.brief} carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and `
-      + `evidence cannot be checked - redraft with ${kitCommand('brief.mjs', '--force')} (the brief is kept as a backup) and carry your judgements over`,
+    out.push(finding('warn', 'hygiene', 'brief-unstamped', oldNameRemedy(corpus.brief.text)
+      || (`${PATHS.brief} carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and `
+        + `evidence cannot be checked - redraft with ${redraftCommand(null)}`),
       { file: PATHS.brief }));
   }
 
   const cited = new Set(corpus.evidence.map((row) => row.raw || captureOf(corpus, row)?.file).filter(Boolean));
+  // A capture a Raw cell names only in another spelling is cited: citations/raw-spelling names the
+  // two spellings, where this warned of a file no row cites (ADR-0248).
+  for (const row of corpus.evidence) {
+    const spelled = misspelledCapture(corpus.captures, row.raw);
+    if (spelled) cited.add(spelled);
+  }
   // "Was collected" is the ledger's to say: a file under research/raw that no scrape entry
   // names was planted or copied there, and that is what its reader needs to hear (break-test
-  // pass 4, F5a, 2026-10-04). The same warning, in the words that are true of the file.
-  const fetched = new Set((corpus.ledger?.entries ?? []).filter((e) => e.op !== 'fail' && e.raw).map((e) => e.raw));
+  // pass 4, F5a, 2026-10-04). The same warning, in the words that are true of the file. An
+  // entry's name is read as a Raw cell's is (`rawPath`), and an entry naming a capture only in
+  // another spelling records it: the ledger's raw-spelling names the two (ADR-0248).
+  const fetched = new Set((corpus.ledger?.entries ?? []).filter((e) => e.op !== 'fail' && e.raw).map((e) => rawPath(e.raw)));
+  const fetchedAs = new Set([...fetched].filter((file) => !corpus.captures.byFile.has(file)).map(spellingKey));
   for (const capture of corpus.captures.entries) {
     if (cited.has(capture.file)) continue;
     out.push(finding('warn', 'hygiene', 'uncited-capture',
-      fetched.has(capture.file)
+      fetched.has(capture.file) || fetchedAs.has(spellingKey(capture.file))
         ? `${capture.file} was collected but no evidence row cites it`
         : `${capture.file} is under ${PATHS.raw} but no ledger entry records a fetch of it and no evidence row cites it`,
       { file: capture.file }));
@@ -1255,7 +1590,8 @@ function hygiene(corpus) {
   for (const row of corpus.evidence) {
     if (!row.retrieved || ageInDays(row.retrieved) !== null) continue;
     out.push(finding('warn', 'hygiene', 'unparseable-date',
-      `${row.id} has retrieval date "${row.retrieved}", which does not parse`, { row: row.id, line: row.line }));
+      `${row.id} has retrieval date "${row.retrieved}", which does not parse - a retrieval date is the day the page was fetched, written YYYY-MM-DD`,
+      { row: row.id, line: row.line }));
   }
 
   // The cell and the capture it cites must name the same day. The collector writes one
@@ -1323,8 +1659,12 @@ function corpusShape(corpus) {
     // hygiene names a malformed ID (as a fail, beside duplicate-id); echoing it here as a warn
     // would report one typo twice.
     if (problem.kind === 'malformed-id' || problem.kind === 'table-split') continue;   // hygiene's, as a fail
+    // A file of the corpus that leads out of the project through a link, or whose link names nothing or loops, is not read
+    // (`file-outside`, ADR-0270), and blocks as a capture outside does (ADR-0076): the corpus has to live in the project.
+    // One that is not UTF-8 text is not read either (`file-encoding`, ADR-0302).
     const blocking = problem.kind === 'raw-dangling' || problem.kind === 'plan-unparsed' || problem.kind === 'kit-unparsed'
-      || problem.kind === 'capture-outside' || problem.kind === 'raw-outside' || problem.kind === 'capture-too-large' || problem.kind === 'capture-unreadable';
+      || problem.kind === 'capture-outside' || problem.kind === 'raw-outside' || problem.kind === 'capture-too-large' || problem.kind === 'capture-unreadable'
+      || problem.kind === 'file-outside' || problem.kind === 'file-encoding';
     out.push(finding(blocking ? 'fail' : 'warn', 'corpus-shape', problem.kind,
       `${problem.artifact ?? ''}${problem.line ? `:${problem.line}` : ''} ${problem.detail ?? problem.file ?? ''}`.trim(),
       { line: problem.line, file: problem.file }));
@@ -1333,10 +1673,33 @@ function corpusShape(corpus) {
     out.push(finding('fail', 'corpus-shape', 'raw-missing',
       `${PATHS.raw}/ does not exist - a gated project needs somewhere to keep its captures`));
   }
+  // A file of the corpus not read because it leads out of the project is this check's `file-outside`, above, with the
+  // step that ends it: named again here as a file to restore, the remedy was git's, which holds the link (the phase-2
+  // review of the locks, round 8, 2026-11-15, F10).
   const lost = lostEvidenceTable(corpus);
-  if (lost) {
+  if (lost && !lost.fix) {
     out.push(finding('fail', 'corpus-shape', lost.rule,
-      `${lost.detail} - a gated project keeps its evidence table there; restore the file rather than editing the citations that now point at nothing`));
+      `${lost.detail} - a gated project keeps its evidence table there; `
+      + `${lost.hidden ? `${lost.hidden}, rather than restoring the file or editing` : 'restore the file rather than editing'} the citations that now point at nothing`));
+  }
+  // The plan is required and a gate marker, as the contract, the evidence table and raw/ are, and its
+  // loss was the one corpus-shape passed over: a truncated plan failed and a missing one passed
+  // (independent audit 2026-11-04, its harness case S04 and open question 9; ADR-0233). A plan that
+  // parses to no object is a `plan-unparsed` problem, above.
+  if (!corpus.planPresent && !corpus.planOutside) {
+    out.push(finding('fail', 'corpus-shape', 'plan-missing',
+      `${PATHS.plan} ${corpus.planUnreadable ? 'is not a readable file (a directory, or a file that could not be read)' : 'does not exist'}`
+      + ' - a gated project keeps its collection plan there, and research.mjs refuses to run without it; restore it from git, '
+      + 'or write one: an object with "topic", "queries" and "urls"'));
+  }
+  // The source list is not required, and no check reads it: one that is there and holds no table the
+  // reader reads is named, not blocked; one that is not there is not named (the owner's decision of
+  // 2026-11-08, D5 b; ADR-0233).
+  const sources = corpus.sourcesFile?.outside ? null
+    : unreadTable(corpus, { name: 'sources', rel: PATHS.sources, header: HEADERS.sources, what: 'source table', artifact: corpus.sourcesFile });
+  if (sources) {
+    out.push(finding('warn', 'corpus-shape', sources.rule,
+      `${sources.detail} - the collector lists each page it fetched there, and that list is not read; ${sources.remedy}`));
   }
   if (!out.length) out.push(finding('pass', 'corpus-shape', 'shape', 'the corpus parses cleanly'));
   return out;
@@ -1395,6 +1758,33 @@ function singleWitnessNote(unknown) {
   return { reason: match[1].trim() };
 }
 
+/**
+ * Why each of these rows has no sketch, as one clause: "E-01 and E-02 hold too little text to
+ * compare (...)". The rows `documentGroups` leaves out of every group (ADR-0210): a capture with
+ * too little text to fingerprint, a row whose capture is not on disk (`citations` fails that
+ * one), or a capture the snapshot holds no sketch for - one read without sketches, as the
+ * collector reads its own - each said as what it is.
+ */
+function unmeasuredClause(corpus, rows) {
+  const SAYS = {
+    thin: ['holds', 'hold', `too little text to compare (fewer than ${MIN_SHINGLES} different ${SHINGLE_WORDS}-word runs)`],
+    missing: ['has', 'have', 'no capture to compare'],
+    unsketched: ['was', 'were', 'not fingerprinted'],
+  };
+  const byReason = new Map();
+  for (const row of rows) {
+    const capture = captureOf(corpus, row);
+    const reason = !capture ? 'missing' : corpus.captures.sketches?.has(capture.file) ? 'thin' : 'unsketched';
+    if (!byReason.has(reason)) byReason.set(reason, []);
+    byReason.get(reason).push(row.id);
+  }
+  const listed = (ids) => (ids.length < 3 ? ids.join(' and ') : `${ids.slice(0, -1).join(', ')} and ${ids[ids.length - 1]}`);
+  return [...byReason].map(([reason, ids]) => {
+    const [one, many, rest] = SAYS[reason];
+    return `${listed(ids)} ${ids.length === 1 ? one : many} ${rest}`;
+  }).join(', and ');
+}
+
 function corroboration(corpus) {
   const out = [];
   const byId = new Map(corpus.evidence.map((row) => [row.id.toUpperCase(), row]));
@@ -1437,30 +1827,39 @@ function corroboration(corpus) {
         // are grouped into distinct DOCUMENTS before the hosts are counted again.
         const sketches = rows.map((row) => corpus.captures.sketches?.get(captureOf(corpus, row)?.file) ?? null);
         const groups = documentGroups(sketches);
-        if (groups.length === 1) {
+        // The rows with no sketch are in no group (ADR-0210): each could be a copy of a document
+        // here or one of its own, so none is counted as either. Counted as a document of its
+        // own, two short copies of one page on two hosts graded `independent` - the best grade,
+        // for a pair nothing compared (independent audit 2026-11-04, FP-010).
+        const unmeasured = rows.filter((_, i) => !sketches[i]);
+        // Hosts that survive as DISTINCT documents. A three-row unknown where two rows
+        // mirror each other still counts the third, so this reports what is independent.
+        const distinctHosts = new Set(groups.map((g) => siteOf(rows[g[0]].url)).filter(Boolean));
+        if (unmeasured.length && distinctHosts.size < 2) {
+          // What was compared shows no second site, and what was not could hold one, or be a
+          // republished copy: neither can be said. The compared rows alone decide when they DO
+          // show two sites (below), so a short extra citation never takes the grade away.
+          shape = { rule: 'unjudged', detail: `cites ${rows.length} rows across ${hosts.size} hosts, but ${unmeasuredClause(corpus, unmeasured)}, so whether they are independent witnesses or one republished copy was not measured` };
+        } else if (groups.length === 1) {
           shape = { rule: 'mirror', detail: `cites ${rows.length} rows across ${hosts.size} hosts but they are the same document - a republished copy is one witness, and the copy may be the stale one` };
+        } else if (distinctHosts.size === 1) {
+          shape = { rule: 'one-voice', detail: `cites ${rows.length} rows across ${hosts.size} hosts, but after grouping republished copies only ${[...distinctHosts][0]} remains - one voice` };
         } else {
-          // Hosts that survive as DISTINCT documents. A three-row unknown where two rows
-          // mirror each other still counts the third, so this reports what is independent.
-          const distinctHosts = new Set(groups.map((g) => siteOf(rows[g[0]].url)).filter(Boolean));
-          if (distinctHosts.size === 1) {
-            shape = { rule: 'one-voice', detail: `cites ${rows.length} rows across ${hosts.size} hosts, but after grouping republished copies only ${[...distinctHosts][0]} remains - one voice` };
-          } else {
-            const mirrored = rows.length - groups.length;
-            const closest = closestPair(sketches);
-            shape = {
-              corroborated: true,
-              rule: 'independent',
-              // The closest pair is REPORTED, never acted on. The threshold has two measured
-              // blind spots and containment - the obvious repair - ranks a genuinely
-              // different pair above a real mirror, so trying harder would report second
-              // sources as copies. A number a reviewer can act on beats a verdict that
-              // pretends to more certainty than the measurement supports.
-              detail: `rests on ${groups.length} distinct documents across ${distinctHosts.size} hosts`
-                + (mirrored ? ` (${mirrored} of ${rows.length} rows are republished copies and were not counted twice)` : '')
-                + (closest === null ? '' : `; closest pair ${closest.toFixed(2)}`),
-            };
-          }
+          const mirrored = rows.length - unmeasured.length - groups.length;
+          const closest = closestPair(sketches);
+          shape = {
+            corroborated: true,
+            rule: 'independent',
+            // The closest pair is REPORTED, never acted on. The threshold has two measured
+            // blind spots and containment - the obvious repair - ranks a genuinely
+            // different pair above a real mirror, so trying harder would report second
+            // sources as copies. A number a reviewer can act on beats a verdict that
+            // pretends to more certainty than the measurement supports.
+            detail: `rests on ${groups.length} distinct documents across ${distinctHosts.size} hosts`
+              + (mirrored ? ` (${mirrored} of ${rows.length} rows are republished copies and were not counted twice)` : '')
+              + (closest === null ? '' : `; closest pair ${closest.toFixed(2)}`)
+              + (unmeasured.length ? `; ${unmeasuredClause(corpus, unmeasured)}, so ${unmeasured.length === 1 ? 'it is' : 'they are'} not counted` : ''),
+          };
         }
       }
     }

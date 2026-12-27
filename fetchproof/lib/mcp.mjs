@@ -43,12 +43,17 @@
 // discipline as pinning `X-GitHub-Api-Version` on the GitHub side, for the same reason:
 // this protocol has already broken compatibility once.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, redact, DispatchError, queriesInput, usableOutDir } from './dispatch.mjs';
-import { KIT_VERSION } from './core.mjs';
+import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, namingToken, redact, DispatchError, queriesInput, keyShapedInput, usableOutDir, savedNote, PARTIAL_KEPT, NOT_THE_COLLECTORS } from './dispatch.mjs';
+import { KIT_VERSION, tempBase } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
-import { printable } from './render.mjs';
+import { heldKeys } from './machine.mjs';
+import { printable, printableJson, cleanStrings } from './render.mjs';
+
+// What remains after a PASS, and what a warning says, in the words collect-remote prints too (ADR-0232).
+import { whatRemains, noteLines } from './dispatch.mjs';
 
 /**
  * DUAL-ERA, and the reason is that the specification is ahead of every client.
@@ -124,10 +129,13 @@ export const TOOLS = Object.freeze([
         topic: { type: 'string', minLength: 1, description: 'What to research. Visible to anyone who can read that repository.' },
         prefer: { type: 'string', description: 'Optional, comma-separated. Domains that OWN the fact - e.g. "tavily.com". On a shared host name the path - "github.com/actions/upload-artifact", not "github.com". Ranked above pages merely about it.' },
         queries: { type: 'array', items: { type: 'string' }, description: 'Optional. The actual search queries. Without them the topic is used verbatim, which matches the words rather than the subject when the topic is made of common ones.' },
-        urls: { type: 'array', items: { type: 'string' }, description: 'Optional. Pages you already know (http or https), fetched directly instead of searched - an API response, a changelog post. Each counts against max_pages. With urls and no queries, nothing is searched. Visible to anyone who can read that repository, like the topic: never a signed or token-bearing URL.' },
+        urls: { type: 'array', items: { type: 'string' }, description: 'Optional. Pages you already know (http or https), fetched directly instead of searched - an API response, a changelog post. Each counts against max_pages. With urls and no queries, nothing is searched. Visible to anyone who can read that repository, like the topic: never a signed or token-bearing URL. Text shaped like a key is refused, in this and in every other argument: such a run would pay and end without a package.' },
         prior: { type: 'string', description: 'Optional. What you EXPECT the evidence to say, and what you know you cannot know yet. Registered on the runner and chained ahead of the first page, so it can only be supplied now. Nothing grades it - being wrong is the point (ADR-0039).' },
-        max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect. Each costs at least one credit. Default 8.' },
-        depth: { type: 'string', enum: ['probe', 'quick', 'normal'], description: 'Collection tier. Default quick.' },
+        max_pages: { type: 'integer', minimum: 1, maximum: 25, description: 'Pages to collect, at most what depth allows. Each costs at least one credit, a PDF one more for each of its pages. Default 8.' },
+        // Every tier research.mjs has, as collect.yml and collect-remote offer them: without deep a
+        // remote run collected at most normal's 10 pages, whatever max_pages said (independent audit
+        // 2026-11-04, FP-055 (F-8); ADR-0232).
+        depth: { type: 'string', enum: ['probe', 'quick', 'normal', 'deep'], description: 'Collection tier: the most pages a run collects - probe 2, quick 4, normal 10, deep 25; max_pages can only lower it. Default quick.' },
         client_ref: { type: 'string', description: 'Optional caller reference. PUBLIC: it becomes the run and artifact name, so never put the subject in it.' },
         runner: { type: 'string', enum: ['ubuntu-latest', 'windows-latest'] },
       },
@@ -139,8 +147,8 @@ export const TOOLS = Object.freeze([
     description:
       'Fetch the artifact a completed collection produced, validate it, and return a link to it. '
       + 'Reports whether the run is still going rather than blocking. '
-      + 'ALWAYS read buildAuthorized in the result: it is false for every freshly collected corpus, '
-      + 'and false means do not build from this.',
+      + 'ALWAYS read buildAuthorized in the result: false means do not build from this, and it is false for '
+      + 'everything the collector makes, so true is a package something else put on the run.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -148,7 +156,7 @@ export const TOOLS = Object.freeze([
       properties: {
         repository: { type: 'string', description: 'owner/name' },
         workflow_run_id: { type: 'integer', minimum: 1, description: 'The id `collect` returned' },
-        out_dir: { type: 'string', description: 'Where to save the package. Default: a new private folder in the system temp directory.' },
+        out_dir: { type: 'string', description: 'Where to save the package: a folder on this machine, not a share. No file there is replaced. Default: a new private folder in the system temp directory.' },
       },
     },
   },
@@ -156,8 +164,17 @@ export const TOOLS = Object.freeze([
 
 // ---------------------------------------------------------------- framing
 
-/** A JSON-RPC result. */
-export function ok(id, result) { return { jsonrpc: '2.0', id, result }; }
+/**
+ * A JSON-RPC result. Its `structuredContent` is redacted string by string, as `err` redacts its
+ * message: a package's problems and the run's status and page reach the agent there as data, and
+ * went out neither redacted nor escaped, where the text beside them was both (a residual of #442,
+ * named in ADR-0200's consequences; ADR-0218). The escape is the stdio loop's, written as JSON's
+ * own, so the data keeps its value.
+ */
+export function ok(id, result) {
+  if (result?.structuredContent === undefined) return { jsonrpc: '2.0', id, result };
+  return { jsonrpc: '2.0', id, result: { ...result, structuredContent: cleanStrings(result.structuredContent, redact) } };
+}
 
 /** A JSON-RPC error. `data` is optional and never carries a credential. */
 export function err(id, code, message, data = undefined) {
@@ -189,15 +206,25 @@ export function versionProblem(message) {
   };
 }
 
-/** Text content, the ordinary tool result item. */
-const text = (value) => ({ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) });
+/**
+ * Text content, the ordinary tool result item. A value that is not a string is written as JSON,
+ * redacted string by string and with each character `printable` escapes as JSON's own escape:
+ * `collect`'s text carried the run's page as the dispatch answered it, and `JSON.stringify` leaves
+ * U+2028 and the tag characters raw (the fresh-eyes review of #441 and #442, C5-F1; ADR-0218).
+ */
+const text = (value) => ({
+  type: 'text',
+  text: typeof value === 'string' ? value : printableJson(JSON.stringify(cleanStrings(value, redact), null, 2)),
+});
 
-// Text from a package or from an error, as the agent reads it: redacted, then escaped, field by
-// field - an escape ends the word a credential's pattern starts at (render.mjs). The diagnostics of a
-// package that did not validate, and an error's message, went out redacted only, so a manifest key
+// Text from a package, an error or the network, as the agent reads it: redacted, then escaped, field
+// by field - an escape ends the word a credential's pattern starts at (render.mjs). The diagnostics of
+// a package that did not validate, and an error's message, went out redacted only, so a manifest key
 // or an artifact's name holding a line feed or U+2028 wrote a line of its own into the text, this
-// server's own PASS sentence among them (re-review of #442, second pass, 2026-11-06).
-const shown = (value) => printable(redact(value));
+// server's own PASS sentence among them (re-review of #442, second pass, 2026-11-06); so did the run's
+// status, conclusion and page (the fresh-eyes review of #441 and #442, C5-F1). `asGiven` is the
+// caller's own folder, printed as given.
+const shown = (value, asGiven = []) => printable(redact(value), { asGiven: asGiven.map(redact) });
 
 /**
  * A link to a file on this machine.
@@ -311,7 +338,7 @@ async function callTool(message, deps) {
   const invalid = validateArgs(tool, args);
   if (invalid) return ok(message.id, { isError: true, content: [text(`${invalid}. Call ${name} again with arguments its inputSchema allows.`)] });
 
-  const { token, detail } = tokenFromEnv(deps.env);
+  const { token, from, detail } = tokenFromEnv(deps.env);
   if (!token) {
     // An absent credential is a TOOL failure, not a protocol error: the request was
     // well-formed and the server understood it. `isError` is how a tool says so, and it
@@ -326,6 +353,9 @@ async function callTool(message, deps) {
     if (name === 'collect') {
       const queries = queriesInput({ queries: args.queries ?? [], urls: args.urls ?? [] });
       if (queries.error) return ok(message.id, { isError: true, content: [text(redact(`${queries.error}. urls takes page addresses starting with https://`))] });
+      const keyed = keyShapedInput([...['topic', 'prior', 'prefer', 'client_ref'].map((key) => [key, args[key]]),
+        ...['queries', 'urls'].flatMap((key) => (args[key] ?? []).map((value, i) => [`${key}[${i}]`, value]))], heldKeys(deps.env));
+      if (keyed) return ok(message.id, { isError: true, content: [text(redact(`${keyed.error}\n\nfix: ${keyed.remedy}`))] });
       const started = await deps.dispatch({
         repository: args.repository,
         inputs: {
@@ -353,23 +383,54 @@ async function callTool(message, deps) {
     // fetch_corpus - the folder first, so an unusable one costs no GitHub call. Checked, not
     // created: a run that cannot be read, has nothing to fetch yet or whose artifact expired
     // leaves no folder (#295); fetchCorpus creates it once there is a package to write.
-    const outDir = args.out_dir === undefined ? undefined : usableOutDir(args.out_dir, { create: false });
-    const state = await deps.summary({ repository: args.repository, runId: args.workflow_run_id, token });
+    // Resolved first, so a refusal quotes the absolute folder, which the catch prints as given.
+    // Each request below - the run, its artifacts, the download - ends within its own deadline, as
+    // `collect`'s dispatch does, in a TIMEOUT the catch reports: one that hung held the call, and every
+    // call queued behind it, for as long as it hung (independent audit 2026-11-04, F06; ADR-0223).
+    const outDir = args.out_dir === undefined ? undefined : usableOutDir(path.resolve(args.out_dir), { create: false });
+    let state;
+    try {
+      state = await deps.summary({ repository: args.repository, runId: args.workflow_run_id, token });
+    } catch (error) {
+      // A 404 for the number `collect` has just returned may be GitHub not showing the run yet, which
+      // collect-remote's watch retries for a run it dispatched (ADR-0232). This server cannot tell that
+      // number from one typed, so the words cover both, the run just started first: the typed number's
+      // words alone sent an agent to fix a token that is fine, or told it the number is no run with
+      // `collect` the only call left (the phase-2 review of the remote route, 2026-11-10, F5; ADR-0243,
+      // amended).
+      if (!(error instanceof DispatchError) || error.code !== 'HTTP' || error.status !== 404) throw error;
+      throw new DispatchError(error.code, error.message, {
+        status: error.status,
+        remedy: `if collect started run ${args.workflow_run_id} a moment ago, GitHub may not show it yet - call fetch_corpus again in a moment`
+          + `${error.remedy ? `; if it still answers 404: ${error.remedy}` : ''}`,
+      });
+    }
     if (state.status !== 'completed') {
+      // GitHub's `waiting` is a run a protection rule of its environment holds, which a call a moment later does not
+      // change: where the rule is a required reviewer, a person has to act (the phase-2 review of the docs, round 3,
+      // 2026-12-23, finding 6).
+      const next = state.status === 'waiting'
+        ? `a protection rule of its environment on GitHub holds it, for one until somebody approves it. Open ${shown(state.htmlUrl ?? 'the run')} to see which; call again once it runs.`
+        : 'call again shortly.';
       return ok(message.id, {
         structuredContent: { status: state.status, workflowRunId: args.workflow_run_id, ready: false },
-        content: [text(`The run is ${state.status}. Nothing to fetch yet - call again shortly.`)],
+        content: [text(`The run is ${shown(state.status)}. Nothing to fetch yet - ${next}`)],
       });
     }
     if (state.conclusion !== 'success') {
       return ok(message.id, {
         isError: true,
         structuredContent: { status: state.status, conclusion: state.conclusion, ready: false },
-        content: [text(`The run finished ${state.conclusion}. No corpus was produced; open ${state.htmlUrl ?? 'the run'} and read the first failing step.`)],
+        content: [text(`The run finished ${shown(state.conclusion)}. No corpus was produced; open ${shown(state.htmlUrl ?? 'the run')} and read the first failing step. ${PARTIAL_KEPT}`)],
       });
     }
 
-    const got = await deps.corpus({ repository: args.repository, runId: args.workflow_run_id, token, outDir });
+    // A problem the download adds names the way back in this server's words: "--run-id" is
+    // collect-remote's flag, and this caller has none (a residual of #442; ADR-0232).
+    const got = await deps.corpus({
+      repository: args.repository, runId: args.workflow_run_id, token, outDir, heldKeys: heldKeys(deps.env),
+      downloadAgain: `call fetch_corpus again with workflow_run_id ${args.workflow_run_id}`,
+    });
     const { validation, file } = got;
     const structuredContent = {
       status: validation.status,
@@ -377,7 +438,10 @@ async function callTool(message, deps) {
       state: validation.state,
       reviewedBy: validation.reviewedBy,
       packageId: validation.packageId,
-      workflowRunId: args.workflow_run_id,
+      // The package's own source, and beside it what was asked for: the run asked for stood in the package's place.
+      repository: validation.repository,
+      workflowRunId: validation.workflowRunId,
+      requested: { repository: args.repository, workflowRunId: args.workflow_run_id },
       errors: validation.errors,
     };
     if (validation.status !== 'PASS') {
@@ -392,28 +456,55 @@ async function callTool(message, deps) {
         isError: true,
       });
     }
+    // A PASS, the only status left: the early return above answers every other one, so its `isError`
+    // was an expression that could not be true. And what remains is said by the package's state - it
+    // said three review steps to every package, one whose collection stopped included (independent
+    // audit 2026-11-04, FP-074 (F-11); ADR-0232). A package whose collection stopped is not called a
+    // COLLECTED CORPUS either, beside "before anything was collected" (found 2026-11-09, while
+    // ADR-0232's words were written). And every PASS says what `validate` and collect-remote say of
+    // one, which this text did not: the manifest is self-attested (independent audit 2026-11-04,
+    // FP-084, named as not covered in ADR-0232; ADR-0243).
+    const what = validation.state === 'COLLECTION_FAILED'
+      ? `This package holds no usable corpus (${validation.state}).`
+      : `This is a COLLECTED CORPUS (${validation.state}), not an approved brief.`;
+    const saved = savedNote(got);
+    const notes = [...noteLines(validation.warnings ?? []), ...(saved ? [`note: ${saved}`] : [])].map((line) => shown(line));
+    const selfAttested = 'The manifest is self-attested: PASS shows that nothing in this package changed after it was written, '
+      + 'not who wrote it or from what. Check it against the source commit it names.';
     return ok(message.id, {
       // The whole point of the format, restated where an agent cannot miss it.
       structuredContent,
       content: [
-        text(validation.buildAuthorized
+        text(`${validation.buildAuthorized
           ? `This package is an APPROVED brief: the gate passed, and the brief declares it was reviewed by: ${validation.reviewedBy}. `
-            + 'Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building.'
-          : `This is a COLLECTED CORPUS (${validation.state}), not an approved brief. buildAuthorized is false: `
-            + 'do not build from it. Three review steps remain, and README-FIRST.md inside the package lists them.'),
+            + `Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building. ${NOT_THE_COLLECTORS}`
+          : `${what} buildAuthorized is false: do not build from it. ${whatRemains(validation.state)}`}\n\n${selfAttested}${notes.length ? `\n\n${notes.join('\n')}` : ''}`),
         resourceLink(file, {
           name: shown(String(file).split(/[\\/]/).pop()),
           description: `Fetchproof corpus from run ${args.workflow_run_id}, validated ${validation.status}`,
         }),
       ],
-      isError: validation.status !== 'PASS',
+      isError: false,
     });
   } catch (error) {
     const e = error instanceof DispatchError ? error : null;
+    // A refusal of the output folder quotes the folder the caller gave, and prints it as given: escaped,
+    // a folder spelled with a joiner read as one that does not exist (ADR-0218). An error that is not a
+    // DispatchError - Node's own, from a package's write that failed after the folder was checked - quotes
+    // it too, and prints it so; with no out_dir the folder is the system temp folder, printed as it is (the
+    // re-review of 2fe548f, C15-F1). Over a package already there the write names the folder by its real
+    // path (`writeBytes`), another spelling where out_dir passes through a junction or a symbolic link, so
+    // that one is kept too (the re-review of 545851b, C15b-F2).
+    const asGiven = [];
+    if (name === 'fetch_corpus' && !(e && e.code !== 'OUT_DIR')) {
+      const folder = args.out_dir === undefined ? tempBase() : path.resolve(args.out_dir);
+      asGiven.push(folder);
+      try { asGiven.push(fs.realpathSync(folder)); } catch { /* not there: nothing was written into it */ }
+    }
     return ok(message.id, {
       isError: true,
       structuredContent: e ? { code: e.code, status: e.status } : { code: 'UNKNOWN' },
-      content: [text(`${shown(e?.code ?? 'error')}: ${shown(error.message)}${e?.remedy ? `\n\nfix: ${shown(e.remedy)}` : ''}`)],
+      content: [text(`${shown(e?.code ?? 'error')}: ${shown(error.message, asGiven)}${e?.remedy ? `\n\nfix: ${shown(namingToken(e.remedy, { from, detail }))}` : ''}`)],
     });
   }
 }
@@ -452,7 +543,14 @@ export function validateArgs(tool, args) {
     if (!reference.ok) return redact(reference.detail);
     // As collect-remote refuses one (#293): the runner's new-project would, after the dispatch.
     if (/[\r\n]/.test(args.topic ?? '')) return 'topic must be one line';
+    // And one that begins like an option, which the collector of an older kit hands its commands as a word of their own:
+    // `--file=<path>` as the prior registered a file of the runner's in its place (the review from six points of view,
+    // 2026-12-24, F-116).
+    for (const key of ['topic', 'prior']) if ((args[key] ?? '').trim().startsWith('--')) return `${key} must not begin with --`;
   }
+  // A path of two separators is a share or a device: Windows opens a session to the host it names, offering it the
+  // user's credentials, when the folder is made (the review from six points of view, 2026-12-24, F-57).
+  if (tool.name === 'fetch_corpus' && /^[\\/]{2}/.test(args.out_dir ?? '')) return 'out_dir must be a folder on this machine, not a share or a device path';
   return null;
 }
 
@@ -473,14 +571,18 @@ export const MAX_LINE = 4 * 1024 * 1024;
 
 export function createStdioLoop({ input, output, onMessage, onError = () => {}, maxLine = MAX_LINE }) {
   let buffer = '';
+  // One message a line, and every character `printable` escapes written as JSON's own escape: the
+  // value a client parses is unchanged, and a reader that splits the stream on U+2028 or U+0085 -
+  // Python's `splitlines` - no longer cuts a reply that carries a package's or the network's text in
+  // two. `JSON.stringify` left them raw (a residual of #442; ADR-0218).
+  const send = (message) => output.write(`${printableJson(JSON.stringify(message))}\n`);
   // BOUNDED. The buffer grew until a newline arrived, so a client that never sent one
   // grew this process until it died (Arena break test 4, 2026-09-28). A line over the cap
   // is refused as soon as it passes it - not when its newline comes - and its bytes are
   // dropped through that newline, so the next message is served. Closing the connection
   // instead would end the session over one bad message.
   let discarding = false;
-  const tooLong = () => output.write(`${JSON.stringify(err(null, ERRORS.INVALID_REQUEST,
-    `message longer than ${maxLine} characters - refused`))}\n`);
+  const tooLong = () => send(err(null, ERRORS.INVALID_REQUEST, `message longer than ${maxLine} characters - refused`));
 
   // SYNCHRONOUS FRAMING, CONCURRENT ANSWERS. `data` fires per chunk, and an async drain
   // that awaited mid-chunk was re-entered by the next chunk while `buffer` was
@@ -515,12 +617,10 @@ export function createStdioLoop({ input, output, onMessage, onError = () => {}, 
   async function answer(parsed) {
     try {
       const response = await onMessage(parsed);
-      if (response) output.write(`${JSON.stringify(response)}\n`);
+      if (response) send(response);
     } catch (error) {
       onError(error);
-      if (parsed?.id !== undefined && parsed?.id !== null) {
-        output.write(`${JSON.stringify(err(parsed.id, ERRORS.INTERNAL, error.message))}\n`);
-      }
+      if (parsed?.id !== undefined && parsed?.id !== null) send(err(parsed.id, ERRORS.INTERNAL, error.message));
     }
   }
 
@@ -532,7 +632,7 @@ export function createStdioLoop({ input, output, onMessage, onError = () => {}, 
     try {
       parsed = JSON.parse(line);
     } catch {
-      others = enqueue(others, () => output.write(`${JSON.stringify(err(null, ERRORS.PARSE, 'invalid JSON'))}\n`));
+      others = enqueue(others, () => send(err(null, ERRORS.PARSE, 'invalid JSON')));
       return;
     }
     if (parsed?.method === 'tools/call') calls = enqueue(calls, () => answer(parsed));
@@ -602,9 +702,10 @@ export function createStdioLoop({ input, output, onMessage, onError = () => {}, 
  * How long a closed stdin waits for answers that are still in flight before the server
  * goes anyway.
  *
- * The wait has to be bounded, because the client is GONE by then. `fetch_corpus` waits on
- * a workflow run for up to half an hour, and an answer with nowhere to land must not keep
- * this process alive for it.
+ * The wait has to be bounded, because the client is GONE by then. A call can be in flight
+ * for minutes - `fetch_corpus` reads the run, lists its artifacts and downloads the package,
+ * each within its own deadline (a minute, a minute and ten; ADR-0223) - and an answer with
+ * nowhere to land must not keep this process alive for it.
  */
 export const END_GRACE_MS = 10 * 1000;
 

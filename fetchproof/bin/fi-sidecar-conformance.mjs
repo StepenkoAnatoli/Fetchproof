@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Run synthetic, offline FI sidecar/evidence-manifest schema conformance vectors.
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalReportJson, loadFiSchemaVectors, runFiSchemaConformance } from '../lib/fi-sidecar-conformance.mjs';

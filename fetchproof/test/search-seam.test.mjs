@@ -6,11 +6,11 @@
 //
 // Requirement ids refer to docs/requirements-2026-09-19-search-fetch-seam.md.
 
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
-import { runResearch, searchUsage, searchSummaryLine, matchesQuery, queryTerms, isPreferred, FREE_TIER_PER_HOUR, FREE_TIER_PER_MONTH } from '../lib/research-run.mjs';
+import { runResearch, searchUsage, searchSummaryLine, restLines, matchesQuery, queryTerms, isPreferred, FREE_TIER_PER_HOUR, FREE_TIER_PER_MONTH } from '../lib/research-run.mjs';
 import { decompose, searchSummary } from '../lib/decompose.mjs';
 import * as serpapi from '../lib/serpapi.mjs';
 import { readLedger, readCorpus } from '../lib/corpus.mjs';
@@ -484,6 +484,15 @@ test('RR-7: a partial failure is reported beside the successes, and plurals are 
   assert.doesNotMatch(line, /firecrawl/, 'the line is about the search meter only');
 });
 
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 13: with the credits gone the failures are those of the route that
+// searched in the account's place, and a summary that left them out passed every test.
+test('RR-7: after a switch the line names the failures of the route that searched in its place', () => {
+  const run = { searchesUsed: 1, searchesAnswered: { 'firecrawl-cli': 1 }, searchTransport: 'firecrawl-cli', searchFailuresOn: { 'http-keyless': 2 } };
+  const said = 'searches   1 on firecrawl-cli - 2 attempts failed on http-keyless, reasons in research/raw/.failures.jsonl';
+  assert.equal(searchSummaryLine({ ...run, fellBack: { from: 'firecrawl-cli', to: 'browser', searches: 'http-keyless' } }), said, 'the browser does not search');
+  assert.equal(searchSummaryLine({ ...run, fellBack: { from: 'firecrawl-cli', to: 'http-keyless' } }), said);
+});
+
 test('RR-7: a clean run prints exactly the line it always printed', () => {
   assert.equal(searchSummaryLine({ searchesUsed: 4, searchTransport: 'serpapi', searchFailuresOn: {} }), 'searches   4 on serpapi');
   assert.equal(searchSummaryLine({ searchesUsed: 4, searchTransport: 'serpapi' }), 'searches   4 on serpapi',
@@ -586,6 +595,36 @@ test('a provider that throws mid-run ends neither coordinator, and the searches 
   assert.match(out.failures[0].error, /threw: unguarded vendor payload$/);
 });
 
+// Fable's review, 2026-12-24, F-71 (ADR-0304): the row was written at the end alone, so a run that a refusal ended - here a table damaged while its page was
+// fetched - left none, and `--status` counted none of the searches and pages it had paid for.
+test('a run that a refusal ends, of either coordinator, leaves its one row in the usage log, marked as cut short', () => {
+  const both = {
+    research: (root, options) => runResearch(root, { ...options, plan: plan() }),
+    decompose: (root, options) => decompose(root, { ...options, topic: 'seam probe', maxScrapes: 1 }),
+  };
+  for (const [name, go] of Object.entries(both)) {
+    for (const held of [false, true]) {
+      const root = project();
+      const usage = path.join(root, 'research', 'raw', '.usage.jsonl');
+      const searchAdapter = searchStub({ results: ['https://searchside.example/seam-probe-query'] });
+      const adapter = { ...fetchStub(), runScrape(url) {
+        fs.appendFileSync(path.join(root, 'research', 'EVIDENCE.md'), '\n```\n');
+        if (held) fs.mkdirSync(usage);
+        return fetchStub().runScrape(url);
+      } };
+      assert.throws(() => go(root, { adapter, searchAdapter }), (err) => err.code === 'TABLE_HIDDEN', name);
+      // A log that cannot be written then does not hide the refusal.
+      if (held) continue;
+      const rows = jsonLines(root, '.usage.jsonl');
+      assert.deepEqual(rows.map((row) => [row.searchesUsed, row.spent, row.interrupted]), [[searchAdapter.calls.search, 1, 'TABLE_HIDDEN']], name);
+      assert.equal(searchUsage(root).thisMonth, searchAdapter.calls.search, name);
+    }
+    const whole = project();
+    go(whole, { adapter: fetchStub(), searchAdapter: searchStub() });
+    assert.deepEqual(jsonLines(whole, '.usage.jsonl').map((row) => 'interrupted' in row), [false], name);
+  }
+});
+
 test('RR-1: decompose degrades too, and records which provider was down', () => {
   const root = project();
   const fetcher = fetchStub({ results: ['https://fallback.example/a'] });
@@ -639,20 +678,31 @@ test('RR-4: a hung socket cannot outlive the timeout, so it cannot hold the corp
   // be real rather than argued. It is `spawnSync`'s own timeout: the child is killed,
   // and the parent gets an error instead of waiting.
   //
-  // Driven through the real rendezvous with a child that deliberately never answers.
-  const started = Date.now();
+  // Driven through the real rendezvous with a child that deliberately never answers. The stand-in
+  // answers at once, so the call's promptness is counted rather than timed - one spawn, the one the
+  // timeout bounds - where a 5 s bound stood (independent audit 2026-11-04, FP-042 (C-6)).
+  //
+  // The stand-in's error carries the code spawnSync's does when its timeout kills the child (seen
+  // 2026-11-09 on Windows: code ETIMEDOUT, syscall "spawnSync <node>", status null, signal SIGTERM, and
+  // the platform's errno, which nothing reads). Without the code, the call took the branch for any other
+  // spawn error and returned "spawnSync node ETIMEDOUT", which the old /ETIMEDOUT/ matched, so the named
+  // timeout this test is about was not the one it reached (found 2026-11-09, while this test's clock was
+  // taken out for FP-042 (C-6)). serpapi-live reaches it end to end, through a real spawnSync timeout.
+  let spawned = 0;
   const answer = serpapi.runJob(
     { kind: 'serpapi-search', query: 'x', apiKey: 'a'.repeat(40), timeout: 50 },
     { timeout: 300, spawn: (cmd, args, opts) => {
+      spawned += 1;
       // Stand in for a child that hangs: report what spawnSync reports when it kills one.
       assert.ok(Number.isFinite(opts.timeout), 'no timeout was passed to spawnSync - nothing bounds the wait');
       assert.equal(opts.timeout, 300);
-      return { error: new Error('spawnSync node ETIMEDOUT'), stdout: '', stderr: '' };
+      const killed = Object.assign(new Error(`spawnSync ${cmd} ETIMEDOUT`), { code: 'ETIMEDOUT', syscall: `spawnSync ${cmd}`, path: cmd, spawnargs: args });
+      return { status: null, signal: 'SIGTERM', error: killed, stdout: '', stderr: '' };
     } },
   );
   assert.equal(answer.ok, false);
-  assert.match(answer.error, /ETIMEDOUT/);
-  assert.ok(Date.now() - started < 5000, 'the call did not return promptly');
+  assert.equal(answer.error, 'SerpAPI did not answer within 0.3s - the request was abandoned; a retry may succeed');
+  assert.equal(spawned, 1, `the call made ${spawned} spawns of the child, not the one its timeout bounds`);
 });
 
 test('RR-4: the timeout reaches the child too, not only the parent', () => {
@@ -704,7 +754,7 @@ test('RR-5: the count is honest about what it cannot see', () => {
   const root = project();
   const usage = searchUsage(root);
   assert.match(usage.caveat, /this machine/, 'the report does not admit it is machine-local');
-  assert.match(usage.caveat, /cache/, 'the report does not admit it over-counts cached repeats');
+  assert.match(usage.cacheCaveat, /cache/, 'the report does not admit it over-counts cached repeats');
   assert.equal(usage.lastHour, 0, 'an empty project should report no spend, not NaN');
   assert.equal(usage.thisMonth, 0);
 });
@@ -777,14 +827,17 @@ test('CONCURRENCY: the SERPAPI adapter writes nothing either, on success and on 
   assert.deepEqual(snapshot(root), before, 'the search provider touched the corpus');
 });
 
-test('CONCURRENCY: two processes collecting with DIFFERENT search providers keep one chain', () => {
+test('CONCURRENCY: two processes collecting with DIFFERENT search providers keep one chain', async () => {
   // The real shape of the risk: two runs, two search providers, one corpus. If the search
   // side had taken the lock, or if `discoveredBy` had raced the entry it belongs to, this
-  // is where it would show.
+  // is where it would show. The second had started when the first was done, so nothing could
+  // race (Fable's review, 2026-12-24, F-127): each search now waits for the other's sign, and
+  // both runs have read the corpus before either writes to it.
   const root = project();
-  const files = ['alpha', 'beta'].map((tag, i) => {
+  const running = [['alpha', 'beta'], ['beta', 'alpha']].map(([tag, other]) => {
     const file = path.join(root, `driver-${tag}.mjs`);
     fs.writeFileSync(file, `
+import fs from 'node:fs';
 import { runResearch } from ${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib/research-run.mjs')).href)};
 const MARKDOWN = 'x'.repeat(2000);
 const fetcher = {
@@ -794,8 +847,15 @@ const fetcher = {
 };
 const searcher = {
   name: ${JSON.stringify(`search-${tag}`)},
-  search: () => ({ ok: true, query: 'q', provider: ${JSON.stringify(`search-${tag}`)}, searchesUsed: 1,
-    results: [{ url: ${JSON.stringify(`https://${tag}.example/page`)}, title: 'T', description: '', position: 1 }] }),
+  search: () => {
+    fs.writeFileSync(${JSON.stringify(path.join(root, `searching-${tag}`))}, '');
+    for (const until = Date.now() + 40_000; !fs.existsSync(${JSON.stringify(path.join(root, `searching-${other}`))});) {
+      if (Date.now() > until) throw new Error('the run of ${other} never came to its search');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    return { ok: true, query: 'q', provider: ${JSON.stringify(`search-${tag}`)}, searchesUsed: 1,
+      results: [{ url: ${JSON.stringify(`https://${tag}.example/page`)}, title: 'T', description: '', position: 1 }] };
+  },
 };
 runResearch(${JSON.stringify(root)}, {
   adapter: fetcher, searchAdapter: searcher,
@@ -803,11 +863,12 @@ runResearch(${JSON.stringify(root)}, {
           queries:[{ q:'a query', why:'U-1' }], urls:[] },
 });
 `);
-    return file;
+    const proc = spawn(process.execPath, [file], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 60_000, windowsHide: true });
+    let err = '';
+    proc.stderr.on('data', (d) => { err += d; });
+    return new Promise((done) => proc.on('close', (status) => done({ status, err })));
   });
-
-  const running = files.map((file) => spawnSync(process.execPath, [file], { encoding: 'utf8', timeout: 60_000 }));
-  for (const result of running) assert.equal(result.status, 0, result.stderr);
+  for (const result of await Promise.all(running)) assert.equal(result.status, 0, result.err);
 
   const ledger = readLedger(root);
   assert.equal(ledger.problems.length, 0, `the chain broke: ${JSON.stringify(ledger.problems)}`);
@@ -821,8 +882,7 @@ runResearch(${JSON.stringify(root)}, {
     assert.equal(entry.transport, 'stub-fetch');
   }
 
-  const providers = readCorpus(root).evidence.length;
-  assert.equal(providers, 2, 'the evidence rows collided');
+  assert.deepEqual(readCorpus(root).evidence.map((row) => row.id).sort(), ['E-01', 'E-02'], 'the evidence rows collided');
 });
 
 test('CONCURRENCY: both runs are recorded in the usage log, one line each', () => {
@@ -873,6 +933,26 @@ test('RR-8: each search says what it found, and one that found nothing is record
   const found = [];
   runResearch(project(), { adapter: fetchStub(), searchAdapter: searchStub(), plan: plan(), log: (l) => found.push(l) });
   assert.ok(found.some((l) => /found 1\b/.test(l)), `a search that found something is not reported:\n${found.join('\n')}`);
+});
+
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 3: SerpAPI's answer to a search Google has nothing for carries an
+// `error` beside the status "Success". Read as a failure, it was left, and the command printed for it bought the same answer again,
+// which the kit's meter did not count. The meter, the failure log, a merge and the words treat it as any other empty answer.
+test('RR-8: a SerpAPI search with no results is answered: counted once, logged as empty, and not left', () => {
+  const payload = { search_metadata: { id: 'x', status: 'Success' }, search_information: { organic_results_state: 'Fully empty' }, error: "Google hasn't returned any results for this query." };
+  const serp = { name: 'serpapi', search: (query, opts) => serpapi.search(query, { ...opts, key: 'k'.repeat(64), job: () => ({ ok: true, statusCode: 200, payload }) }) };
+  const go = (searchers) => {
+    const root = project();
+    const lines = [];
+    const run = runResearch(root, { adapter: fetchStub(), searchAdapter: serp, searchAdapters: searchers, searchExplicit: !searchers, plan: plan(), log: (l) => lines.push(l) });
+    return { run, lines, log: jsonLines(root, '.failures.jsonl').map((row) => row.op), left: restLines(run, plan()), summary: searchSummaryLine(run) };
+  };
+  const alone = go(null);
+  assert.deepEqual([alone.run.searchesOn, alone.run.searchFailures, alone.log, alone.left], [{ serpapi: 1 }, 0, ['search-empty'], '']);
+  assert.ok(alone.lines.includes('  search found nothing: a query (serpapi)'), alone.lines.join('\n'));
+  assert.equal(alone.summary, 'searches   1 on serpapi');
+  const merged = go([serp, searchStub({ name: 'other' })]);
+  assert.deepEqual([merged.run.searchesOn, merged.run.searchFailures, merged.log, merged.left, merged.run.collected], [{ serpapi: 1, other: 1 }, 0, [], '', 1]);
 });
 
 // Found 2026-09-27: SerpAPI returned only generic "postgres" pages (home page, Reddit,

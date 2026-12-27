@@ -1,6 +1,6 @@
 # Sub-agent Brief Templates
 
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the researcher brief and its resume clause say what a second run pays for again, and the brief names what the scaffold wrote among what is committed (ADR-0190, amended). Modified by Fetchproof on 2026-12-27: a builder and a fixer commit nothing, restore a file from a copy of their own, and are resumed from the worktree (ADR-0190, amended). -->
 
 Sub-agents start without any knowledge of the conversation, the plan, prior decisions or this
 skill. A brief must therefore be complete on its own: real file paths, real commands, real
@@ -84,14 +84,17 @@ SCOPE        Create and edit files only inside <research-dir>. Write no product 
              edit captures, kit-generated evidence rows or the ledger by hand.
 BUDGET       At most <n> pages and <m> searches. Run `research.mjs --dry-run` and report the
              plan before collecting anything metered. If the folder already holds a corpus,
-             run `research.mjs --status` first: cached pages cost nothing and are not re-fetched.
+             run `research.mjs --status` first: a capture no older than the plan's `refreshDays` is
+             reused; a search whose unknown is not CLOSED is asked again, and charged again
+             where Firecrawl answers it.
 PROTOCOL     Follow references/fetchproof.md section 3 and the scaffolded AGENTS.md:
              scaffold, decompose, classify every map row, write the contract (U-1, U-2, ...)
              and the plan, collect, rewrite every finding with a word-for-word [quote: ...],
              mark unreachable facts KNOWN-UNKNOWN with a day-one verification step, pass
-             preflight (exit 0), write the brief, commit research/ and
-             `git add -f research/raw/.fetches.jsonl`. Commit after the contract and after
-             collection, not only at the end, so an interruption keeps the corpus.
+             preflight (exit 0), write the brief, commit research/, the files the scaffold
+             wrote beside it and `git add -f research/raw/.fetches.jsonl`. Commit after the
+             contract and after collection, not only at the end, so an interruption keeps the
+             corpus.
 QUESTIONS    Ask the lead at most three questions about intent, all at once, before collecting.
 REPORT       Maximum 400 words. A report missing any item below is returned:
              - Research folder path (as cwd) and commit ID
@@ -113,7 +116,7 @@ CONTEXT      Contracts: <paths / commit>. Related code: <paths>. Discovery notes
              claims and evidence rows this unit implements: <E-nn list>.
 SCOPE        Owned files: <list>. All other files are read-only.
              Worktree: <path>. Branch: <name>. Temporary directory: <path>.
-             Commit only to your branch, and commit each time a step is green.
+             Commit nothing: leave the work uncommitted in the worktree. The lead commits it.
 PRE-MORTEM   This unit most likely fails review because: <line 1>; <line 2>. Test for both.
 ACCEPTANCE   <criteria>. Tests must exist for: <cases, including the pre-mortem cases>.
 DISCIPLINE   <paste careful-execution.md section 1 here, verbatim>
@@ -122,6 +125,10 @@ STANDARDS    - Write the test first; confirm it fails for the intended reason.
                using recorded real outputs where available.
              - Repeat concurrency- or timing-sensitive tests <30> times; any failure is a defect.
              - Mutate or revert the guarded code to show each new test fails; then restore.
+               Nothing of yours is committed, so copy a file to your temporary directory before you
+               mutate or revert it, and restore it from there. Never `git checkout`, `restore`,
+               `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all
+               worktrees.
                The mutation is of the guard the test names, and the test's own input must
                reach that guard: a test that stays green with its guard removed is not a test.
              - A test that touches the filesystem must hold on every CI platform: make links
@@ -140,8 +147,8 @@ VERIFICATION <gate commands for affected files>. Baseline: <known failures>; pas
              failures outside the baseline. Full suite is not required; the lead runs it at
              integration.
 REPORT       Maximum 400 words. A report missing any item below is returned:
-             - Working directory, branch and commit ID
-             - Commit body in the project format (default in report-templates.md)
+             - Working directory, the commit it started from, and the files changed
+             - Commit body, for the lead's commit, in the project format (default in report-templates.md)
              - Commands run, each with its observed result (counts, not "passed")
              - For each new test: the guard it names, and the removal of that guard that
                made it fail on the test's own input
@@ -155,14 +162,19 @@ REPORT       Maximum 400 words. A report missing any item below is returned:
 OBJECTIVE    Resolve finding <ID> (severity <S1/S2>) in unit <ID>.
 PROBLEM      <observed behaviour, with the reviewer's reproduction>
 EXPECTED     <correct behaviour>
-SCOPE        <minimum set of files required>. Worktree: <path>. Branch: <name>.
+SCOPE        <minimum set of files required>. Worktree: <path>. Branch: <name>. Temporary
+             directory: <path>. Commit nothing: the lead commits the fix.
+             Nothing of yours is committed, so copy a file to your temporary directory before you
+             mutate or revert it, and restore it from there. Never `git checkout`, `restore`,
+             `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all
+             worktrees.
 ACCEPTANCE   The reproduction passes. A test exists that fails on the previous code and
              fails again with the guard it names removed, on its own input. A test that
              touches the filesystem follows the builder brief's cross-platform rule.
              The gate for affected files is clean against the baseline. Never patch a test
              until a red CI leg happens to pass.
 DISCIPLINE   <paste careful-execution.md section 1 here, verbatim>
-REPORT       Maximum 200 words: working directory and commit; root cause in one sentence; the
+REPORT       Maximum 200 words: working directory and files changed; root cause in one sentence; the
              fix; verification performed; any similar defects observed elsewhere (list them,
              do not fix them); Verified / Untested / Mistakes / Open risks.
 ```
@@ -290,22 +302,20 @@ REPORT       Maximum 250 words: working directory and commit; files changed; che
 ## 12. The resume clause
 
 When a sub-agent is re-launched after an interruption, its original brief is reused with this
-section inserted after SCOPE. It is filled from the disk, not from memory: read the branch's log
-and `git status` in the worktree first.
+section inserted after SCOPE. It is filled from the disk, not from memory: read `git status` and
+the diff in the worktree first.
 
 ```
 RESUME       This unit was started and interrupted. Do not start over.
-             Branch <name> (worktree <path>) exists with commits:
-               <sha> <subject>
-               <sha> <subject>
+             The worktree <path> holds its work, uncommitted: <files, or "none">. It is an
+             unverified draft - read it, keep what the tests prove, discard the rest.
              Present and passing: <tests or files>. Present and failing: <...>.
-             Uncommitted at interruption: <files, or "none">; treat as unverified draft -
-             read it, keep what the tests prove, discard the rest.
              Remaining: <which acceptance criteria are still open>.
              First action: run <key test command> and report its state before changing
              anything.
 ```
 
 For a researcher: the research folder, the unknowns already CLOSED with their evidence rows, the
-output of `research.mjs --status`, and the protocol step to resume at. Cached pages are never
-fetched twice.
+output of `research.mjs --status`, and the protocol step to resume at. A capture no older than the
+plan's `refreshDays` is reused; a search whose unknown is not `CLOSED` is asked again, and
+charged again where Firecrawl answers it.

@@ -109,6 +109,10 @@ cannot pin the version.
 and the credential stays in that environment's secret.** Creating the environment and the
 secret is the repository owner's decision and is not taken here.
 
+> **Dated note, 2026-12-24.** ADR-0033 dropped the reviewer the same day for the collector's paid runs, in the
+> environment `research-collection`. On `live-collection` one stands only if the repository's owner has set it
+> at GitHub: the workflow looks for none (the phase-2 review of the docs, round 4, finding 21).
+
 ## The constraint that comes with it
 
 This repository is public. Measured unauthenticated against it: run metadata, the job

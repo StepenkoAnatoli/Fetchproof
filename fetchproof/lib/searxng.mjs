@@ -21,10 +21,10 @@
 // Pure Node ESM, no dependencies. As in serpapi.mjs, `fetch` is async and the adapter shape
 // is synchronous, so this module re-execs ITSELF with a JSON job on stdin.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './machine.mjs';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailure } from './runtime.mjs';
+import { loadConfig, readVariable } from './machine.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedText, outputOverflow, fetchFailureWithin, withoutSecrets, childEnded } from './runtime.mjs';
 
 export const name = 'searxng';
 
@@ -39,7 +39,7 @@ const SELF = fileURLToPath(import.meta.url);
 
 /** The instance URL: the environment wins over the machine config, as the SerpAPI key does. */
 export function readUrl({ env = process.env, config = null } = {}) {
-  const fromEnv = typeof env[URL_ENV] === 'string' ? env[URL_ENV].trim() : '';
+  const fromEnv = readVariable(env, URL_ENV);
   if (fromEnv) return fromEnv;
   return config && typeof config[CONFIG_KEY] === 'string' ? config[CONFIG_KEY].trim() : '';
 }
@@ -52,22 +52,50 @@ function instanceUrl(value) {
   } catch { return null; }
 }
 
+/** Why an address is no instance's, in words, or ''. The one rule of `search` and of the selection that says so before a run (`selectSearch`). */
+export function addressProblem(instance) {
+  return instanceUrl(instance) ? '' : `${URL_ENV}/${CONFIG_KEY} must be an http(s) URL; got "${shownInstance(instance)}"`;
+}
+
 /**
- * The instance as it may be shown: a password in it is replaced by `***`. An instance behind
- * basic auth is written http://user:pass@host (found 2026-09-30), and every message that
- * names the instance would otherwise print the password.
+ * The instance as it may be shown: the credential in it - the whole of what stands before the
+ * host's `@`, whatever its shape - replaced by `***`. An instance behind basic auth is written
+ * http://user:pass@host (found 2026-09-30), and every message that names the instance would
+ * otherwise print the password. Only a password had been masked, so a credential that is a
+ * user name alone - a token sent as the Basic user, or a user with an empty password - was
+ * printed whole in the 403 refusal, and decompose wrote that refusal into research/MAP.md,
+ * which is committed (the phase-2 review of the transports, round 3, 2026-11-15, F1). The
+ * user name goes with the password now, as `withoutSecrets` takes a URL's credential out
+ * (ADR-0274).
+ *
+ * Without its query and fragment, as the request uses it (`requestUrl` sends neither): a key a
+ * gateway takes as a query parameter, `https://searx.example/?auth=<key>`, was shown whole, and the
+ * 403 such a gateway answers a request without it went into research/MAP.md, where `scrubError`
+ * blanks a few names and long runs only (the phase-2 review of the transports, round 4,
+ * 2026-11-26, F1).
  */
 export function shownInstance(instance) {
   const text = String(instance);
   try {
     const url = new URL(text);
-    if (url.password) { url.password = '***'; return url.href; }
-    if (url.protocol === 'http:' || url.protocol === 'https:') return text;
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      if (!url.username && !url.password) return withoutQuery(text);
+      url.username = '';
+      url.password = '';
+      url.search = '';
+      url.hash = '';
+      return url.href.replace('//', '//***@');
+    }
   } catch { /* fall through to pattern redaction */ }
-  // What no parser accepts is redacted by pattern, up to the LAST @: a password holding an
-  // unencoded / ? # or @ is exactly what makes a URL unparseable (found 2026-09-30).
-  return text.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?[^/?#@:\s]+):\S*@/i, '$1:***@');
+  // What no parser accepts, or what is not http(s), is redacted by pattern, up to the LAST @: a
+  // password holding an unencoded / ? # or @ is exactly what makes a URL unparseable (found
+  // 2026-09-30), and a value written with no scheme holds its credential from its first
+  // character on. What follows the credential is cut at its first ? or #, as above.
+  return withoutQuery(text.replace(/^((?:[a-z][a-z0-9+.-]*:\/\/)?)[^]*@/i, '$1***@'));
 }
+
+/** `text` up to its first `?` or `#`: a URL's origin and path, as typed, without its query and fragment. */
+const withoutQuery = (text) => text.replace(/[?#][^]*$/, '');
 
 /** The `Authorization` header for credentials in the instance URL, or null. */
 export function basicAuth(instance) {
@@ -125,8 +153,14 @@ const NOT_CONFIGURED = `no SearXNG instance: set ${URL_ENV}, or ${CONFIG_KEY} in
 /** Why a response failed, in words an operator can act on. */
 function explain(answer, instance) {
   if (answer.statusCode === 403) {
+    // A query or fragment written in the instance URL is not sent (`requestUrl`), and a gateway that wanted a key there
+    // answers 403 as well: said, since the refusal shows the instance without them (the phase-2 review of the
+    // transports, round 4, 2026-11-26, F1).
+    const written = instanceUrl(instance);
+    const dropped = written && (written.search || written.hash)
+      ? ' The query and fragment written in the instance URL are not sent - the request carries q and format only.' : '';
     return `the SearXNG instance at ${shownInstance(instance)} answered HTTP 403: JSON output is not enabled. `
-      + 'Add json to search.formats in its settings.yml and restart it (search.formats lists only html by default).';
+      + `Add json to search.formats in its settings.yml and restart it (search.formats lists only html by default).${dropped}`;
   }
   return answer.error || 'searxng request failed';
 }
@@ -148,9 +182,8 @@ export function search(query, {
   const instance = readUrl({ env, config: config === undefined ? loadConfig(env) : config });
   const base = { query: text, results: [], cmd: command(text), provider: name };
   if (!instance) return { ok: false, ...base, error: NOT_CONFIGURED };
-  if (!instanceUrl(instance)) {
-    return { ok: false, ...base, error: `${URL_ENV}/${CONFIG_KEY} must be an http(s) URL; got "${shownInstance(instance)}"` };
-  }
+  const problem = addressProblem(instance);
+  if (problem) return { ok: false, ...base, error: problem };
 
   const answer = job({ kind: 'searxng-search', query: text, instance, timeout }, { timeout, env });
   if (!answer?.ok) return { ok: false, ...base, error: explain(answer ?? {}, instance) };
@@ -185,12 +218,16 @@ export function runJob(job, { timeout = DEFAULT_TIMEOUT, spawn = spawnSync, node
   if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `SearXNG did not answer within ${timeout / 1000}s - the request was abandoned` };
   const overflow = outputOverflow(result, 'SearXNG');
   if (overflow) return { ok: false, error: overflow };
-  if (result.error) return { ok: false, error: result.error.message };
+  // Another program's words, recorded without the environment's secrets; a child that printed nothing is one line of
+  // its stderr, never the stack whole (the phase-2 review of the transports, round 2, 2026-11-14, F1).
+  if (result.error) return { ok: false, error: withoutSecrets(result.error.message, env) };
   const out = String(result.stdout ?? '').trim();
-  if (!out) return { ok: false, error: String(result.stderr || 'searxng transport produced no output').trim() };
-  try { return JSON.parse(out); } catch (err) {
-    return { ok: false, error: `searxng transport emitted unparseable output: ${err.message}` };
+  if (!out) return { ok: false, error: childEnded(result, 'the SearXNG child', env) };
+  let answer;
+  try { answer = JSON.parse(out); } catch (err) {
+    return { ok: false, error: withoutSecrets(`searxng transport emitted unparseable output: ${err.message}`, env) };
   }
+  return typeof answer?.error === 'string' && answer.error ? { ...answer, error: withoutSecrets(answer.error, env) } : answer;
 }
 
 function cannotFetch(op) {
@@ -226,11 +263,14 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: false, error: err.message }));
     return;
   }
+  const budget = job.timeout ?? DEFAULT_TIMEOUT;
+  let signal = null;
   try {
+    signal = AbortSignal.timeout(budget);
     const response = await fetch(url, {
       redirect: 'follow',
       headers: { accept: 'application/json', ...(basicAuth(job.instance) ? { authorization: basicAuth(job.instance) } : {}) },
-      signal: AbortSignal.timeout(job.timeout ?? DEFAULT_TIMEOUT),
+      signal,
     });
     const body = await boundedText(response, 'the SearXNG response');
     if (!response.ok) {
@@ -245,7 +285,10 @@ async function child() {
     }
     process.stdout.write(JSON.stringify({ ok: true, statusCode: response.status, payload }));
   } catch (err) {
-    process.stdout.write(JSON.stringify({ ok: false, error: `could not reach the SearXNG instance: ${fetchFailure(err)}` }));
+    // The budget running out is said with the budget, where fetch's words, "The operation was
+    // aborted due to timeout", named none (found while fixing independent audit 2026-11-04,
+    // FP-053 (E-10)).
+    process.stdout.write(JSON.stringify({ ok: false, error: `could not reach the SearXNG instance: ${fetchFailureWithin(err, { signal, budget })}` }));
   }
 }
 

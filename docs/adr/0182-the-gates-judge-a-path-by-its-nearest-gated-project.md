@@ -1,7 +1,7 @@
 # ADR-0182 - The gates judge a path by the project it belongs to in its repository
 
-- **Date:** 2026-10-17 (revised 2026-10-18, after review)
-- **Status:** accepted
+- **Date:** 2026-10-17 (revised 2026-10-18, after review; amended 2026-12-25, below)
+- **Status:** accepted; superseded in part by ADR-0214 (its amendment of 2026-11-10: a staged list git cannot give at an ungated top level is decided by the posture, exit 2; and so is what the cwd allows of a file tool's call that names no file, item 4 there, or, by the amendment of 2026-11-13, of a call that names neither tool nor file)
 - **Area:** `bin/gate.mjs`, `lib/gate.mjs`, `hooks/edit-gate.mjs`, `lib/doctor.mjs`
 - **Supersedes:** ADR-0053's rejection of "take the root from the target file's location"
 - **Defect:** #309
@@ -99,3 +99,49 @@ the edited file's own ancestors, and the repository bounds them.
 
 A gated root holding a nested project with code of its own - the deferred alternative above -
 or the runtime's payload carrying a project root distinct from the cwd.
+
+## Amendment, 2026-12-25 - below a gated top level the evidence is judged too, and a write is judged by where it lands
+
+Fable's review (2026-12-24), F-14, F-81 and F-82. The first is what the owner had decided on 2026-11-08 (D5 b): "close the
+nested-project integrity hole". The freeze (ADR-0117) is lifted for all three by the owner's decision of 2026-12-24 that
+everything the review found is fixed. Both are in `fetchproof-audit-rest-owner-decisions.md`.
+
+1. **The commit gate, at a gated top level.** The deferred alternative above left an altered capture of `docs/decisions/x`
+   committable under "the gate passes". Each project below the top level that a staged path belongs to is now asked, before the
+   top level and from the same index, whether its evidence is whole: ADR-0093's rules, and what ADR-0184 says of evidence a commit
+   removes. The first that fails blocks the commit and is named. Nothing else of such a project is asked, a pass says nothing of
+   it, and one that no staged path belongs to is not asked. The commit's verdict is the top level's.
+   - Its own `research/GATE_OFF` turns this off for it, and is named and recorded. The top level's turns the gate off for the whole
+     repository, as before.
+   - An error met while the gate looks for these projects is a block: the top level is a gated project found (ADR-0214). A folder
+     below whose `research/` cannot be looked at is the posture's, as under an ungated top level (ADR-0235).
+   - A capture whose staged text is the one fetched, and which only this checkout's `core.autocrlf` writes with CRLF line ends, is
+     whole. A project without the template's `.gitattributes` has such captures. Under an ungated top level it is blocked as before
+     (ADR-0184).
+2. **The edit gate, by where a write lands.** Its refusals for `research/raw/` and `research/GATE_OFF` compared the path as it was
+   spelled. A link in the project, which a clone can carry, or a name that Windows reads as another - `GATE_OFF.`,
+   `GATE_OFF::$DATA` - led past them. They hold now for the path and for the place a write to it reaches (`landsAt`, ADR-0298), and
+   for every project above either.
+3. **A project in no repository guards the two** from a session in any folder. `new-project` makes a project without git, and from
+   beside it a capture typed into its `research/raw/` was no project's. Nothing else changes for it: its code is judged for a session
+   in it or above it, and the folders asked about are those above the file, so no project is searched for (ADR-0017).
+
+Consequences:
+
+- A commit that touches a project whose evidence is altered in HEAD already is refused, whatever it changes there, until the
+  evidence is put right or the project's `GATE_OFF` is there.
+- Each project below the top level that a commit touches costs one more reading of its corpus, about half a second on the
+  operator's Windows PC: 0.6 s for the largest here (62 files), and 25 to 28 s in place of 3 to 4 for a commit that touches all
+  44. The reading makes no similarity sketch: two thirds of its time went to them, and they serve the corroboration check alone.
+- Where `research/raw` is a link to another folder of the project, that folder is guarded by its own name too. One outside the
+  project is not: finding it would take a search. Nor is a second name of a file (a hard link).
+
+Rejected: **judge such a project whole**, the alternative deferred above. Its unfinished research would refuse commits that the top
+level allows. **Judge every project of the repository.** This one has 44, and a commit that touches none of them would pay for all.
+
+## Amendment, 2026-12-25 - the edit gate's two refusals hold in any letter case
+
+The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 30. The refusals for
+`research/raw/` and `research/GATE_OFF` compared names without letter case on Windows and macOS alone. On a Windows drive under WSL
+`research/gate_off` is `research/GATE_OFF` too, and a Write of it turned both gates off. They compare without letter case everywhere now.
+On a disk that tells `research/RAW/` from `research/raw/`, the first is refused as well: a file there is no capture, and its name says it is.

@@ -20,12 +20,17 @@ it is not gated and exits 0 in either output mode. With `--json`, this unjudged 
 `pass:false`, counts `{ "pass": 0, "warn": 1, "fail": 0 }`, and one `warn/gate/not-gated`
 notice; no research verdict or permission to build was established. Strict settings do
 not promote this scope notice. This is the ungated CLI exception to the judged verdict's
-`pass === (counts.fail === 0)` relationship (ADR-0153); gated verdicts retain it.
+`pass === (counts.fail === 0)` relationship (ADR-0153); gated verdicts retain it. A gate
+marker preflight cannot look at - a `research/` this user may not search, an I/O error - is
+not "none of the four": it names the folder, the marker and the error on stderr, prints
+nothing on stdout in either mode, and exits 2 (ADR-0235).
 
 **The gate stops forgetful agents, not adversarial ones.** The edit hook matches
 `Edit|Write|MultiEdit|NotebookEdit`, so shell redirection, `sed -i` and `tee` bypass it.
-The commit hook is their backstop when it runs. `failOpen: true` is the default for a
-missing or internally failing gate; an ordinary failing research verdict still blocks.
+The commit hook is their backstop when it runs. `failOpen: true` is the default for a gate
+that cannot start, fails before it has found a gated project, or is stopped by its watchdog;
+an error while it judges a gated project blocks on every machine, as an ordinary failing
+research verdict does (ADR-0214).
 The active edit hook denies creation of `research/GATE_OFF`, with the same deliberate
 off-switches as the `research/raw/` guard. Shell access, configuration access and hook
 bypasses remain outside that protection. The ledger is self-attested and can be
@@ -46,9 +51,9 @@ before spending), and a configured credential.
 **Supported on Linux and Windows; macOS is best-effort and untested.** "Supported" means
 the full offline suite runs on that platform in CI on every commit — see
 [the support policy](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/README.md#supported-platforms) for why the distinction is worded
-that way and what it has already caught. Needs Node 22.22.1+ or 24+ (22, 24 and 26 are each
-tested on every commit; 22.13.0 to 22.22.0 decode windows-1252 pages as Latin-1, ADR-0159,
-and `doctor` says so), Git, and Python 3.11+ for the cross-language conformance runners.
+that way and what it has already caught. Needs Node 22.22.1+ or 24.13.1+ (22, 24 and 26 are each
+tested on every commit; 22.13.0 to 22.22.0 and 24.0.0 to 24.13.0 decode windows-1252 pages as
+Latin-1, ADR-0159, and `doctor` says so), Git, and Python 3.11+ for the cross-language conformance runners.
 
 New here? [Run it on a real project](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/README.md#run-it-on-a-real-project) is one ordered path
 from nothing to a `preflight` verdict, and
@@ -70,10 +75,13 @@ This file is the reference: every command, the artifact format, the transports.
 ## Install
 
 ```
-node fetchproof/bin/install.mjs          # deploy to ~/.agents/fetchproof + the skill root(s)
-node fetchproof/bin/install-hooks.mjs    # the commit gate and the edit-time gate
-node fetchproof/bin/doctor.mjs           # stop at READY
+node fetchproof/bin/install.mjs
+node fetchproof/bin/install-hooks.mjs
+node fetchproof/bin/doctor.mjs
 ```
+
+The first deploys the kit to `~/.agents/fetchproof` and the skill root(s), the second installs the
+commit gate and the edit-time gate, and the third says what is missing: stop at `READY`.
 
 On a machine that builds rather than collects, say so once:
 
@@ -82,64 +90,82 @@ node fetchproof/bin/install-hooks.mjs --role builder
 ```
 
 The install also deploys the **skill set** (`skills/`, ADR-0146) beside the research-first
-skill. Start from `skill-router`: it reads the machine role and the gate state and says which
-skills may run here - a builder is never routed to one that collects.
+skill; `install.mjs --skill-set off` takes it out again. Start from `skill-router`: it reads the
+machine role and the gate state and says which skills may run here - a builder is never routed to
+one that collects.
 
 ## The sequence
 
 The project is the **current working directory**. The kit takes no project argument.
 
-```
-node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<topic>"                # the canonical shape
-node "$HOME/.agents/fetchproof/bin/decompose.mjs"                                     # phase 0: the map of the project's topic, statuses blank
-                                                             # then YOU mark COVERED/DISMISSED/GAP,
-                                                             # write the unknowns into research/DISCOVERY.md
-                                                             # and the queries/urls into research/plan.json
-node "$HOME/.agents/fetchproof/bin/prior.mjs" "<what you expect>"                      # optional, and only possible NOW
-node "$HOME/.agents/fetchproof/bin/research.mjs"                                       # collect (spends credits)
-node "$HOME/.agents/fetchproof/bin/preflight.mjs"                                      # do not build until PASS
-node "$HOME/.agents/fetchproof/bin/brief.mjs"                                          # the phase-1 -> phase-2 handoff
-node "$HOME/.agents/fetchproof/bin/audit.mjs" --zip                                    # one pasteable attachment
-```
-
-On a builder machine, the first command is instead:
+The canonical shape, then phase 0, the map of the project's topic with its statuses blank. On
+Firecrawl the second command spends credits, for four searches or up to six: add `--dry-run` and it
+lists them and spends nothing:
 
 ```
-node "$HOME/.agents/fetchproof/bin/handoff.mjs"     # did the corpus arrive whole?
+node "$HOME/.agents/fetchproof/bin/new-project.mjs" . --topic "<topic>"
+node "$HOME/.agents/fetchproof/bin/decompose.mjs"
+```
+
+Then **you** mark every row COVERED, DISMISSED or GAP, and write the build intent and the unknowns into
+`research/DISCOVERY.md` and the queries and urls into `research/plan.json`. Registering what you
+expect is optional, and only possible now, before the first page. The second line collects, and
+spends credits too:
+
+```
+node "$HOME/.agents/fetchproof/bin/prior.mjs" "<what you expect>"
+node "$HOME/.agents/fetchproof/bin/research.mjs"
+```
+
+Do not build until the gate says `PASS`. Then draft the phase-1 to phase-2 handoff, and, when you
+want one, a single attachment to paste:
+
+```
+node "$HOME/.agents/fetchproof/bin/preflight.mjs"
+node "$HOME/.agents/fetchproof/bin/brief.mjs"
+node "$HOME/.agents/fetchproof/bin/audit.mjs" --zip
+```
+
+On a builder machine the first command is instead the one that asks whether the corpus arrived
+whole:
+
+```
+node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 ```
 
 ## Every command
 
 | Command | What it answers |
 |---|---|
-| `doctor.mjs` | machine + project + gate + chain health, with the exact fix per problem (`--fix-arity` drops a torn ledger tail) |
-| `preflight.mjs` | the verdict (`--checks`, `--check <name>`, `--strict`, `--json`) |
+| `doctor.mjs` | machine + project + gate + chain health, with the exact fix per problem (`--fix-arity` finishes the ledger's last line: drops a torn one, or adds the newline a whole one lacks) |
+| `preflight.mjs` | the verdict (`--checks`, `--strict`, `--json`; `--check <name>` runs one part of it and says `PARTIAL`, never `PASS`) |
 | `gate.mjs` | the verdict for a hook (`--gate commit\|edit`, `--staged-stdin`, `--posture`) |
 | `research.mjs` | collect (`--depth`, `--refresh-days`, `--force`, `--dry-run`, `--status`, `--transport`, `--fallback`, `--witness`); stops and exits 2 when the account runs out (ADR-0129) |
 | `prior.mjs` | register what you expect **before** collecting, chained so it cannot be moved or rewritten afterwards; with no argument, prints the one on record |
-| `decompose.mjs` | phase 0 (`--topic`, `--recipe`, `--recipes`, `--max-scrapes`, `--dry-run`); the map shows the section headings of the pages it captured |
+| `decompose.mjs` | phase 0 (`--topic`, `--recipe`, `--recipes`, `--max-scrapes`, `--dry-run`; `--force` to draft over a map you worked on, which is kept beside it); the map shows the section headings of the pages it captured |
 | `handoff.mjs` | the arrival question, with the remedy picked from the cause |
+| `bundle.mjs` | how far this repository has moved from the archive it came from (`--all`, `--json`), read-only |
 | `brief.mjs` | draft the handoff (`--state`, `--force`) |
 | `audit.mjs` | render, `--list`, `--show`, `--zip` |
 | `timeline.mjs` | regenerate the chronological review aid |
 | `measure.mjs` | how this project's citations hold up, without a judge (`--json`); a report, never a gate |
 | `export-warc.mjs` | this project's captures as one WARC 1.1 file for archive tools (`--out`); a copy, never a gate |
 | `new-project.mjs` | scaffold the shape (`--layout`, `--force`) |
-| `install.mjs` | deploy (`--dry-run`, `--into <project>`) |
+| `install.mjs` | deploy (`--dry-run`, `--into <project>`, `--skill-set <on\|off>`) |
 | `install-hooks.mjs` | the two gates and the machine's role and posture |
 | `panel.mjs` | the desktop panel: a page on 127.0.0.1 for keys, doctor, update, the topic and the builder hand-off (`--project`, `--port`, `--no-open`); collects only a builder's request, by auto-collect, on a collector (ADR-0147, ADR-0148) |
-| `researcher-release.mjs` | release evidence (`validate`, `conform`, `fi-validate`), read-only |
+| `researcher-release.mjs` | release evidence (`validate`, `conform`, `fi-validate`), read-only but for `fi-validate --report` |
 | `path-authority.mjs` | Git-origin path-authority snapshots (`conform`, `validate`), read-only |
 | `ledger-conformance.mjs` + `.py` | qualification-ledger vectors, in two languages |
 | `fi-sidecar-conformance.mjs` + `.py` | FI sidecar and manifest vectors, in two languages |
 | `property-vector-conformance.mjs` + `.py` | exported property vectors, in two languages |
 | `property-replay.mjs` | replay a captured property failure deterministically |
 | `evidence-context.mjs` | what one unknown rests on (`--unknown U-5`, `--all`, `--json`), read-only |
-| `artifact.mjs` | the portable package: `create` (derives authorization, never takes it) and `validate` (offline, read-only) |
+| `artifact.mjs` | the portable package: `create` (derives authorization, never takes it), `validate` (offline, read-only) and `partial` (what a stopped run had collected, as files) |
 | `collect-remote.mjs` | run the collector on GitHub and bring the result back (`--repository`, `--topic`, `--query`, `--url`, `--prefer`, `--prior`, `--json`) |
 | `mcp-server.mjs` | the collector as an MCP server over stdio, for an agent that speaks the protocol |
 | `disclosure.mjs` | what a stranger can read of a workflow run (`--repository`, `--run`, `--topic`), unauthenticated and read-only |
-| `selftest.mjs` | the whole suite, offline, under a scratch home with no `FETCHPROOF_*` variable or vendor key (ADR-0123) |
+| `selftest.mjs` | the whole suite, offline, under a scratch home with none of the operator's `FETCHPROOF_*` settings or vendor keys (ADR-0123) |
 
 ## The desktop panel
 
@@ -169,8 +195,12 @@ machine collects it. The builder pushes one file per fact, `research/requests/<i
   "queries": ["example api free tier burst limit"] }
 ```
 
-Optional fields: `prefer` (owner domains), `unknown` (an existing `U-n` row), `maxPages`,
-and `topic` (a whole new project, created under the folder you approve in the panel).
+Optional fields: `prefer` (owner domains), `unknown` (an existing `U-n` row that is not `CLOSED`),
+`maxPages`, and `topic` (a whole new project, created under the folder you approve in the panel, such
+as `research/topics`: outside `research/` it waits, unpaid, while the commit gate would refuse it).
+To have a closed fact checked again, leave `unknown` out once its capture is older than the plan's
+`refreshDays` (30 days unless changed); until then a request does not fetch the page again, so ask the
+collector in prose for a `freshness-recheck`.
 Set **Auto-collect** to Automatic. On its interval, or when you press **Check now**, the
 panel then:
 
@@ -181,8 +211,16 @@ panel then:
 4. runs the same `research.mjs`, then preflight;
 5. commits the corpus with its ledger, plus `<id>.result.json` beside the request, and pushes.
 
+Results go to the branch the requests come by. While one could not get there - commits of yours wait
+to be pushed, a result conflicts with the builder's push, `git push` is not known to go there - the panel says
+BLOCKED with the step, and collects nothing.
+
+In Off, **Check now** pulls and lists the requests, and collects nothing. The machine keeps the mode you
+save, for whatever project a panel shows, and a panel that starts in Automatic says so (ADR-0148).
+
 The builder pulls and reads the result. A refused request gets its reasons in the result.
-The panel shows every request, the pages used or reserved today and the daily cap.
+The panel shows every request, and the pages and paid searches used or reserved today with
+their daily limits.
 Accounting comes from a private message from the research child, separate from its bounded
 diagnostic output. If its measurement is missing or invalid, collection pauses and reserves
 that attempt's remaining page allowance against today's cap. The failed result and output
@@ -200,6 +238,14 @@ measured total, or full allowance when unmeasured, is conservatively charged to 
 completion day. A single final total cannot date individual attempts, so a cross-day
 run can be charged on two days; an over-cap completion remains paused for inspection
 (ADR-0152). These are page-attempt allowances, not a provider billing balance.
+
+**Paid searches a day** (30 unless you change it) limits the searches that requests ask of
+Firecrawl or SerpAPI, which the page cap does not count. The most a request can ask, a new
+topic's map included, is reserved before it starts and settled at what it asked. A request
+over today's limit waits for the next day, with no pause, and one that needs no paid search
+goes on. One that needs more than the whole limit is refused, with the numbers. Searches on
+http-keyless or SearXNG are free and are not counted. A request the builder changes asks its
+searches, and pays for them, again (ADR-0300).
 
 It runs only on a collector. It never passes `--fallback`: when the credits run out, it
 commits what it collected, pauses, and waits for you to top up and press **Resume**. While
@@ -223,9 +269,7 @@ person with an unzip tool all read the same way. See
 [ADR-0032](https://github.com/StepenkoAnatoli/Fetchproof/blob/main/docs/adr/0032-one-artifact-contract-for-every-consumer.md).
 
 ```
-node fetchproof/bin/artifact.mjs create --root . \
-  --repository OWNER/REPO --ref main --commit <sha40> \
-  --workflow collect.yml --run-id <workflow_run_id>
+node fetchproof/bin/artifact.mjs create --root . --repository OWNER/REPO --ref main --commit <sha40> --workflow collect.yml --run-id <workflow_run_id>
 
 node fetchproof/bin/artifact.mjs validate --file fetchproof-corpus-v1-<ref>.zip --json
 ```
@@ -248,6 +292,20 @@ separate field, `buildAuthorized`, and a valid collected corpus reports `PASS` w
 | 1 | the package is invalid |
 | 2 | incomplete, or a format major this build does not implement |
 | 3 | validation was blocked and reached no verdict |
+
+**The manifest is self-attested.** Its digests show that nothing in the package changed after
+it was written, not who wrote it or from what: an `EVIDENCE.md` rewritten with a manifest
+rewritten to match validates `PASS`. Check it against the source commit it names
+(`source.repository` at `source.commit`) before you rely on it. `README-FIRST.md` and
+`validate`'s text for a `PASS` say the same (ADR-0221).
+
+**A page may print text shaped like a key**, as an example. In a capture, and in a file the kit writes
+from its captures where a captured page prints that text (`EVIDENCE.md`, for one), that is a `note`
+which names the file and its lines, and the package still validates: read them before the package
+goes to anybody else. Anywhere else it fails the package, a token in a page's address included, and so
+does a key your machine holds, wherever it stands. `doctor` judges a project the same way.
+`collect-remote` and the MCP server's `collect` refuse to dispatch such text, as the run would pay for
+its pages and then end without a package (ADR-0301).
 
 **Authorization is derived, never requested.** There is no `--build-authorized`, and the
 CLI **refuses** it rather than ignoring it:
@@ -340,31 +398,44 @@ end, where the corpus exists, and is carried by `buildAuthorized` - not by a but
 required reviewer would also make autonomous dispatch impossible, which is the point of
 having a collector at all.
 
-**What bounds the spend instead:** `max_pages` (1-25 per run), the depth tier, and the
-vendor account cap, which returns HTTP 402 at zero rather than billing over. Worst case is
-a month's allowance, not an open-ended bill.
+**What bounds the spend instead:** `max_pages` (1-25 per run) and the depth tier bound the pages:
+at least one credit each, and a PDF costs one credit more for each of its pages, though it counts
+as one page of `max_pages`. Searches come on top, one for each query: two credits for every ten
+results, and the run asks for three times `max_pages`, ten at least, so up to 16 credits a search
+at 25.
+
+Nothing here bounds a PDF's length or the number of runs. The Firecrawl account does. With its
+automatic top-up off it answers HTTP 402 at zero, so runs can spend the credits on it and no more.
+With top-up on, Firecrawl charges the card and requests go on, up to the monthly limit where a
+paid plan sets one. Turn it off, set that limit, or give this key a spend limit of its own
+([Firecrawl's billing page](https://docs.firecrawl.dev/billing), read 2026-12-23).
 
 **What you accept:** anyone with write access - or any token carrying `actions: write` -
-can spend credits unattended, up to that cap. If that trade stops being right, add required
-reviewers to the environment; nothing in the workflow depends on their absence. A **wait
-timer** is the middle option: a cancellation window with no human required.
+can spend credits unattended, as far as the account lets them. If that trade stops being right,
+add required reviewers to the environment: nothing in the workflow depends on their absence, but
+every run then waits for one of them, an agent's too. A **wait timer** is the middle option: a
+cancellation window with no human required. On GitHub Free, Pro and Team both are offered for a
+public repository only.
 
 If a reviewer is ever added, note that it must be a real principal - a user or a team - and
 teams exist only inside an organization. Nothing in this repository names a reviewer, and
 nothing should.
 
-| environment **secret** `FIRECRAWL_API_KEY` | the metered credential |
-| environment **variable** `FETCHPROOF_COLLECTION_ENV=research-collection` | proves the environment exists |
+| in environment `research-collection` | why |
+|---|---|
+| **secret** `FIRECRAWL_API_KEY` | the metered credential |
+| **variable** `FETCHPROOF_COLLECTION_ENV=research-collection` | proves the environment exists |
 
 **Put the secret in the environment, not in repository secrets.** A repository secret
 resolves too, and collection would work - but any workflow in the repository could read
-it without a reviewer ever being asked. A `scope-check` job declaring no environment
-fails the run if it can see the credential at all, which is how that is caught rather
-than assumed.
+it. A `scope-check` job declaring no environment fails the run if it can see the credential
+at all, which is how that is caught rather than assumed. The environment keeps it from a workflow
+that does not name it, and any branch can hold one that does: admit `main` alone under its
+**Deployment branches and tags**, or whoever can push a branch can read the key.
 
 The variable is not ceremony. A workflow naming an environment that does **not** exist does
-not fail — GitHub creates one, with no protection rules and no secrets. A typo in the name
-would remove the approval gate silently, so the collector requires a marker only a
+not fail — GitHub creates one, with no protection rules and no secrets. After a typo in the
+name the run would go on in that empty one, so the collector requires a marker only a
 configured environment can supply.
 
 **The adapter test, `live-collection.yml`, has its own environment and needs the same two
@@ -375,14 +446,17 @@ still work" and "collect this, for a person" have different approvers):
 |---|---|
 | **secret** `FIRECRAWL_API_KEY` | the metered credential for the transport test |
 | **variable** `FETCHPROOF_LIVE_ENV=live-collection` | proves the environment exists (since 2026-09-26) |
-| **secret** `SERPAPI_API_KEY` *(optional)* | present, the test searches SerpAPI and the fetch provider merged, which is what exercises `lib/serpapi.mjs` |
+| **secret** `SERPAPI_API_KEY` *(optional)* | present, a run on `firecrawl-cli` searches SerpAPI and Firecrawl merged, which is what exercises `lib/serpapi.mjs` |
 
-Without the variable a metered run refuses before it reads the key or spends anything. The
-keyless route (`transport: http-keyless`) needs neither.
+Admit `main` alone under this one's **Deployment branches and tags** too. Without the variable a
+metered run refuses before it reads the key or spends anything. The two free transports,
+`http-keyless` and `browser`, need neither, and a run on one is given no key.
 
-**A missing credential refuses; it never degrades.** There is no keyless fallback: that
-would return a measurably worse corpus under the same artifact name, and the person who
-asked for research would have no way to tell.
+**A missing credential refuses; it never degrades.** A keyless corpus would be a measurably
+worse one under the same artifact name. An account that runs out of credits mid-run is
+different: `collect.yml` passes `--fallback` (ADR-0129), so what Firecrawl then refuses goes to a
+free route, a search to `http-keyless` and a page to `browser` or `http-keyless` (ADR-0295). Each
+capture's ledger entry names its transport, and preflight warns.
 
 **`client_ref` is public.** If you pass one it becomes the run name *and* the artifact
 name, both readable by anyone who can read the repository. Use an opaque job id
@@ -408,11 +482,11 @@ Unauthenticated, on this repository, 2026-09-21:
 
 The topic appeared in **none** of the readable responses. A stranger learns the *shape* of
 a run — that one happened, when, how long, what the steps were called, that an artifact of
-N bytes exists — and not its subject or its contents.
+N bytes exists — and not its subject or its contents. The summary on the run's page, which the
+probe does not read, adds the host of each page collected, and a host can name the subject.
 
-That is why keeping the topic out of the run name and the artifact name is the *primary*
-control rather than a minor one: those names are the disclosure surface, and they are the
-part the workflow governs.
+That is why the collector keeps the topic out of the run name and the artifact name: to a
+stranger those names are the disclosure surface, and they are the part the workflow governs.
 
 **Measured 2026-09-22, and it is not safe: a signed-in reader sees the topic.** This used to
 say the web UI was unknown. It is not. Actions prints a step's `env:` block into the job
@@ -430,32 +504,37 @@ keeps them out of a shell, and routing around the log would mean routing around 
 quietly authenticated would answer a different question. Read a clean report as **"a
 stranger learns the shape"**, never as "nobody learns the subject".
 
-**So: to research something you would not publish, do not use this route.** Use a private
-repository, or collect locally.
+**So: to research something you would not publish, do not use this route in a public
+repository.** Use a private repository on GitHub Pro, Team or Enterprise, or collect locally. On
+GitHub Free a private repository has no environments, where the collector takes its key from, and
+a fork of a public repository stays public.
 
 **Going private is not the reflex fix.** On a GitHub Free plan — which this account is on —
 converting a repository to private makes its protection rules and environment secrets
 **ignored** rather than refused. The collector would stop working, safely but confusingly.
 That is a plan change, not a visibility toggle.
 
-**An artifact is transport, not archival storage.** Workflow artifacts last at most 90
-days on a public repository and vanish with the run that produced them. Anything that must
-persist gets committed.
+**An artifact is transport, not archival storage.** The collector keeps its artifact 7 days
+(`retention-days` in `collect.yml`; GitHub allows at most 90 days on a public repository), and
+it vanishes with the run that produced it. Anything that must persist gets committed.
 
 ## Transports
 
 Three adapters behind one seam, chosen by `--transport`, `FETCHPROOF_TRANSPORT`, the machine
 config, or a probe:
 
-- **`firecrawl-cli`** — metered, spawned as an argv array with no shell.
-- **`http-keyless`** — no key, no credits, grades its own capture completeness honestly. A page on the web may not redirect it into this machine's network - loopback, private or link-local addresses - unless the URL you asked for was internal itself; `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts that (ADR-0110).
+- **`firecrawl-cli`** — metered, spawned as an argv array with no shell. The `.cmd` npm installs on Windows runs under `cmd.exe`, and an argument holding a character `cmd.exe` acts on is refused first.
+- **`http-keyless`** — no key, no credits, grades its own capture completeness honestly. A page on the web may not redirect it into this machine's network - loopback, private or link-local addresses - unless the URL you asked for was internal itself; `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS=1` lifts that (ADR-0110). A page there that a search found is not fetched at all without it: only one you name is (ADR-0299).
 - **`browser`** — a local Chromium or Chrome renders the page (`--transport browser`); free, reads pages built by JavaScript or refused to non-browser clients; fetch only (ADR-0088).
 
 When Firecrawl's credits run out mid-run, a local run stops, reports what is left as
-`uncollected`, prints the decision and exits 2 (ADR-0129): top up and run the same command,
-or run it with `--fallback`, which switches the rest of the run to `browser` when a browser
-is installed, else `http-keyless`, each capture's ledger entry naming the transport that
-fetched it (ADR-0086). The unattended collectors pass `--fallback`. Tavily is not a fallback: its terms
+`uncollected`, prints the decision and exits 2 (ADR-0129): top up, or add `--fallback`, which
+fetches the rest through `browser` when a browser is installed, else `http-keyless`, each
+capture's ledger entry naming the transport that fetched it
+(ADR-0086). The searches Firecrawl would have answered go to `http-keyless`, since `browser` does
+not search (ADR-0295); SerpAPI and SearXNG are asked as before. A search account that runs dry stops
+the run too, unless another provider answered (ADR-0129). Either way it names the command for
+what is left. The unattended collectors pass `--fallback`. Tavily is not a fallback: its terms
 reserve training on what is sent (C-6, re-checked 2026-09-28). A Firecrawl scrape is a live fetch: the adapter passes `--max-age 0`, because the vendor otherwise answers from a copy up to two days old; a cached answer, if one is sent anyway, is recorded in the capture's front matter and the ledger entry as `cacheState` and `cachedAt` (ADR-0139). Beside each capture the collector keeps the text it was converted from, `<capture>.source.html`, named and hashed in the same ledger entry (ADR-0140), so a conversion can be checked or redone later; it is never cited or graded itself.
 
 ## What is built
@@ -483,9 +562,10 @@ be on this machine, and it was ported module by module under
 
 Every one of them is **read-only and offline**. No validator opens a socket, spawns a
 shell, calls `eval`, or reads an environment variable — so none of them can use a
-credential even by accident. The single exception is deliberate and narrow:
-`property-replay` writes a captured failure with `flag: 'wx'` (`O_EXCL`), so a second
-failure on the same seed cannot overwrite the first.
+credential even by accident. Two writes exist, each deliberate and narrow. `fi-validate
+--report` writes its report where you say. And the property suite, when a seed fails, writes
+that seed with `flag: 'wx'` (`O_EXCL`), so a second failure on it cannot overwrite the first;
+`property-replay` only reads it back.
 
 ```
 node fetchproof/bin/researcher-release.mjs validate --root <records> --package R29 …
@@ -535,7 +615,7 @@ bin/property-vector-conformance.mjs bin/property_vector_conformance.py
 They read the same vector packets and must agree per vector, which the suite asserts.
 The Python runners are **standard library only** — `ledger_conformance.py` implements
 Ed25519 verification by hand rather than importing a crypto package, which is why it is
-298 lines against Node's 140. Two independent implementations agreeing is a stronger
+about twice Node's length. Two independent implementations agreeing is a stronger
 claim than one implementation tested twice.
 
 Report hashes are *not* compared across languages, and deliberately: `reportSha256`
@@ -564,22 +644,33 @@ that a reviewer has to be able to re-run.
 ## Tests
 
 ```
-node fetchproof/bin/selftest.mjs            # all of it
-node fetchproof/bin/selftest.mjs gate hook  # just these files
+node fetchproof/bin/selftest.mjs
+node fetchproof/bin/selftest.mjs gate hook
 ```
 
-2371 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
+The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
+
+3511 tests, offline, no key and no network. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
-(`FETCHPROOF_TEST_TIMEOUT`, default 60s).
+(`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
+child process the quote-search and lock-attempt tests wait for is given half of one, in whole
+milliseconds (`CHILD_TIMEOUT`), and a run of the runner `selftest-cli` starts is given one whole
+period (`TEST_TIMEOUT`); other children keep a fixed bound of their own, or none, and a change
+to the watchdog does not move them. A full run fails when this file has no line that begins
+with its count and "tests, offline", as when the count is stale.
 
 A prerequisite this host cannot provide - no POSIX shell, no git, no python, and no
-Chromium or Chrome for the two LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
+Chromium or Chrome for the LIVE browser tests (`NO-BROWSER`) - is reported as `UNSUP`
 with its reason code and **blocks**. It is never a silent skip: a test that
 returns early on a missing prerequisite prints `ok` having asserted nothing, which is
-the same false green one layer up.
+the same false green one layer up. The live collect asked for with `FETCHPROOF_LIVE=1` is
+reported as `UNSUP` too (`NO-LIVE-KEY`): the runner removes the vendor keys - by the name as
+Windows reads it, in any letter case - and gives the run a scratch home (ADR-0123), so that test
+cannot run under it (ADR-0247).
 
-A full pass therefore needs a browser on PATH; the hosted CI images carry one, and a
-runner image that dropped it would block CI rather than pass without the two tests. For a
+A full pass therefore needs a Chromium or Chrome at its usual install path, or named in
+full by `FETCHPROOF_BROWSER` (`PATH` is not searched); the hosted CI images carry one, and a
+runner image that dropped it would block CI rather than pass without those tests. For a
 local run on a machine without one of them - most often Python, or Chromium - set
 `FETCHPROOF_ALLOW_UNSUP=1`: a run whose only blockers are unsupported tests then exits 0,
 still lists each one, and ends `NOT a full pass` rather than `all tests passed`. A failed

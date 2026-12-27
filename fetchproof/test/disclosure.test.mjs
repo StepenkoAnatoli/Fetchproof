@@ -92,6 +92,18 @@ test('the search is case-insensitive, because a name is not quoted back verbatim
   assert.equal(report.exposedSubject, true);
 });
 
+// The review from six points of view, 2026-12-24, F-121: the topic was looked for in the raw JSON, where a double quote has a
+// backslash before it, so one holding a quote was never found though it stood in the run's name, exit 0.
+test('a topic holding a quote, a backslash or a letter JSON escapes is found where a response carries it', async () => {
+  for (const topic of ['the "falcon" merger plan', 'share\\plans', 'une r\u00e9union']) {
+    const named = JSON.stringify({ id: 1, display_title: `collect ${topic}` }).replace('\u00e9', '\\u00e9');
+    for (const [key, body] of [['/actions/runs/1', named], ['/actions/runs/1/jobs', `{"jobs":[{"id":9,"steps":[${named}]}]}`]]) {
+      const report = await probeRun({ repository: 'o/r', runId: 1, needle: topic.toUpperCase(), fetch: stub({ ...OPEN, [key]: { status: 200, body } }) });
+      assert.deepEqual([report.exposedSubject, exitCode(report)], [true, 2], `${topic} in ${key}`);
+    }
+  }
+});
+
 test('without a topic the report says the subject was NOT CHECKED, never that it is safe', () => {
   // The failure this whole module exists to prevent: an unchecked thing reported as a
   // clean thing. `needleChecked` is what stops "false" from reading as "no".
@@ -161,6 +173,11 @@ test('every probe answered and nothing readable beyond the shape: conclusive, ex
   assert.deepEqual(report.unmeasured, []);
   assert.equal(exitCode(report), 0);
   assert.match(render(report), /Only the SHAPE/);
+  // A clean report said that only the shape is public, and nothing of the reader who is signed in, who can read the topic in the
+  // job log (the phase-2 review of the docs, round 3, 2026-12-23, finding 23's class; ADR-0035, amended 2026-09-22).
+  assert.match(render(report), /signed in to GitHub can also read the job log/);
+  // The run's page names more, and this probe does not read it (the review from six points of view, 2026-12-24, F-123).
+  assert.match(render(report), /names the host of each page collected/);
 });
 
 test('the rendering names the control it is arguing for', async () => {
@@ -250,13 +267,30 @@ test('a run probe refused with 403 or 429 is NOT MEASURED, exit 3, and blames no
     const limited = async () => ({ status, text: async () => '{"message":"API rate limit exceeded"}' });
     const report = await probeRun({ repository: 'o/r', runId: 1, fetch: limited });
     assert.equal(report.conclusive, false, `${status} was taken as an answer`);
-    assert.deepEqual(report.rateLimited, ['run']);
+    assert.deepEqual(report.rateLimited, ['run', 'jobs', 'timing', 'artifacts', 'secrets']);
     assert.equal(exitCode(report), 3);
     const text = render(report);
-    assert.match(text, new RegExp(`NOT MEASURED: the run metadata was refused with ${status}`), text);
+    assert.match(text, new RegExp(`NOT MEASURED: run metadata ${status}, `), text);
     assert.match(text, /rate limit/, text);
     assert.doesNotMatch(text, /private to a stranger|not even its shape|SHAPE of the run is public/, text);
   }
+});
+
+// The review from six points of view, 2026-12-24, F-121: asked of the run's metadata alone, a limit reached after it refused the
+// listings, left the log and the download untried, and the report said that only the shape is public, exit 0.
+test('a rate limit reached at any later probe is NOT MEASURED too, and a refusal that names no limit is still an answer', async () => {
+  const over = { status: 403, body: '{"message":"API rate limit exceeded for 192.0.2.1."}' };
+  for (const key of ['/actions/runs/1/jobs', '/actions/runs/1/artifacts', '/actions/runs/1/timing', '/actions/secrets', '/actions/artifacts/5/zip', '/actions/jobs/9/logs']) {
+    const report = await probeRun({ repository: 'o/r', runId: 1, fetch: stub({ ...OPEN, [key]: over }) });
+    assert.deepEqual([report.rateLimited.length, report.conclusive, exitCode(report)], [1, false, 3], key);
+    assert.match(render(report), /NOT MEASURED: .* 403 is what GitHub's anonymous rate limit/, key);
+  }
+  // A listing refused with 403 and no word of a limit: the probes behind it were not made, so nothing is concluded either.
+  const unread = await probeRun({ repository: 'o/r', runId: 1, fetch: stub({ ...OPEN, '/actions/runs/1/jobs': { status: 403, body: '{}' } }) });
+  assert.deepEqual([unread.rateLimited, exitCode(unread)], [['jobs'], 3]);
+  // An exposure measured before the limit stands.
+  const exposed = await probeRun({ repository: 'o/r', runId: 1, fetch: stub({ ...OPEN, '/actions/artifacts/5/zip': { status: 200, body: 'PK' }, '/actions/jobs/9/logs': over }) });
+  assert.equal(exitCode(exposed), 1);
 });
 
 test('a run probe refused with another status names it, and blames no 404', async () => {

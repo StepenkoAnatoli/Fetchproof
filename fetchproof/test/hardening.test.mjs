@@ -2,11 +2,13 @@
 // each pinned here so it cannot return. One test per finding, named by its F-number, and
 // each one FAILS against the behaviour the review described.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import os from 'node:os';
-import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, KIT_ROOT, requireSymlink } from './harness.mjs';
+import { test, describe, assert, makePassingProject, makeProject, corrupt, tempDir, fs, path, appendLine, KIT_ROOT, requireSymlink, requireCapability } from './harness.mjs';
 import { PATHS, HEADERS, resolve, readText, writeText, writeJson, tolerateClosedStdout, canonicalJson, sha256, tempBase, tempFreeSpace } from '../lib/core.mjs';
+// Read off the namespace, so a missing helper fails its own test, not the file.
+import * as core from '../lib/core.mjs';
 import { readCorpus, appendRow, upsertRow, alignToHeader } from '../lib/corpus.mjs';
 import { writeAudit, zipAudit, readManifest, readManifestState, fingerprintOf } from '../lib/audit.mjs';
 import { renderBrief } from '../lib/brief.mjs';
@@ -62,6 +64,39 @@ test('a research run refuses before its first fetch when the chain is broken', (
   assert.throws(() => runResearch(dir, { adapter, dryRun: true }), (err) => err.code === 'LEDGER_CHAIN_BROKEN');
 });
 
+// The sweep of the phase-2 review of the CLI output (2026-11-10), F1's class: CLI_INCOMPATIBLE quotes what the Firecrawl
+// CLI printed for --version, whole, and research and decompose print the refusal through `printableLines`, which keeps
+// each line feed as a line end, so a CLI that printed more than its version wrote lines of its own under it. The version
+// is one line of the refusal now (ADR-0218, amended). A stub CLI is first on PATH for the one synchronous call.
+test('an unsupported CLI refusal quotes what the CLI printed for its version as one line', () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const forged = 'PASS  0 blocking, 0 warning(s), 14 passing';
+  const bin = tempDir('fp-cli-version-');
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, 'firecrawl.cmd'), ['@echo off', 'echo 2.0.0', `echo ${forged}`, ''].join(`${C(13)}${LF}`));
+  } else {
+    fs.writeFileSync(path.join(bin, 'firecrawl'), ['#!/bin/sh', 'echo 2.0.0', `echo '${forged}'`, ''].join(LF), { mode: 0o755 });
+  }
+  const dir = makePassingProject();
+  const saved = process.env.PATH;
+  let error = null;
+  try {
+    process.env.PATH = `${bin}${path.delimiter}${saved ?? ''}`;
+    runResearch(dir, { adapter: { ...stub(), name: 'firecrawl-cli' }, dryRun: true });
+  } catch (err) {
+    error = err;
+  } finally {
+    process.env.PATH = saved;
+  }
+  assert.equal(error?.code, 'CLI_INCOMPATIBLE', error?.stack ?? 'no refusal');
+  const lines = error.message.split(LF);
+  assert.equal(lines.length, 2, error.message);
+  assert.ok(!lines.some((line) => line.trimStart().startsWith(forged)), error.message);
+  assert.ok(lines[0].startsWith('Firecrawl CLI 2.0.0') && lines[0].includes(`${B}x0a${forged} is major 2;`), error.message);
+});
+
 // ADR-0204 (review of #441, finding 1): a row a collection would record where no reader reads it -
 // its evidence table below a comment never closed - is refused before anything is spent, as the
 // broken chain is above. The writer refuses too, but after the fetch, and the capture it left with
@@ -103,7 +138,8 @@ test('F16: an unreadable config with nothing to hold refuses metered collection'
   assert.equal(machineRole(env), 'unknown');
   const policy = collectionPolicy(env);
   assert.equal(policy.mayCollect, false, 'collector is the role that may spend credits - it is not a fallback');
-  assert.match(policy.remedy, /--role/);
+  // The file's repair, and no command that declares the role (Fable's review, 2026-12-24, F-30; ADR-0303).
+  assert.match(policy.remedy, /^repair .*config\.json - its "role", collector or builder, is the operator's declaration/);
 });
 
 test('F16: a misspelled role is unknown, not a silent default', () => {
@@ -404,6 +440,24 @@ test('F26: several credential shapes are recognised, and the coverage is stated'
   assert.match(scan.coverage, /credential patterns over \d+ text file/);
 });
 
+// The phase-2 review of the docs, round 2 (2026-12-23), finding 1: the docs ask for a fine-grained GitHub token, and no
+// pattern of the scan knew its prefix, so one pasted into a project file was "no match" to doctor and to the package
+// validator, which reads the same list. dispatch.mjs's redactor knew it. What the pages print in its place is no hit.
+test('F26: a fine-grained GitHub token, the form the docs ask for, is a hit; a reference to one is not', async () => {
+  const { redact } = await import('../lib/dispatch.mjs');
+  const dir = makeProject();
+  const file = resolve(dir, '.mcp.json');
+  const config = (value) => `${JSON.stringify({ mcpServers: { fetchproof: { command: 'node', env: { FETCHPROOF_GITHUB_TOKEN: value } } } }, null, 2)}\n`;
+  const token = fixtureKey(`github${'_pat_'}`, `${'A1b2C3d4E5'.repeat(2)}_${'f6G7h8I9j0'.repeat(5)}`);
+  writeText(file, config(token));
+  assert.deepEqual(scanForSecrets(dir).hits.map((h) => [h.at, h.pattern]), [['.mcp.json:6 matches', 'github-fine-grained-token']]);
+  assert.ok(!redact(`the server echoed ${token}`).includes('A1b2C3d4E5'), 'the redactor and the scan know the same forms');
+  for (const said of ['${FETCHPROOF_GITHUB_TOKEN}', `github${'_pat_'}...your token...`]) {
+    writeText(file, config(said));
+    assert.deepEqual(scanForSecrets(dir).hits, [], said);
+  }
+});
+
 // Found 2026-10-04 by CI on the second gap audit's corpora: the scan skipped `research/raw`
 // at the ROOT only (`SECRET_SKIP_DIRS` matched the relative path `research/raw`), so a
 // nested decision project's captures were scanned - and a Google page's source sibling
@@ -642,9 +696,9 @@ test('timeline errors with CR/LF or pipes stay inside one readable table row', (
   const rows = lines.filter((line) => line.includes('fetch failed'));
   assert.equal(rows.length, 3);
   assert.deepEqual(rows, [
-    '| 2026-10-13 01:02 UTC | fetch failed | https://x.invalid/page - Error: failed |',
-    '| 2026-10-13 01:02 UTC | fetch failed | https://x.invalid/page - Error: retry \\| later |',
-    '| 2026-10-13 01:02 UTC | fetch failed | https://x.invalid/page - Error: second third |',
+    '| 2026-10-13 01:02 UTC | fetch failed | `https://x.invalid/page - Error: failed` |',
+    '| 2026-10-13 01:02 UTC | fetch failed | `https://x.invalid/page - Error: retry \\| later` |',
+    '| 2026-10-13 01:02 UTC | fetch failed | `https://x.invalid/page - Error: second third` |',
   ]);
 });
 
@@ -693,6 +747,31 @@ test('writeText keeps the replaced file\'s mode, and writes through a symlink to
   writeText(link, 'new\n');
   assert.ok(fs.lstatSync(link).isSymbolicLink(), 'the symlink was replaced by a file');
   assert.equal(fs.readFileSync(real, 'utf8'), 'new\n', 'the write did not reach the link target');
+});
+
+// Fable's review (2026-12-24), F-83: on Linux and macOS the rename asked the folder alone, so a file its owner had made read-only
+// was written over; Windows refused it. It is refused everywhere, by its name, as a plain write is. And the new text is on the
+// disk before it takes the name, so that a power cut leaves the old text or the new, not an empty file (ADR-0079, amended).
+test('writeText refuses a file this user may not write, by its name, and syncs what it renames into place', () => {
+  const dir = tempDir('fp-read-only-');
+  const target = path.join(dir, 'EVIDENCE.md');
+  fs.writeFileSync(target, 'the review\n');
+  fs.chmodSync(target, 0o444);
+  try {
+    let writable = true;
+    try { fs.closeSync(fs.openSync(target, 'r+')); } catch { writable = false; }
+    requireCapability(!writable, 'READ-ONLY-WRITTEN', 'this account writes a read-only file (root on POSIX), so a file it may not write cannot be made');
+    let refusal = null;
+    try { writeText(target, 'NEW\n'); } catch (err) { refusal = err; }
+    assert.ok(['EACCES', 'EPERM'].includes(refusal?.code), refusal?.message ?? 'the read-only file was written over');
+    assert.equal(refusal.target, target);
+    assert.deepEqual([fs.readFileSync(target, 'utf8'), fs.readdirSync(dir)], ['the review\n', ['EVIDENCE.md']]);
+  } finally { fs.chmodSync(target, 0o644); }
+  const real = fs.writeFileSync;
+  const synced = [];
+  fs.writeFileSync = (file, data, options) => { synced.push(options?.flush); real(file, data, options); };
+  try { writeText(target, 'NEW\n'); writeText(path.join(dir, 'new.md'), 'NEW\n'); } finally { fs.writeFileSync = real; }
+  assert.deepEqual([synced, fs.readFileSync(target, 'utf8')], [[true, true], 'NEW\n']);
 });
 
 // Found 2026-09-28 (break-test): ADR-0079's rule - a rewrite replaces the file whole or
@@ -994,50 +1073,171 @@ const BUILTINS_NEEDING_AN_IMPORT = Object.freeze([
   'trace_events', 'tty', 'url', 'util', 'v8', 'vm', 'wasi', 'worker_threads', 'zlib',
 ]);
 
+const BACKSLASH = String.fromCharCode(92);
+
+/** The words after which an operand is due, so that a `/` there opens a regular expression. */
+const OPERAND_AFTER = new Set(['await', 'case', 'delete', 'do', 'else', 'in', 'instanceof', 'new', 'of', 'return', 'throw', 'typeof', 'void', 'yield']);
+
 /**
- * Comments removed, and with `dropStrings` the string and template literals too, keeping
- * `${...}` substitutions. Both halves are load-bearing:
+ * Comments removed, and with `dropStrings` the string, template and regular-expression
+ * literals too, keeping the code of each `${...}` substitution. Both halves are load-bearing:
  *
  *   - prose swallows imports. `import of \`release-validator.mjs\`` in a header comment
  *     is the first `import` a raw scan meets, and its match runs to the next `from '...'`
  *     - past `import fs from 'node:fs'`, which is then recorded as never imported.
  *   - strings are not code. `https://nodejs.org/api/fs.html` inside a quoted URL is not a
  *     use of `fs`, and a page of HTML inside a template literal is not either.
+ *
+ * So the text is read as the language reads it, a token at a time: a quote, a backtick or a
+ * `//` opens something only where code stands; a template literal's text runs to its own
+ * backtick, past an escaped one, and each `${` in it is code again - with its own strings,
+ * braces, comments and templates - up to the `}` that closes it; and a `/` opens a regular
+ * expression where an operand is due (after an operator, a `(`, a brace or a word such as
+ * `return`) and divides after a name, a number, a literal, a `)` or a `]`.
+ *
+ * Until 2026-11-09 it went a character at a time, and had lost its place in 118 of the 192
+ * modules it read. A quote opened a string even in a template's text - in
+ * `the hook's reader ...: ${disagree.join('\n  ')}`, written between backticks, the
+ * apostrophe opened one and the quotes in the substitution paired with the wrong partners -
+ * and so did a quote in a regular expression; braces were not counted; a comment was one only
+ * outside every template; without `dropStrings` no quote was read at all, so a backtick or a
+ * `/*` inside a string opened a template or a comment; and a template's text was kept as
+ * code. From such a place on, a comment could read as code (the false finding that showed it:
+ * hook.test.mjs, for comments naming `os.homedir()`), and code as text the scan never looked
+ * at - about 11,000 lines of the kit's code.
+ *
+ * Where the text cannot be read whole - a string that does not close on its line, a comment,
+ * a template, a substitution or a brace that does not close, a `}` that closes nothing - each
+ * place is pushed onto `unread` as `line N: what`, so a reader that lost its place says so
+ * instead of reading on.
  */
-function withoutCommentsAndStrings(src, dropStrings) {
+function withoutCommentsAndStrings(src, dropStrings, unread = []) {
   let out = '';
-  const stack = [];                       // 'template' / 'expr', for nested `${ }`
-  for (let i = 0; i < src.length; i += 1) {
+  const open = [];                        // [kind, index]: a brace, a substitution, a template literal's text
+  let operand = true;                     // a `/` here opens a regular expression
+  let i = 0;
+  const keep = (text) => { out += dropStrings ? blank(text) : text; };
+  const lost = (at, what) => unread.push(`line ${src.slice(0, at).split('\n').length}: ${what}`);
+  if (src.startsWith('#!')) { i = lineEnd(src, 0); out += blank(src.slice(0, i)); }
+  while (i < src.length) {
     const c = src[i];
-    if (!stack.length && c === '/' && src[i + 1] === '/') {
-      while (i < src.length && src[i] !== '\n') i += 1;
+    if (open.length && open[open.length - 1][0] === 'template literal') {
+      let j = i;
+      while (j < src.length && src[j] !== '`' && !(src[j] === '$' && src[j + 1] === '{')) j += src[j] === BACKSLASH ? 2 : 1;
+      keep(src.slice(i, j));
+      if (j >= src.length) break;
+      if (src[j] === '`') { out += dropStrings ? ' ' : '`'; open.pop(); operand = false; i = j + 1; continue; }
+      out += dropStrings ? ' ' : src.slice(j, j + 2);
+      open.push(['substitution', j]);
+      operand = true;
+      i = j + 2;
       continue;
     }
-    if (!stack.length && c === '/' && src[i + 1] === '*') {
-      i += 2;
-      while (i < src.length && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+    if (isSpace(c)) {
+      let j = i + 1;
+      while (j < src.length && isSpace(src[j])) j += 1;
+      out += src.slice(i, j);
+      i = j;
+      continue;
+    }
+    if (isWordChar(c)) {
+      let j = i + 1;
+      while (j < src.length && isWordChar(src[j])) j += 1;
+      const word = src.slice(i, j);
+      operand = OPERAND_AFTER.has(word) && !afterDot(src, i);
+      out += word;
+      i = j;
+      continue;
+    }
+    if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+      const line = src[i + 1] === '/';
+      const close = line ? lineEnd(src, i) : src.indexOf('*/', i + 2);
+      if (close < 0) lost(i, 'a comment that does not close');
+      const end = close < 0 ? src.length : line ? close : close + 2;
+      out += blank(src.slice(i, end));
+      i = end;
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      let j = i + 1;
+      while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] !== BACKSLASH ? 1 : src.startsWith('\r\n', j + 1) ? 3 : 2;
+      if (src[j] !== c) lost(i, 'a string that does not close on its line');
+      const end = src[j] === c ? j + 1 : j;
+      keep(src.slice(i, end));
+      operand = false;
+      i = end;
+      continue;
+    }
+    if (c === '`') { out += dropStrings ? ' ' : c; open.push(['template literal', i]); i += 1; continue; }
+    if (c === '/' && operand) {
+      const end = regexEnd(src, i);
+      if (end > 0) { keep(src.slice(i, end)); operand = false; i = end; continue; }
+    }
+    if (c === '{') { out += c; open.push(['brace', i]); operand = true; i += 1; continue; }
+    if (c === '}') {
+      const [kind] = open.pop() ?? ['nothing'];
+      if (kind === 'substitution') { out += dropStrings ? ' ' : c; i += 1; continue; }
+      if (kind === 'nothing') lost(i, 'a } that closes nothing');
+      out += c;
+      operand = true;
       i += 1;
       continue;
     }
-    if (dropStrings && (c === "'" || c === '"')) {
-      const quote = c;
-      i += 1;
-      while (i < src.length && src[i] !== quote) { if (src[i] === '\\') i += 1; i += 1; }
-      out += ' ';
-      continue;
-    }
-    if (c === '`') {
-      out += ' ';
-      if (stack.length && stack[stack.length - 1] === 'template') stack.pop();
-      else stack.push('template');
-      continue;
-    }
-    if (c === '$' && src[i + 1] === '{' && stack.length) { out += ' '; i += 1; stack.push('expr'); continue; }
-    if (c === '}' && stack.length && stack[stack.length - 1] === 'expr') { out += ' '; stack.pop(); continue; }
-    if (c === '}' && stack.length && stack[stack.length - 1] === 'template') { out += ' '; stack.pop(); continue; }
+    if ((c === '+' || c === '-') && src[i + 1] === c) { out += c + c; operand = false; i += 2; continue; }
     out += c;
+    operand = c !== ')' && c !== ']';
+    i += 1;
   }
+  for (const [kind, at] of open) lost(at, `a ${kind} that does not close`);
   return out;
+}
+
+/** A space for what is dropped, and the line breaks it held, so the lines keep their numbers. */
+function blank(text) {
+  return text.includes('\n') ? ' ' + text.replace(/[^\n]/g, '') : ' ';
+}
+
+function lineEnd(src, from) {
+  const end = src.indexOf('\n', from);
+  return end < 0 ? src.length : end;
+}
+
+function isSpace(c) {
+  const n = c.charCodeAt(0);
+  return n === 32 || (n >= 9 && n <= 13) || (n > 127 && /\s/.test(c));
+}
+
+function isWordChar(c) {
+  const n = c.charCodeAt(0);
+  return (n >= 97 && n <= 122) || (n >= 65 && n <= 90) || (n >= 48 && n <= 57) || n === 95 || n === 36
+    || (n > 127 && !/\s/.test(c));
+}
+
+/** Whether the word at `at` is a property name: a `.` before it, and not a spread's `...`. */
+function afterDot(src, at) {
+  let before = at - 1;
+  while (before >= 0 && isSpace(src[before])) before -= 1;
+  return src[before] === '.' && src[before - 1] !== '.';
+}
+
+/** Where the regular expression opening at `start` ends, past its flags; -1 when none closes on its line. */
+function regexEnd(src, start) {
+  let inClass = false;
+  for (let j = start + 1; j < src.length && src[j] !== '\n'; j += 1) {
+    if (src[j] === BACKSLASH) {
+      if (src[j + 1] === '\n') return -1;
+      j += 1;
+    } else if (inClass) {
+      inClass = src[j] !== ']';
+    } else if (src[j] === '[') {
+      inClass = true;
+    } else if (src[j] === '/') {
+      let end = j + 1;
+      while (end < src.length && isWordChar(src[end])) end += 1;
+      return end;
+    }
+  }
+  return -1;
 }
 
 /** Every name an `import`/`export ... from`/`require()` clause binds. */
@@ -1066,7 +1266,7 @@ function boundBy(src, into) {
 /** Every name the file binds, by import or by declaration. A local shadows a builtin. */
 function namesInScope(src) {
   const names = new Set();
-  for (const m of src.matchAll(/\bimport\s+([\s\S]*?)\s+from\s*['"][^'"]+['"]/g)) boundBy(m[1], names);
+  for (const m of src.matchAll(/\bimport\s+([^'"]*?)\s+from\s*['"][^'"]+['"]/g)) boundBy(m[1], names);
   for (const m of src.matchAll(/\bexport\s+\{([^}]*)\}\s+from\s*['"][^'"]+['"]/g)) boundBy(`{${m[1]}}`, names);
   for (const m of src.matchAll(/\b(?:const|let|var)\s+(\{[\s\S]*?\}|[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"][^'"]+['"]\s*\)/g)) boundBy(m[1], names);
   const add = (raw) => {
@@ -1084,6 +1284,18 @@ function namesInScope(src) {
   for (const m of src.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
   for (const m of src.matchAll(/\bfor\s*\(\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g)) names.add(m[1]);
   return names;
+}
+
+/**
+ * The builtins a module's text names as `name.` and never binds, sorted: the scan below, for
+ * one module. The places its reader could not read whole are pushed onto `unread`.
+ */
+function undeclaredBuiltins(raw, unread = []) {
+  const scope = namesInScope(withoutCommentsAndStrings(raw, false));
+  const code = withoutCommentsAndStrings(raw, true, unread);
+  const used = new Set();
+  for (const m of code.matchAll(/(?<![.\w$])([a-z_][a-z0-9_]*)\s*\./g)) used.add(m[1]);
+  return [...used].filter((name) => BUILTINS_NEEDING_AN_IMPORT.includes(name) && !scope.has(name)).sort();
 }
 
 /** Every .mjs under `dir`, recursively, skipping nothing the kit does not ship. */
@@ -1116,21 +1328,127 @@ test('no module names a Node builtin it never imported', () => {
   ];
   assert.ok(files.length > 100, `only ${files.length} modules found - the walk is not reaching the kit`);
   const undeclared = [];
+  const unread = [];
   for (const file of files) {
-    const raw = readText(file);
-    const scope = namesInScope(withoutCommentsAndStrings(raw, false));
-    const code = withoutCommentsAndStrings(raw, true);
-    const used = new Set();
-    for (const m of code.matchAll(/(?<![.\w$])([a-z_][a-z0-9_]*)\s*\./g)) used.add(m[1]);
-    for (const name of used) {
-      if (BUILTINS_NEEDING_AN_IMPORT.includes(name) && !scope.has(name)) {
-        undeclared.push(`${path.relative(path.resolve(KIT_ROOT, '..'), file)} uses '${name}.' and never imports node:${name}`);
-      }
+    const where = path.relative(path.resolve(KIT_ROOT, '..'), file);
+    const lost = [];
+    for (const name of undeclaredBuiltins(readText(file), lost)) {
+      undeclared.push(`${where} uses '${name}.' and never imports node:${name}`);
     }
+    for (const place of lost) unread.push(`${where}, ${place}`);
   }
+  assert.deepEqual(unread, [],
+    'the scan lost its place in these modules, so past each place it cannot tell their code from '
+    + 'their text:\n  ' + unread.join('\n  '));
   assert.deepEqual(undeclared, [],
     'these modules reference a builtin they never import, so the line throws ReferenceError '
-    + 'the first time it runs:\\n  ' + undeclared.join('\\n  '));
+    + 'the first time it runs:\n  ' + undeclared.join('\n  '));
+});
+
+// Found 2026-11-09, landing the commit hook's home fix: the test above failed, saying
+// hook.test.mjs "uses 'os.' and never imports node:os", where the file named `os.homedir()`
+// only in comments. Its reader had lost its place in a template literal holding `${...}` with
+// quotes inside and an apostrophe beside it, and from there a comment read as code - and code
+// can read as a string, which misses a real finding in silence. Each shape below is one way
+// that reader lost its place, or one a token-level reader could get wrong (a division read as
+// a regular expression), with what the scan must report for it, through the scan's own
+// `undeclaredBuiltins`; and a text that cannot be read whole is named, not read on.
+test('the builtin scan keeps its place through template literals, their substitutions, regular expressions and comments', () => {
+  const BS = String.fromCharCode(92);
+  // As hook.test.mjs writes it: an apostrophe in the text, quotes in the substitution.
+  const trigger = "`the hook's reader read another file than lib/machine.mjs:" + BS + "n  ${disagree.join('" + BS + "n  ')}`";
+  const shapes = [
+    ['a comment after that template literal is no code', [
+      "import fs from 'node:fs';",
+      'export function report(disagree) {',
+      "  fs.existsSync('x');",
+      '  return ' + trigger + ';',
+      '}',
+      "// Where node's os.homedir() reads USERPROFILE, the hook's own reader does not.",
+    ], []],
+    ['code after that template literal is code', [
+      "import fs from 'node:fs';",
+      'export function report(disagree) {',
+      '  const said = ' + trigger + ';',
+      "  fs.writeFileSync(path.join(os.tmpdir(), 'report.txt'), said);",
+      "  return 'done';",
+      '}',
+    ], ['os', 'path']],
+    ['the text of a template literal is no code', [
+      'export const page = `see https://nodejs.org/api/os.html for os.homedir()`;',
+    ], []],
+    ['an escaped backtick does not close a template literal', [
+      'export const fence = `a ' + BS + '` b`;',
+      '// os.homedir() is not called here',
+    ], []],
+    ['the braces, strings and templates of a substitution stay inside it', [
+      "export const list = (items) => `<ul>${items.map((item) => { return `<li>${item}</li>`; }).join('')}</ul>`;",
+      '// os.homedir() is not called here',
+      "export const where = path.join('a', 'b');",
+    ], ['path']],
+    ['a comment inside a substitution is no code', [
+      'export const one = `${ /* os.homedir() */ 1 }`;',
+    ], []],
+    ['a regular expression holding a quote opens no string', [
+      "export const apostrophe = /'/;",
+      'export const home = os.homedir();',
+      "export const name = 'x';",
+    ], ['os']],
+    ['a regular expression after return holding a backtick opens no template literal', [
+      'export function ticked(text) {',
+      '  return /`/.test(text);',
+      '  // os.homedir() is not called here',
+      '}',
+    ], []],
+    ['a regular expression holding a slash and a star opens no comment', [
+      'export const glob = /[/*]/;',
+      'export const home = os.homedir();',
+      '/** the end */',
+    ], ['os']],
+    ['a string holding backticks opens no template literal, so an import quoted in a comment binds nothing', [
+      "export const fence = '```';",
+      "// import os from 'node:os' is the line this module lacks",
+      'export const home = os.homedir();',
+    ], ['os']],
+    ['a string holding a slash and a star opens no comment, so a name declared after it is bound', [
+      "export const pattern = 'research/raw/*.md';",
+      "const path = { join: (...parts) => parts.join('/') };",
+      "export const where = path.join('a', 'b');",
+      '/** the end */',
+    ], []],
+    ['an import that binds nothing leaves the next one its names', [
+      "import './first.mjs';",
+      "import fs from 'node:fs';",
+      "export const there = fs.existsSync(os.homedir());",
+    ], ['os']],
+    ['a slash after a name, a ) or a ] divides', [
+      'const total = 8, totals = [8];',
+      'export const a = total / os.cpus().length / 2;',
+      'export const b = (8) / path.sep.length / 2;',
+      'export const c = totals[0] / fs.constants.F_OK / 2;',
+    ], ['fs', 'os', 'path']],
+  ];
+  const misread = [];
+  for (const [shape, lines, expected] of shapes) {
+    const unread = [];
+    const found = undeclaredBuiltins(lines.join('\n') + '\n', unread);
+    if (found.join() !== expected.join()) misread.push(`${shape}: reported [${found.join(', ')}], not [${expected.join(', ')}]`);
+    if (unread.length) misread.push(`${shape}: not read whole (${unread.join('; ')})`);
+  }
+  const broken = [
+    ['const a = `never closed;\n', ['line 1: a template literal that does not close']],
+    ['const e = `${f(1)\n', ['line 1: a template literal that does not close', 'line 1: a substitution that does not close']],
+    ["const b = 'no end;\nconst c = 1;\n", ['line 1: a string that does not close on its line']],
+    ['function f() {\n  return 1;\n', ['line 1: a brace that does not close']],
+    ['const d = 1;\n}\n', ['line 2: a } that closes nothing']],
+    ['const g = 1;\n/* never closed\n', ['line 2: a comment that does not close']],
+  ];
+  for (const [text, expected] of broken) {
+    const unread = [];
+    withoutCommentsAndStrings(text, true, unread);
+    if (unread.join() !== expected.join()) misread.push(`${JSON.stringify(text)}: unread [${unread.join(', ')}], not [${expected.join(', ')}]`);
+  }
+  assert.deepEqual(misread, [], 'the scan misread these shapes:\n  ' + misread.join('\n  '));
 });
 
 // Found 2026-09-29 (break-test): `FETCHPROOF_HOME` naming a regular FILE - a leftover
@@ -1219,8 +1537,10 @@ test('one unreadable folder does not end the secret scan: files after it are sti
 const WRITERS = ['writeText', 'writeBytes', 'writeJson', 'appendLine', 'appendFetch', 'writeArtifact', 'writeAudit',
   'renderBrief', 'renderTimeline', 'repairLedgerTail', 'installCommitGate', 'installEditGate', 'uninstall', 'saveConfig',
   'deploy', 'scaffoldProject', 'registerPrior', 'runResearch', 'decompose', 'fetchCorpus'];
+// artifact.mjs was listed here, its create catching every packaging error with its message; that message named a
+// refused write by the scratch file writeBytes had already removed, and it names one through writeFailure now (the
+// phase-2 review of the tests and harness, round 2, 2026-11-13, finding 7), so the rule holds for it as it stands.
 const OWN_HANDLER = {
-  'artifact.mjs': 'create catches every packaging error, writeArtifact included, and exits BLOCKED (3) with its message',
   'collect-remote.mjs': 'every step, the download included, is caught and reported by die() with a named exit code',
 };
 test('every command that writes names a refused write through writeFailure, or says why it need not', () => {
@@ -1257,7 +1577,18 @@ test('projectFile answers every step of the read rule, and names the one that fa
   assert.equal(projectFile(root, 'research/raw/none.md').problem, 'missing');
   assert.equal(projectFile(root, 'research/raw/dir.md').problem, 'not-file');
   assert.equal(projectFile(root, '').problem, 'outside', 'the root itself is not a file inside it');
-  try { fs.symlinkSync(outside, resolve(root, 'research/raw/link.md')); } catch { return; }   // the link case needs symlink rights
+});
+
+// The link case returned where the host refused the link, and the test printed ok without asking it:
+// the class of independent audit 2026-11-04, FP-040 (C-3), found fixing it. A test of its own now, which
+// requireSymlink reports as UNSUP on such a host.
+test('projectFile answers outside for a link under the project that leads out', async () => {
+  const { projectFile } = await import('../lib/core.mjs');
+  const root = makeProject();
+  const outside = path.join(tempDir('fp-pf-outside-'), 'o.md');
+  writeText(outside, 'o\n');
+  fs.mkdirSync(resolve(root, 'research/raw'), { recursive: true });
+  requireSymlink(outside, resolve(root, 'research/raw/link.md'), 'a recorded path that is a link out of the project');
   assert.equal(projectFile(root, 'research/raw/link.md').problem, 'outside', 'a link that leads out');
 });
 
@@ -1297,4 +1628,283 @@ test('the atomic rename retries a file Windows holds for a moment, and nothing e
   const body = src.slice(src.indexOf('export function writeBytes'), src.indexOf('export function writeBytes') + 3000);
   assert.match(body, /renameRetrying\(scratch, target\)/, 'writeBytes does not rename through the retry');
   assert.equal(typeof writeBytes, 'function');
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F1: the ledger's append was one fs.appendFileSync, and a program
+// reading the ledger without sharing its writes - a sync client - refused it once a page was paid for, leaving the page
+// unrecorded. `appendLine` tries an append so refused again as a held rename is, and waits out a sharing violation past that
+// for as long as its caller gives it - only while nothing of the line is on disk: a part of it there is a torn line, which
+// another append would weld a whole one onto (ADR-0252, amended 2026-11-13). A permission and a read-only file do not pass
+// by waiting, and off Windows the refusal stands at once, as a held rename's does.
+test('a held append is tried again as a held rename is, a sharing violation waited out for as long as it is given, never after a part of the line was written', async () => {
+  const core = await import('../lib/core.mjs');
+  const file = path.join(tempDir('fp-append-held-'), 'ledger.jsonl');
+  const held = (times, code = 'EBUSY') => {
+    let calls = 0;
+    const append = (p, text, encoding) => {
+      calls += 1;
+      if (calls <= times) throw Object.assign(new Error(`${code}: held`), { code });
+      fs.appendFileSync(p, text, encoding);
+    };
+    return { append, calls: () => calls };
+  };
+  const total = (waits) => waits.reduce((sum, ms) => sum + ms, 0);
+  // Held for the five tries a reader makes: appended.
+  let waits = [];
+  let hold = held(5);
+  core.appendLine(file, 'one', { retry: true, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' });
+  assert.deepEqual(waits, [20, 40, 80, 160, 320]);
+  // Held for eight: refused after the five when no wait is given...
+  hold = held(8);
+  assert.throws(() => core.appendLine(file, 'two', { retry: true, append: hold.append, sleep: () => {}, platform: 'win32' }), /EBUSY/);
+  assert.equal(hold.calls(), 6);
+  // ...and appended when one is, waited out half a second at a time.
+  waits = [];
+  hold = held(8);
+  core.appendLine(file, 'three', { retry: true, waitMs: 120_000, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' });
+  assert.deepEqual(waits, [20, 40, 80, 160, 320, 500, 500, 500]);
+  // A hold that outlasts the wait stands, the waits within it.
+  waits = [];
+  hold = held(Infinity);
+  assert.throws(() => core.appendLine(file, 'four', { retry: true, waitMs: 2000, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' }), /EBUSY/);
+  assert.ok(total(waits) > 1000 && total(waits) <= 2000, `waited ${total(waits)} ms of 2000`);
+  // A permission or a read-only file is not waited out: it stands after the five tries.
+  for (const code of ['EPERM', 'EACCES']) {
+    waits = [];
+    hold = held(Infinity, code);
+    assert.throws(() => core.appendLine(file, 'five', { retry: true, waitMs: 120_000, append: hold.append, sleep: (ms) => waits.push(ms), platform: 'win32' }), new RegExp(code));
+    assert.deepEqual(waits, [20, 40, 80, 160, 320], code);
+  }
+  // A part of the line on disk: not tried again, so no whole line is welded onto it.
+  let calls = 0;
+  const torn = (p, text, encoding) => {
+    calls += 1;
+    fs.appendFileSync(p, text.slice(0, 2), encoding);
+    throw Object.assign(new Error('EBUSY: held'), { code: 'EBUSY' });
+  };
+  assert.throws(() => core.appendLine(file, 'six', { retry: true, waitMs: 120_000, append: torn, sleep: () => {}, platform: 'win32' }), /EBUSY/);
+  assert.equal(calls, 1, 'an append that wrote a part of its line was tried again');
+  // Off Windows, or without `retry`, the refusal stands at once.
+  for (const options of [{ retry: true, waitMs: 120_000, platform: 'linux' }, { platform: 'win32' }]) {
+    hold = held(1);
+    assert.throws(() => core.appendLine(file, 'seven', { ...options, append: hold.append, sleep: () => {} }), /EBUSY/);
+    assert.equal(hold.calls(), 1, JSON.stringify(options));
+  }
+  assert.equal(fs.readFileSync(file, 'utf8'), 'one\nthree\nsi', 'what was appended');
+});
+
+// Round 6 of the phase-2 review of the locks (2026-11-13), F1: the capture just written was read back once for its hash, with
+// fs.readFileSync, and a scanner opening the new file stopped the run with the page paid for and unrecorded. `readFileState`
+// reads a file's bytes for a hash (`bytes`), and waits out a sharing violation past the first tries for as long as its
+// caller gives it (`waitMs`), as `appendLine` does; a permission is not waited out (ADR-0252, amended 2026-11-13).
+test('a held reading is waited out for as long as the caller gives, and a file is read as its bytes for a hash', async () => {
+  const { readFileState } = await import('../lib/core.mjs');
+  const file = path.join(tempDir('fp-read-held-'), 'capture.md');
+  fs.writeFileSync(file, Buffer.from([0x23, 0x20, 0x41, 0x0a, 0xe2, 0x80, 0x94, 0x0a]));
+  const real = fs.readFileSync;
+  let calls = 0;
+  const hold = (times, code = 'EBUSY') => {
+    calls = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (path.resolve(String(p)) === path.resolve(file)) {
+        calls += 1;
+        if (calls <= times) throw Object.assign(new Error(`${code}: held`), { code });
+      }
+      return real.call(this, p, ...rest);
+    };
+  };
+  try {
+    const waits = [];
+    hold(8);
+    const read = readFileState(file, { retry: true, bytes: true, waitMs: 120_000, sleep: (ms) => waits.push(ms), platform: 'win32' });
+    assert.ok(Buffer.isBuffer(read.bytes) && read.bytes.equals(real.call(fs, file)), JSON.stringify(read));
+    assert.deepEqual(waits, [20, 40, 80, 160, 320, 500, 500, 500]);
+    hold(8);
+    assert.equal(readFileState(file, { retry: true, sleep: () => {}, platform: 'win32' }).unreadable, 'cannot be read (EBUSY)', 'a reading given no wait waited');
+    assert.equal(calls, 6);
+    const denied = [];
+    hold(Infinity, 'EACCES');
+    assert.equal(readFileState(file, { retry: true, waitMs: 120_000, sleep: (ms) => denied.push(ms), platform: 'win32' }).code, 'EACCES');
+    assert.deepEqual(denied, [20, 40, 80, 160, 320], 'a permission was waited out');
+  } finally { fs.readFileSync = real; }
+});
+
+// Round 5 of the phase-2 review of the locks (2026-11-13), its gap "no test proves the retry": every test of ADR-0252's
+// readers refused every reading of its file, so with the retry taken out they all stayed green - and ADR-0252 rejects
+// refusing without retrying, since a hold of a moment would then stop a run. A look or a reading refused with EPERM,
+// EBUSY or EACCES is tried again on Windows, as the rename above is, and refused FILE_UNREADABLE once the tries run out;
+// anywhere else, or with any other code, it is refused at once.
+test('a reading another program refuses for a moment is tried again on Windows, and refused at once elsewhere', async () => {
+  const { readTextOrAbsent, RENAME_RETRIES } = await import('../lib/core.mjs');
+  const file = path.join(tempDir('fp-read-retry-'), 'EVIDENCE.md');
+  writeText(file, '| ID |\n');
+  const real = { readFileSync: fs.readFileSync, statSync: fs.statSync };
+  const holding = (call, code, times) => {
+    const state = { refused: 0 };
+    fs[call] = function (p, ...rest) {
+      if (path.resolve(String(p)) === file && state.refused < times) {
+        state.refused += 1;
+        throw Object.assign(new Error(`${code}: resource busy or locked, ${call === 'statSync' ? 'stat' : 'open'} '${p}'`), { code });
+      }
+      return real[call].call(this, p, ...rest);
+    };
+    return state;
+  };
+  const read = (platform, slept) => {
+    try { return { text: readTextOrAbsent(file, null, { platform, sleep: (ms) => slept.push(ms) }) }; } catch (err) { return { err }; }
+  };
+  try {
+    for (const call of ['readFileSync', 'statSync']) {
+      for (const code of ['EPERM', 'EBUSY', 'EACCES']) {
+        // Held for two tries: the third reads it, after two short waits.
+        const slept = [];
+        const twice = holding(call, code, 2);
+        assert.deepEqual(read('win32', slept), { text: '| ID |\n' }, `${call} ${code}: a file held twice was not read on the third try`);
+        assert.equal(twice.refused, 2, `${call} ${code}`);
+        assert.deepEqual(slept, [20, 40], `${call} ${code}: the waits`);
+        // Held past every try: refused, naming the file and why.
+        const forGood = [];
+        const stuck = holding(call, code, Infinity);
+        const refused = read('win32', forGood);
+        assert.equal(refused.err?.code, 'FILE_UNREADABLE', `${call} ${code}: ${refused.err?.message ?? 'read'}`);
+        assert.ok(refused.err.message.includes(`EVIDENCE.md ${call === 'statSync' ? 'cannot be looked at' : 'cannot be read'} (${code})`), refused.err.message);
+        assert.equal(stuck.refused, RENAME_RETRIES + 1, `${call} ${code}: a file held for good was tried ${stuck.refused} times`);
+        assert.ok(forGood.every((ms) => ms > 0 && ms <= 1000), `the waits are short: ${forGood}`);
+        fs[call] = real[call];
+      }
+    }
+    // Anywhere else those codes are a refusal, and any other code is one on Windows too: refused at once, no wait.
+    for (const [platform, code] of [['linux', 'EBUSY'], ['darwin', 'EPERM'], ['win32', 'EIO']]) {
+      const slept = [];
+      const once = holding('readFileSync', code, 1);
+      assert.equal(read(platform, slept).err?.code, 'FILE_UNREADABLE', `${platform} ${code}`);
+      assert.deepEqual([once.refused, slept], [1, []], `${platform} ${code} was tried again: it is a refusal, not a moment's hold`);
+      fs.readFileSync = real.readFileSync;
+    }
+  } finally {
+    fs.readFileSync = real.readFileSync;
+    fs.statSync = real.statSync;
+  }
+});
+
+// The phase-2 review of the tests and harness, round 7, 2026-12-23, finding 5: where Windows refuses `fs.rmSync` a path
+// that holds a character its code page lacks, Node 24 before 24.22.0 words the error in that page and ends the process,
+// 3221226505, past every `catch` and with no message. So one program left standing in a scratch folder, under a Cyrillic
+// account name, ended a green suite as a failure and the commit gate with no verdict. The kit removes by `removeTree` and
+// `removeFile` (ADR-0297): what `rmSync` removed goes, no link is followed, and a refusal is an error a caller can catch.
+test('a tree is removed with its links and its read-only files, nothing a link leads to goes, and nothing there is no failure', () => {
+  const { removeTree, removeFile } = core;
+  assert.equal(typeof removeTree, 'function', 'core.mjs has no removal of its own');
+  const windows = process.platform === 'win32';
+  const away = tempDir('fp-remove-away-');
+  writeText(path.join(away, 'inner', 'keep.txt'), 'kept');
+  // A junction can spell its target by the volume's own name, and `lstat` calls that one a folder, not a link. A drive that
+  // has no such name - one `subst` makes - has no such junction either.
+  const volume = windows ? String(spawnSync('mountvol.exe', [path.parse(away).root, '/L'], { encoding: 'utf8', windowsHide: true }).stdout ?? '').trim() : '';
+  const targets = { folder: away, ...(volume.includes('Volume{') ? { byVolume: volume + away.slice(3) } : {}), nowhere: path.join(away, 'none') };
+  const plant = () => {
+    const dir = path.join(tempDir('fp-remove-'), 'tree');
+    fs.mkdirSync(path.join(dir, 'deep', 'er'), { recursive: true });
+    for (const [name, target] of Object.entries(targets)) fs.symlinkSync(target, path.join(dir, 'deep', name), 'junction');
+    fs.writeFileSync(path.join(dir, 'deep', 'er', 'read-only.txt'), 'x');
+    fs.chmodSync(path.join(dir, 'deep', 'er', 'read-only.txt'), 0o444);
+    return dir;
+  };
+  const tree = plant();
+  removeTree(tree);
+  assert.equal(fs.existsSync(tree), false, 'the tree is still there');
+  for (const [name, target] of Object.entries(targets)) {
+    const link = path.join(tempDir('fp-remove-link-'), name);
+    fs.symlinkSync(target, link, 'junction');
+    removeTree(link);
+    assert.deepEqual(fs.readdirSync(path.dirname(link)), [], `the link itself (${name}) is still there`);
+  }
+  if (windows) {
+    // Windows lists a folder that carries another program's mark as a link too: rmdir says that it holds something.
+    const marked = plant();
+    const list = fs.readdirSync;
+    fs.readdirSync = (at, options) => {
+      const entries = list(at, options);
+      return options?.withFileTypes ? entries.map((entry) => (String(entry.name) === 'deep' ? Object.assign(Object.create(entry), { isDirectory: () => false }) : entry)) : entries;
+    };
+    try { removeTree(marked); } finally { fs.readdirSync = list; }
+    assert.equal(fs.existsSync(marked), false, 'a folder listed as a link was left');
+  }
+  assert.equal(readText(path.join(away, 'inner', 'keep.txt')), 'kept', 'what a link led to was removed');
+  const lone = path.join(tempDir('fp-remove-file-'), 'a.txt');
+  for (const remove of [removeTree, removeFile]) {
+    writeText(lone, 'x');
+    remove(path.join(lone, 'below a file'));
+    remove(lone);
+    assert.equal(fs.existsSync(lone), false, `${remove.name} left the file`);
+    remove(lone);
+  }
+  assert.throws(() => removeFile(away), (err) => ['EPERM', 'EISDIR'].includes(err.code), 'removeFile took a folder');
+  // As `rmSync` takes them: an empty path is nothing there, not the folder the process works in, and no path is refused.
+  const work = path.join(tempDir('fp-remove-nowhere-'), 'work');
+  for (const file of ['keep.txt', 'undefined/keep.txt']) writeText(path.join(work, file), 'kept');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+const { removeTree } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'core.mjs')).href)});
+removeTree('');
+try { removeTree(undefined); } catch (err) { console.log(err.code); }`], { cwd: work, encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+  assert.equal(child.stdout.trim(), 'ERR_INVALID_ARG_TYPE', child.stderr);
+  assert.deepEqual(fs.readdirSync(work, { recursive: true }).map(String).sort(), ['keep.txt', 'undefined', path.join('undefined', 'keep.txt')], 'the folder the process works in was removed');
+});
+
+test('a refused entry is tried again as often as the caller allows, the rest of the tree goes, and the refusal is thrown with its code', () => {
+  const { removeTree } = core;
+  assert.equal(typeof removeTree, 'function', 'core.mjs has no removal of its own');
+  const unlink = fs.unlinkSync;
+  const refusing = (code, times, options = {}) => {
+    const dir = path.join(tempDir('fp-remove-held-'), 'tree');
+    for (const name of ['a.txt', 'held.txt', 'z.txt']) writeText(path.join(dir, 'sub', name), 'x');
+    const slept = [];
+    let met = 0;
+    let thrown = null;
+    fs.unlinkSync = (at) => {
+      if (String(at).endsWith('held.txt') && met < times) { met += 1; throw Object.assign(new Error(`${code}: held`), { code }); }
+      return unlink(at);
+    };
+    try { removeTree(dir, { ...options, sleep: (ms) => slept.push(ms) }); } catch (err) { thrown = err.code; } finally { fs.unlinkSync = unlink; }
+    return { thrown, slept, left: fs.existsSync(dir) ? fs.readdirSync(path.join(dir, 'sub')) : null };
+  };
+  assert.deepEqual(refusing('EBUSY', 2, { maxRetries: 3 }), { thrown: null, slept: [100, 200], left: null });
+  assert.deepEqual(refusing('EPERM', 2, { maxRetries: 3 }), { thrown: null, slept: [100, 200], left: null });
+  assert.deepEqual(refusing('EBUSY', Infinity, { maxRetries: 3 }), { thrown: 'EBUSY', slept: [100, 200, 300], left: ['held.txt'] });
+  assert.deepEqual(refusing('EBUSY', 1), { thrown: 'EBUSY', slept: [], left: ['held.txt'] }, 'tried again unasked');
+  assert.deepEqual(refusing('EACCES', 1, { maxRetries: 3 }), { thrown: 'EACCES', slept: [], left: ['held.txt'] }, 'a refusal of another kind was waited out');
+});
+
+test('a folder another program stands in is a refusal to catch, whatever it is named, and the process goes on', async () => {
+  const dir = path.join(tempDir('fp-remove-stood-in-'), String.fromCodePoint(0x418, 0x432, 0x430, 0x43d, 0x1f600));
+  writeText(path.join(dir, 'sub', 'b.txt'), 'x');
+  const standing = spawn(process.execPath, ['-e', "console.log('in'); setTimeout(() => {}, 50000)"], { cwd: path.join(dir, 'sub'), stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  try {
+    await new Promise((resolve) => { standing.stdout.once('data', resolve); });
+    const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
+const { removeTree } = await import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'core.mjs')).href)});
+let said = 'removed';
+try { removeTree(${JSON.stringify(dir)}); } catch (err) { said = err.code; }
+console.log(said);`], { encoding: 'utf8', windowsHide: true, timeout: 20_000 });
+    assert.equal(child.status, 0, `the process ended in the removal: ${child.stderr}`);
+    // Windows keeps a folder a program stands in, and EBUSY says so; elsewhere it goes from under the program.
+    assert.equal(child.stdout.trim(), process.platform === 'win32' ? 'EBUSY' : 'removed');
+    assert.equal(fs.existsSync(path.join(dir, 'sub', 'b.txt')), false, 'what could go did not');
+  } finally {
+    const ended = new Promise((resolve) => { standing.once('close', resolve); });
+    standing.kill();
+    await ended;
+  }
+});
+
+// It reads lib/, bin/, hooks/ and the harness, for the name and not only for a call of it: `removeRetrying` had it as the
+// default of a parameter, `rm = fs.rmSync`, and with that put back no test was red (round 8, 2026-12-24, finding 11).
+test('neither the kit nor the test harness removes anything by fs.rmSync', () => {
+  const files = [...['lib', 'bin', 'hooks'].flatMap((folder) => mjsUnder(path.join(KIT_ROOT, folder))), path.join(KIT_ROOT, 'test', 'harness.mjs')];
+  assert.ok(files.length > 60, `only ${files.length} modules found - this test is vacuous`);
+  const found = files.flatMap((file) => readText(file).split('\n')
+    .map((line, i) => [line.trim(), `${path.relative(KIT_ROOT, file)}:${i + 1}`])
+    .filter(([line]) => /\brmSync\b|\brm\s*\(/.test(line.replace(/(^|\s)\/\/.*$/, '')) && !line.startsWith('*') && !line.startsWith('/*'))
+    .map(([line, where]) => `${where}: ${line}`));
+  assert.deepEqual(found.filter((line) => !/: rm\(dir, \{ recursive: true, force: true \}\);$/.test(line)), [], 'core.mjs has removeTree and removeFile, whose refusal cannot end the process');
 });

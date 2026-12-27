@@ -1,7 +1,7 @@
 # ADR-0033 — The collector refuses rather than degrades, and inputs never reach a shell
 
 - **Date:** 2026-09-21
-- **Status:** accepted
+- **Status:** accepted; amended 2026-09-26, 2026-12-25 and 2026-12-27, below
 - **Area:** delivery, CI, credentials, input handling
 - **Implements:** ADR-0031 (Actions-first delivery) against ADR-0032 (the artifact contract)
 - **Depends on:** ADR-0020 (no data reaches a shell), ADR-0019, ADR-0010
@@ -69,6 +69,13 @@ anyone with write access, or any token carrying `actions: write`, can spend up t
 allowance unattended. That is a bounded, deliberate trade rather than an inherited default,
 and adding required reviewers later needs no change to the workflow.
 
+> **Dated note, 2026-12-23.** The vendor's account is that cap only while its automatic top-up is off.
+> With it on, Firecrawl charges the card at zero and requests go on: on a paid plan up to the monthly
+> limit set there, and with that limit blank without one (docs.firecrawl.dev/billing, read that day).
+> Nothing here bounds the number of runs either. So "up to a month's allowance" holds with top-up off;
+> with it on, the bound is that limit, or a spend limit on the key. And a reviewer, if one is added,
+> holds every run, an agent's too (the phase-2 review of the docs, round 3, findings 4 and 6).
+
 ### Correction, 2026-09-21 — the limit above was real but the conclusion was too weak
 
 The paragraph above is correct that GitHub tells a job nothing about where a resolved
@@ -84,6 +91,11 @@ asked and before a credit is spent.
 
 What remains genuinely undecidable is **repository versus organization**, and that
 distinction does not matter here: neither is behind the approval gate.
+
+> **Dated note, 2026-12-23.** There is no approval gate: the amendment above dropped the reviewer. What a
+> key at either scope stands outside of is the environment, and any workflow of the repository can read
+> it. The job, its steps and their messages spoke of an approval until this date, and the fix the marker
+> step prints told the owner to "add the required reviewers" (the same review, finding 6).
 
 This was found the way the rest of this file's defects were — by running it. The first
 real configuration put both keys in as *repository* secrets. Collection would have
@@ -136,6 +148,11 @@ a measurably worse corpus under the same artifact name, and the person who asked
 research would have no way to tell. A beginner asking for research should get the metered
 quality or a clear refusal.
 
+> **Dated note, 2026-12-24.** Of a missing credential this holds. Of an account that runs dry it has not held
+> since 2026-09-28 (ADR-0086): the workflow passes `--fallback`, so the rest of the pages come through a
+> browser or `http-keyless` and the rest of Firecrawl's searches through `http-keyless` (ADR-0129, ADR-0295);
+> the package's ledger names the transport of each page (the phase-2 review of the docs, round 5, finding 16).
+
 ### No dispatch input reaches a shell
 
 `${{ inputs.topic }}` inside a `run:` block is **textual substitution performed before the
@@ -163,6 +180,11 @@ belongs in a private repository on a plan that supports environments there — a
 converting a GitHub Free repository from public to private makes its protection rules and
 environment secrets **ignored** rather than refused, so that is a plan change and not a
 visibility toggle.
+
+> **Dated note, 2026-12-24.** Not on the run page: its HTML held no input when it was read without an
+> account. They are in the job log, which prints each step's `env:`, and on a public repository anybody
+> signed in to GitHub can read that (ADR-0035, amended 2026-09-22; the phase-2 review of the docs, round 4,
+> finding 20).
 
 ### Correlation is the run id, under a pinned API version
 
@@ -212,6 +234,11 @@ settings, or reach any other repository. Revoking it is one click and breaks not
 That is a better control than the reviewer was, because it bounds *what* rather than
 gating *when*, and it does not require a person to be awake.
 
+> **Dated note, 2026-12-23.** "A token that can do one thing" is too narrow. The permission also lets it
+> cancel, re-run, approve and delete the repository's workflow runs, delete their logs, artifacts and
+> caches, turn workflows off and on, and start the other workflows that take a manual start (GitHub's
+> list of the permissions of fine-grained tokens, read that day; the same review, finding 16).
+
 `lib/dispatch.mjs` and `bin/collect-remote.mjs` are that seam. Three properties are
 enforced rather than documented:
 
@@ -252,6 +279,9 @@ vulnerability: the substitution happens before the validation can run.
   `FETCHPROOF_COLLECTION_ENV=research-collection` as an environment **variable**. The
   workflow refuses to spend until all of that exists. Creating it is the owner's decision
   and is deliberately not automated.
+  > **Dated note, 2026-12-23.** Not the reviewers: the amendment above dropped them, no step looks for one,
+  > and with the secret and the variable in place a run spends. Adding them holds every run until a person
+  > approves it (the same review, finding 16).
 - `collect.yml` is `workflow_dispatch`-only: ordinary CI can never trigger a paid run, and
   a test asserts `push`, `pull_request` and `schedule` do not appear.
 - `live-collection.yml` loses four shell interpolations and gains four `env:` blocks.
@@ -295,3 +325,31 @@ running the workflow's own step scripts locally, before and after. The plan now 
 public query about the vendor. And only `FIRECRAWL_API_KEY` reached the collection step, so the
 merged search the header promised to test after a `lib/serpapi.mjs` change was never exercised;
 `SERPAPI_API_KEY` is now passed through, optional.
+
+## Amendment, 2026-12-25 - the live test's keys go to its metered transport, the page bound holds past the shell's range, and the environment admits one branch
+
+Prompted by the review from six points of view, 2026-12-24, F-117, F-119, F-120 and F-124.
+
+1. **`live-collection.yml` gives both keys to `firecrawl-cli` alone.** The marker is checked for that transport only, "the
+   keyless route reads no credential", and the steps behind it gave the keys to all three: a keyless dispatch read a
+   key unchecked, and searched SerpAPI with one. The browser transport's searches go to the keyless route (ADR-0088).
+2. **`max_pages` holds at most two digits** in both workflows. Past the shell's range both comparisons are an error and
+   neither is true, so 99999999999999999999 went on.
+3. **The set-up admits `main` alone to the environment.** Any branch's workflow may name an environment, so "only the
+   collector can read it" was not true of a repository two people push to. The README's step has the setting now.
+4. **The suite's Windows leg has 90 minutes**, and its other legs 60. The suite alone takes a two-core Windows PC up to 30,
+   the limit the leg had. The figure is not measured: set it from the leg's own time.
+
+Rejected: **checking the marker for every transport**, which would ask a keyless dispatch for an environment it has no use
+for. What a stopped collection keeps is ADR-0301's. The rest of this record stands.
+
+## Amendment, 2026-12-27 - what a run prints gives the branch rule too, and the suite's Windows leg has the commit gate's own limit
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 5 and 19.
+
+1. **Whatever has somebody put a key in an environment has him admit `main` alone to it:** the six fixes that `collect.yml` and
+   `live-collection.yml` print, and the live test's table in `fetchproof/README.md`. Item 3 above gave the rule to the steps for
+   `research-collection` alone. A first run makes an empty environment with no rule, and its log said to put the key in there.
+2. **The suite's Windows leg has the commit gate's own limit,** `SUITE_TIMEOUT_MS`, until its own time is known, and a test holds the
+   two together. Item 4 above gave it 90 minutes by "up to 30" for the suite alone. The commit hook had taken a two-core Windows PC
+   up to 112 (ADR-0142, amended the same day).

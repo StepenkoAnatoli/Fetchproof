@@ -1,7 +1,7 @@
 // What this host must provide before a command can do its job.
 //
-// The README promises Node 22+, Git, and Python 3.11+. A promise in a README is not a
-// check: entrypoints began executing and the missing prerequisite surfaced as a syntax
+// The README promises Node 22.22.1+ or 24.13.1+, Git, and Python 3.11+. A promise in a README is
+// not a check: entrypoints began executing and the missing prerequisite surfaced as a syntax
 // error, a missing built-in, or a subprocess failure three layers down - none of which
 // says "your Node is too old".
 //
@@ -11,10 +11,18 @@
 // Each entrypoint asks for what it actually uses.
 
 import http from 'node:http';
-import { spawn as spawnChild, spawnSync } from 'node:child_process';
+import { spawn as spawnChild, spawnSync } from './programs.mjs';
+import { checkNode, hostLacks, nodeParts, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-floor.mjs';
 
-/** Node 22 is the floor: the kit uses `structuredClone` on arrays and modern ESM only. */
-export const REQUIRED_NODE_MAJOR = 22;
+export { checkNode, INSTALL_STATED_FLOOR, REQUIRED_NODE_MAJOR } from './node-floor.mjs';
+
+/**
+ * The Node the READMEs state the kit needs (ADR-0159): 22.22.1 or newer on the 22 line, or
+ * 24.13.1 or newer. Doctor fails a Node below it and names it in these words (ADR-0230). It
+ * read "24+", and 24.0.0 to 24.13.0 lose windows-1252 as 22.13.0 to 22.22.0 do (the phase-2
+ * review of the transports, round 3, 2026-11-15, F2; `nodeDecodesWindows1252`).
+ */
+const STATED_NODE_FLOOR = 'Node 22.22.1+ or 24.13.1+';
 /**
  * The oldest Python the conformance runners are promised to work on, and the one CI pins
  * (ADR-0078). Measured 2026-09-28: all three runners agree with Node on 3.10 through 3.13;
@@ -22,20 +30,6 @@ export const REQUIRED_NODE_MAJOR = 22;
  */
 export const REQUIRED_PYTHON = { major: 3, minor: 11 };
 const PYTHON_FLOOR = `${REQUIRED_PYTHON.major}.${REQUIRED_PYTHON.minor}`;
-
-/** `{ ok, detail }` - ok when this Node is new enough to run the kit at all. */
-export function checkNode(version = process.versions.node) {
-  const major = Number(String(version).split('.')[0]);
-  if (!Number.isFinite(major)) return { ok: false, detail: `could not read a Node version from ${JSON.stringify(version)}` };
-  return major >= REQUIRED_NODE_MAJOR
-    ? { ok: true, detail: `node ${version}` }
-    : { ok: false, detail: `node ${version}; this kit needs ${REQUIRED_NODE_MAJOR} or newer`, fix: 'install Node 22+ from nodejs.org, then reopen the terminal' };
-}
-
-function nodeParts(version) {
-  const [major, minor, patch] = String(version).split('.').map(Number);
-  return { major, minor: Number.isFinite(minor) ? minor : 0, patch: Number.isFinite(patch) ? patch : 0 };
-}
 
 /**
  * Whether this Node's TextDecoder reads `windows-1252` as windows-1252. From 22.13.0 up to
@@ -45,13 +39,34 @@ function nodeParts(version) {
  * page captured on such a build lost them with no warning (ADR-0159). Measured 2026-10-11:
  * 22.12.0 right; 22.13.0, 22.21.0 and 22.22.0 wrong; 22.22.1, 22.22.3, 22.23.0, 22.23.3 and
  * 24.21.0 right. The 20 line regressed the same way at 20.18.3 and is below the floor anyway.
+ *
+ * The other lines carry it too, which the one 24 build measured did not show, and doctor
+ * passed 24.0.0 to 24.13.0 (the phase-2 review of the transports, round 3, 2026-11-15, F2).
+ * Node's changelogs: the Latin-1 fast path (nodejs/node#55275) shipped in 23.4.0 and 22.13.0,
+ * so every 24 and 25 began with it; the windows-1252 decoder (nodejs/node#60893) shipped in
+ * 25.4.0, 24.13.1 and 22.22.1. Its lib/internal/encoding.js holds the fast path at v23.4.0,
+ * v23.11.1, v24.0.0, v24.6.0, v24.13.0, v25.0.0 and v25.3.0, and not at v23.3.0, v24.13.1 or
+ * v25.4.0 (read 2026-11-15). So: wrong on 23.4.0 and later, 24.0.0 to 24.13.0, 25.0 to 25.3.
  */
 export function nodeDecodesWindows1252(version = process.versions.node) {
   const { major, minor, patch } = nodeParts(version);
-  if (major !== 22) return true;
-  if (minor < 13) return true;
-  if (minor > 22) return true;
-  return minor === 22 && patch >= 1;
+  if (major === 22) return minor < 13 || minor > 22 || (minor === 22 && patch >= 1);
+  if (major === 23) return minor < 4;
+  if (major === 24) return minor > 13 || (minor === 13 && patch >= 1);
+  if (major === 25) return minor >= 4;
+  return true;
+}
+
+/**
+ * Whether this Node is older than the floor the READMEs state (`STATED_NODE_FLOOR`): below 22,
+ * or a 22 before 22.22.1. 23 is not below it, though the README's words skip it: an odd line is
+ * ADR-0046's to report, as short-lived (ADR-0230). A 24 before 24.13.1 is below it as well, and
+ * `nodeLine` fails it first, for the windows-1252 defect every such build carries.
+ */
+function belowStatedFloor(version) {
+  const { major, minor, patch } = nodeParts(version);
+  if (major !== 22) return major < 22;
+  return minor < 22 || (minor === 22 && patch < 1);
 }
 
 /**
@@ -78,36 +93,196 @@ export function nodeHonoursEnvProxy(version = process.versions.node) {
 /** The variables Node's proxy support reads, both cases (E-03). */
 export const PROXY_VARIABLES = Object.freeze(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']);
 
-/** The first proxy variable set in `env`, or null. */
-export function proxyVariable(env = process.env) {
-  return PROXY_VARIABLES.find((key) => env[key]) ?? null;
-}
-
-// Node takes an http(s) origin: Undici's parseOrigin refuses paths, queries and fragments.
-function usableProxyUrl(value) {
-  try {
-    const url = new URL(String(value));
-    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname)
-      && url.pathname === '/' && !url.search && !url.hash;
-  } catch {
-    return false;
-  }
+/**
+ * `name` as `env` spells it. Windows keeps one variable whatever the case of its name, and its
+ * process.env finds it by any spelling, so `env.https_proxy` there reads HTTPS_PROXY: a message
+ * names the variable the operator wrote, not the spelling the kit looked it up by.
+ */
+function spelledAs(env, name) {
+  const keys = Object.keys(env);
+  return keys.find((key) => key === name) ?? keys.find((key) => key.toLowerCase() === name.toLowerCase()) ?? name;
 }
 
 /**
- * The proxy variable whose value Node cannot use, or null. Only the values Node reads count:
- * when both spellings are set, the lowercase one wins (E-03).
+ * Whether any proxy variable is set in `env`: the first one found, or null. Not the proxy a
+ * request goes through - `proxyFor` is that.
+ */
+export function proxyVariable(env = process.env) {
+  const name = PROXY_VARIABLES.find((key) => env[key]);
+  return name ? spelledAs(env, name) : null;
+}
+
+/** The order Node's fetch reads the proxy variables in, for each kind of request (`proxyFor`). */
+export const PROXY_ORDER = Object.freeze({
+  'https:': Object.freeze(['https_proxy', 'HTTPS_PROXY', 'http_proxy', 'HTTP_PROXY']),
+  'http:': Object.freeze(['http_proxy', 'HTTP_PROXY']),
+});
+
+/**
+ * The proxy Node's fetch sends a request for `protocol` ('https:' or 'http:', a URL's protocol)
+ * through: `{ name, value }`, the name spelled as `env` holds it, or null when the request goes
+ * direct. Read as undici's EnvHttpProxyAgent reads the environment, which is how every child the
+ * kit starts to fetch reads it (`fetchEnv` starts them with NODE_USE_ENV_PROXY=1):
+ *  - the lower-case name first, and one that is set hides its upper-case twin even when it is
+ *    empty (`process.env.https_proxy ?? process.env.HTTPS_PROXY`);
+ *  - an https request takes the https pair, and the http pair when the https pair is empty;
+ *  - any other request takes the http pair alone: HTTPS_PROXY never carries an http:// request.
+ * Read 2026-11-08 in the undici 7.29.0 that Node 24.20.0 bundles, and measured on that Node with
+ * two loopback stand-in proxies: HTTPS_PROXY alone carried the https request and the http one
+ * went direct; HTTP_PROXY alone carried both; with both set, each carried its own (ADR-0213).
+ *
+ * The browser route's guard picks the upstream for each request with this: it had taken the first
+ * set of HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy for every request, so with
+ * `HTTPS_PROXY=" "` beside `https_proxy=http://proxy:8080` it went direct while the keyless route
+ * used the proxy (independent audit 2026-11-04, U02; the review of #441, its F02 check).
+ * `http.setGlobalProxyFromEnv`, which a command uses in its own process on Node 24.14+ and 25.4+
+ * (`honourEnvProxy`), skips an empty lower-case value instead: the two readings differ only where
+ * the two spellings are two variables - not on Windows - and only for a lower-case name set to
+ * nothing.
+ */
+export function proxyFor(protocol, env = process.env) {
+  const pair = (lower, upper) => {
+    const name = env[lower] === undefined || env[lower] === null ? upper : lower;
+    return env[name] ? { name: spelledAs(env, name), value: String(env[name]) } : null;
+  };
+  const http = pair('http_proxy', 'HTTP_PROXY');
+  return protocol === 'https:' ? (pair('https_proxy', 'HTTPS_PROXY') ?? http) : http;
+}
+
+const LINE_ENDS = [String.fromCharCode(13), String.fromCharCode(10)];
+
+/**
+ * Why Node cannot use `value` as a proxy - 'shape', 'line-end' or 'percent' - or '' when it can. Under the
+ * startup flag Node builds every configured proxy before the first request, with two readers: undici's
+ * EnvHttpProxyAgent, for fetch, and the global agent `node:http` builds from the environment when it is
+ * loaded (Node 24.20.0's own source). A value either refuses throws inside Node, and the child dies before it
+ * fetches anything:
+ *  - 'shape': not an http:// or https:// origin - Undici's parseOrigin refuses a path, a query or a fragment;
+ *  - 'line-end': a carriage return or a line feed anywhere in it. WHATWG's URL parser drops both, so the URL
+ *    passed, and `node:http`'s reader refuses the value as written, quoting it whole - the password with it - in
+ *    an error the keyless child printed and the ledger recorded (the phase-2 review of the transports, round 2,
+ *    2026-11-14, F1: a CRLF env file, PowerShell's `Get-Content -Raw`, a pasted value). That reader reads the http
+ *    pair alone: in the https pair a fetching child reads past one (`unusableForFetch`, round 3, 2026-11-15, F8);
+ *  - 'percent': a `%` in the user name or the password that does not begin a percent-escape. Both readers decode
+ *    them, and "URI malformed" ended every keyless fetch while doctor said pass (the same review, F2);
+ *  - 'socks': a SOCKS proxy, which the kit leaves off by its own choice (`SOCKS`); a value of another shape it is
+ *    otherwise.
+ */
+function proxyProblem(value) {
+  const text = String(value);
+  if (LINE_ENDS.some((end) => text.includes(end))) return 'line-end';
+  return problemPastLineEnds(text);
+}
+
+/**
+ * A SOCKS proxy URL's scheme. Node's fetch reads a `socks5:` or `socks:` one from Node 24.14.1 on the 24 line, and on 26:
+ * the undici those builds bundle sends such a request through its Socks5ProxyAgent, and prints "SOCKS5 proxy support is
+ * experimental and subject to change" (deps/undici/src/lib/dispatcher/proxy-agent.js and socks5-proxy-agent.js at
+ * v24.14.1, v24.15.0, v24.20.0 and v26.0.0, and at none of v24.14.0, v24.13.1 or v22.22.1, which have no SOCKS branch;
+ * Node's own documentation names http:// and https:// proxy URLs only, doc/api/http.md "Proxy URL Format", v24.20.0 and
+ * v26.0.0; read 2026-11-26). The kit leaves every SOCKS value off - turning one on would be a capability the
+ * freeze keeps out (ADR-0117) - and says so: the words had said Node cannot use it, and told the operator to write an
+ * http:// address the network may not have (the phase-2 review of the transports, round 4, 2026-11-26, F5; ADR-0213,
+ * amended).
+ */
+const SOCKS = /^socks(?:4a?|5h?)?:$/;
+
+/** Why Node cannot use `text`, a value with no line end in it - 'socks', 'shape' or 'percent' - or '' (`proxyProblem`). */
+function problemPastLineEnds(text) {
+  let url;
+  try { url = new URL(text); } catch { return 'shape'; }
+  if (SOCKS.test(url.protocol)) return 'socks';
+  if (!(url.protocol === 'http:' || url.protocol === 'https:') || !url.hostname || url.pathname !== '/' || url.search || url.hash) return 'shape';
+  try { decodeURIComponent(url.username); decodeURIComponent(url.password); } catch { return 'percent'; }
+  return '';
+}
+
+/** `value` as WHATWG's URL parser reads it: every carriage return and line feed in it dropped. */
+const withoutLineEnds = (value) => LINE_ENDS.reduce((text, end) => text.split(end).join(''), String(value));
+
+const usableProxyUrl = (value) => proxyProblem(value) === '';
+
+/** Each cause in words, and its remedy for the variable `name` holding `value`. */
+const PROXY_CAUSES = {
+  'line-end': { why: 'it holds a carriage return or a line feed, which Node refuses in a proxy URL',
+    fix: (name) => `remove the carriage return or line feed from ${name} - a file with Windows line endings, or a pasted line, leaves one` },
+  percent: { why: 'its user name or password holds a % that begins no percent-escape, which Node cannot decode',
+    fix: (name) => `write each % in the user name or password of ${name} as %25` },
+  shape: { why: 'it takes an http:// or https:// URL', fix: (name, value) => `write ${name} as ${proxySpelling(withoutLineEnds(value))}` },
+  socks: { why: 'Node\'s fetch reads a socks5:// one from 24.14.1 on the 24 line and on 26, and calls that support experimental',
+    fix: (name) => `name an http:// or https:// proxy in ${name} if the network has one - the kit sends its requests through no other kind` },
+};
+
+/**
+ * What is wrong with the proxy value of the variable `name`, when Node cannot use it, and what to do, in words:
+ * `{ why, fix, problem, problems }`, or null when Node can use it. `problem` is the first cause, as `proxyProblem` names
+ * it; `problems` every cause, the one that stays once a line end is gone first. For doctor's warnings and the commands'
+ * line; neither echoes the value, which can hold a password (ADR-0047). The http:// spelling is the remedy only for a
+ * value that is not an origin: the others are an http:// URL already (the phase-2 review of the transports, round 2,
+ * 2026-11-14, F10).
+ *
+ * Every cause is named, so one run gives every step: a line end beside another cause - `proxy.corp:3128` and a CR - had
+ * named the line end alone, and with it removed the value was still left off, and only the next run named the http://
+ * spelling (the same review, round 4, 2026-11-26, F9). `pastLineEnds`: the value as a reader that drops a line end reads
+ * it - a fetching child reading the https pair (`unusableForFetch`) - whose why is the other cause alone; the fix still
+ * removes the line end, which a command's own proxy setup refuses.
+ */
+export function proxyRemedy(value, name, { pastLineEnds = false } = {}) {
+  const text = String(value);
+  const problem = proxyProblem(text);
+  if (!problem) return null;
+  const rest = problemPastLineEnds(withoutLineEnds(text));
+  const lineEnd = problem === 'line-end' ? ['line-end'] : [];
+  const problems = [...(rest ? [rest] : []), ...lineEnd];
+  const why = pastLineEnds ? (rest ? [rest] : []) : problems;
+  if (!why.length) return null;
+  return {
+    problem,
+    problems,
+    why: why.map((cause) => PROXY_CAUSES[cause].why).join(', and '),
+    fix: problems.map((cause) => PROXY_CAUSES[cause].fix(name, text)).join(', and '),
+  };
+}
+
+/**
+ * The proxy variable whose value Node cannot use, or the kit leaves off (a SOCKS proxy, `SOCKS`),
+ * or null. Only the values Node reads count: when both spellings are set, the lowercase one wins
+ * (E-03).
  *
  * Found 2026-09-27: with the flag on, Node builds every configured proxy up front, and one it
  * cannot parse throws "Invalid URL protocol" from inside Node - an uncaught exception, not a
  * fetch error, even for a request the other proxy would carry. HTTPS_PROXY=proxy.example:8080
  * is enough, and curl accepts that form. Without the flag the value is ignored and requests
  * go direct, so for such a value the flag stays off.
+ *
+ * An empty lower-case value is passed over here, as `http.setGlobalProxyFromEnv` passes it over
+ * and builds the one beside it; undici, reading the environment under the startup flag, takes it
+ * and builds nothing (`proxyFor`). So every value either reading builds is judged.
  */
 export function unusableProxy(env = process.env) {
   for (const [lower, upper] of [['https_proxy', 'HTTPS_PROXY'], ['http_proxy', 'HTTP_PROXY']]) {
     const name = env[lower] ? lower : env[upper] ? upper : null;
-    if (name && !usableProxyUrl(env[name])) return name;
+    if (name && !usableProxyUrl(env[name])) return spelledAs(env, name);
+  }
+  return null;
+}
+
+/**
+ * The proxy variable whose value a child the kit starts to fetch cannot use, or null: `fetchEnv`'s judge. Such a child
+ * reads the https pair through undici's EnvHttpProxyAgent alone, which parses it with WHATWG's URL parser, and that
+ * drops a carriage return or a line feed; the global agent `node:http` builds when the child loads it (this module
+ * imports it) reads the http pair alone, as written, and refuses one there - as `unusableProxy` does for all four. Read
+ * so for all four, an HTTPS_PROXY ending in a carriage return (a CRLF env file, PowerShell's `Get-Content -Raw`) that
+ * Node's fetch used was left off, and the keyless route went direct around a proxy that worked (the phase-2 review of
+ * the transports, round 3, 2026-11-15, F8). `node:https`, which reads the https pair as written, no such child loads; a
+ * command that fetches in its own process is judged by `unusableProxy` (`envProxyPlan`).
+ */
+export function unusableForFetch(env = process.env) {
+  for (const [lower, upper] of [['https_proxy', 'HTTPS_PROXY'], ['http_proxy', 'HTTP_PROXY']]) {
+    const name = env[lower] ? lower : env[upper] ? upper : null;
+    if (!name) continue;
+    const read = upper === 'HTTPS_PROXY' ? withoutLineEnds(env[name]) : env[name];
+    if (!usableProxyUrl(read)) return spelledAs(env, name);
   }
   return null;
 }
@@ -194,9 +369,29 @@ function validUtf8(bytes) {
 
 const utf8Reading = (fallback = '') => ({ decoder: new TextDecoder('utf-8'), charset: 'utf-8', fallback });
 
-export function decoderFor(contentType, bytes, who = 'the body') {
+/** Any byte from 0x80 to 0x9F: where windows-1252 has the euro sign, the curly quotes and the dashes, and Latin-1 controls. */
+function hasC1Byte(bytes) {
+  for (let i = 0; i < bytes.length; i += 1) if (bytes[i] >= 0x80 && bytes[i] <= 0x9F) return true;
+  return false;
+}
+
+/**
+ * `version` is the Node whose TextDecoder decodes (`nodeDecodesWindows1252`, the rule doctor's `nodeLine` reads): on a
+ * build that reads windows-1252 as Latin-1, a body the windows-1252 decoder reads that holds a byte from 0x80 to 0x9F is
+ * a named fallback, so the keyless capture is graded partial. Doctor failed such a build, and nothing else asked: the
+ * keyless route kept a windows-1252 page with control characters where its euro signs and dashes stood, graded full,
+ * under auto-collect too, which runs no doctor (the phase-2 review of the transports, round 4, 2026-11-26, F2; ADR-0159,
+ * amended). The bytes are still decoded by Node's decoder: no table of the kit's own (ADR-0159's rejected alternative).
+ */
+export function decoderFor(contentType, bytes, who = 'the body', version = process.versions.node) {
   const b = bytes ?? [];
-  if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) return utf8Reading();
+  // The mark outranks the label, as a browser reads it; bytes after it that are not UTF-8 are named as the UTF-8
+  // branch names them. They had been read as U+FFFD with no fallback, graded full - a windows-1252 page carrying a
+  // stray mark (the phase-2 review of the transports, round 2, 2026-11-14, F16).
+  if (b[0] === 0xEF && b[1] === 0xBB && b[2] === 0xBF) {
+    return utf8Reading(validUtf8(b) ? ''
+      : `${who} begins with a UTF-8 byte-order mark but holds bytes that are not valid UTF-8 - decoded as UTF-8, so those read as U+FFFD`);
+  }
   if (b[0] === 0xFF && b[1] === 0xFE) return { decoder: new TextDecoder('utf-16le'), charset: 'utf-16le', fallback: '' };
   if (b[0] === 0xFE && b[1] === 0xFF) return { decoder: new TextDecoder('utf-16be'), charset: 'utf-16be', fallback: '' };
   const declared = charsetOf(contentType);
@@ -219,6 +414,11 @@ export function decoderFor(contentType, bytes, who = 'the body') {
       : '');
   }
   if (hasHighByte(b) && validUtf8(b)) return utf8Reading();
+  if (decoder.encoding === 'windows-1252' && hasC1Byte(b) && !nodeDecodesWindows1252(version)) {
+    const read = declared === 'windows-1252' ? '' : ', read as windows-1252,';
+    return { decoder, charset: decoder.encoding, fallback: `${who} declares charset "${declared}"${read} and node ${version} decodes windows-1252 as Latin-1 `
+      + '(nodejs/node#60888) - its bytes 0x80 to 0x9F, where the euro sign, the curly quotes and the dashes stand, read as control characters' };
+  }
   return { decoder, charset: decoder.encoding, fallback: '' };
 }
 
@@ -232,7 +432,9 @@ export function decoderFor(contentType, bytes, who = 'the body') {
 export async function boundedBody(response, who) {
   const bytes = await boundedBytes(response, who);
   const { decoder, charset, fallback } = decoderFor(response.headers.get('content-type'), bytes, who);
-  return { text: decoder.decode(bytes), charset, fallback };
+  // `bytes`: how many arrived, after fetch's own decoding - what a 206's range is held to (`partialContentReason`) when
+  // the body came with no content coding; a coded one has no count the range's bytes can be held to (`transitReasons`).
+  return { text: decoder.decode(bytes), charset, fallback, bytes: bytes.length };
 }
 
 async function boundedBytes(response, who) {
@@ -249,6 +451,36 @@ async function boundedBytes(response, who) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/** A byte range as RFC 9110 (14.4) writes it in Content-Range: first-last/total, the total `*` when unknown. */
+const BYTE_RANGE = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i;
+
+/**
+ * Why a body the server answered `206 Partial Content` is not known to be the page, or '' when the status is not 206,
+ * or the body is shown to be every byte of the page: a Content-Range of a known total from its first byte to its last
+ * AND `bodyBytes`, the bytes the route read, that total (the fresh-eyes review of the transport fixes, 2026-11-09, F2;
+ * ADR-0246). The range alone had decided: `bytes 0-11872/11873` over 3,957 bytes was graded full (the phase-2 review of
+ * the transports, round 2, 2026-11-14, F7). `contentRange` null is a route that does not report the header - the
+ * Firecrawl CLI's payload carries the status alone (the same review, F17). No route asks for a range, and `response.ok`
+ * is true for any 2xx. A range is named only as RFC 9110 writes one, so a server's own text never reaches the grade.
+ * One rule for every route: the keyless child counts the bytes it read, the browser route the bytes Chromium's net log
+ * says it read, and the Firecrawl route has no count. The count is of the bytes as they arrived, the side a range counts
+ * (RFC 9110, 14.4): for a body sent with a content coding the browser route counts them before its decoder, and the
+ * keyless route, which reads them after fetch decoded them, gives none (the phase-2 review of the transports, round 3,
+ * 2026-11-15, F4). Here, not in http-transport.mjs, so firecrawl.mjs shares it with no import cycle.
+ */
+export function partialContentReason(statusCode, contentRange, bodyBytes = null) {
+  if (Number(statusCode) !== 206) return '';
+  const said = (named) => `the server answered 206 Partial Content${named} - the body is part of the page, not known to be the whole`;
+  if (contentRange === null) return said(' (its Content-Range is not reported)');
+  const range = String(contentRange ?? '').trim();
+  const bytes = BYTE_RANGE.exec(range);
+  if (bytes && Number(bytes[1]) === 0 && bytes[3] !== '*' && Number(bytes[2]) + 1 === Number(bytes[3])) {
+    if (Number.isFinite(bodyBytes) && bodyBytes === Number(bytes[3])) return '';
+    return said(Number.isFinite(bodyBytes) ? ` (Content-Range: ${range}, but ${bodyBytes} bytes arrived)` : ` (Content-Range: ${range}, and the bytes that arrived were not counted)`);
+  }
+  return said(bytes ? ` (Content-Range: ${range})` : range ? ' with a Content-Range that does not parse' : ' with no Content-Range');
 }
 
 /**
@@ -279,11 +511,12 @@ export function outputOverflow(result, who) {
  * around the proxy lost the authentication the proxy adds. On a network that allows traffic
  * only through the proxy, the same bypass fails earlier, at the connection. Either way the
  * error names no proxy. An operator who set NODE_USE_ENV_PROXY themselves - even to 0 -
- * decided, and is not overruled.
+ * decided, and is not overruled. A value the child's Node would refuse leaves the flag off,
+ * judged as that child reads it (`unusableForFetch`).
  */
 export function fetchEnv(env = process.env) {
   if (env.NODE_USE_ENV_PROXY !== undefined) return env;
-  if (!proxyVariable(env) || unusableProxy(env)) return env;
+  if (!proxyVariable(env) || unusableForFetch(env)) return env;
   return { ...env, NODE_USE_ENV_PROXY: '1' };
 }
 
@@ -328,7 +561,8 @@ export function envProxyChoice({ env = process.env, execArgv = process.execArgv 
  * How THIS process's own fetch reaches a configured proxy:
  *   'none'         no proxy, or the choice was made at startup
  *   'invalid'      a proxy value Node cannot use: turning it on would crash every fetch, so
- *                  requests go direct, as they did before (unusableProxy)
+ *                  requests go direct, as they did before (unusableProxy) - or a SOCKS proxy,
+ *                  which the kit leaves off by choice (`SOCKS`)
  *   'set'          Node 24.14+ and 25.4+: http.setGlobalProxyFromEnv() turns it on in place (E-03)
  *   'reexec'       Node 22.21+ and 24.0-24.13: only the startup flag exists, so the command
  *                  starts again with it
@@ -370,12 +604,23 @@ export function honourEnvProxy({
   if (plan === 'set') setGlobal(env);
   if (plan === 'invalid') {
     const name = unusableProxy(env);
-    stderr.write(`${name} is not a proxy URL Node can use, so requests go direct. `
-      + `Write it as ${proxySpelling(env[name])}.\n`);
+    const { fix, problems } = proxyRemedy(env[name], name);
+    const Fix = `${fix[0].toUpperCase()}${fix.slice(1)}`;
+    // In the https pair a line end is the command's to leave off: Node's own setup refuses it from 24.14 on the 24 line
+    // and on 26, while on 22 and 24.0 to 24.13 the restart under the switch would read past it - "Node refuses" was
+    // untrue there (the phase-2 review of the transports, round 4, 2026-11-26, F6). So there the why is the cause past
+    // the line end, as doctor gives it, the fix still every step (F9), and a line end alone is said to be the command's.
+    // A SOCKS proxy is left off by the kit's choice (F5).
+    const why = proxyRemedy(env[name], name, { pastLineEnds: /^https_proxy$/i.test(name) })?.why;
+    stderr.write(!why
+      ? `${name} holds a carriage return or a line feed, which a command leaves off when it sets up its own proxy (Node refuses it there from 24.14 on the 24 line, and on 26), so requests go direct. ${Fix}.\n`
+      : problems.includes('socks')
+        ? `${name} names a SOCKS proxy, which the kit leaves off (${why}), so requests go direct. ${Fix}.\n`
+        : `${name} is not a proxy URL Node can use (${why}), so requests go direct. ${Fix}.\n`);
   }
   if (plan === 'unsupported') {
     stderr.write(`${proxyVariable(env)} is set, but node ${version} cannot send its requests through a proxy, `
-      + 'so they go direct. Upgrade to Node 22.21 or later on the 22 line, or to 24 or 26.\n');
+      + `so they go direct. ${INSTALL_STATED_FLOOR[0].toUpperCase()}${INSTALL_STATED_FLOOR.slice(1)}.\n`);
   }
   if (plan !== 'reexec') return Promise.resolve(plan);
 
@@ -398,29 +643,46 @@ export function honourEnvProxy({
 
 /**
  * The Node line as doctor reports it: `pass`, `warn` or `fail`, with the reason.
- * Below the floor the kit does not run. An odd line below 27 is never LTS and ends six
- * months after it starts (E-01) - 23 and 25 are already end-of-life. From 27 every line
- * goes LTS, so the rule stops there.
+ * Below the floor the READMEs state (`STATED_NODE_FLOOR`) it fails: a build that loses
+ * windows-1252 - 22.13.0 to 22.22.0, 24.0.0 to 24.13.0, and on the odd lines 23.4.0 on and 25.0
+ * to 25.3 - for the defect it carries (ADR-0159), any other for being below that floor, which
+ * it names (ADR-0230). `checkNode`'s major 22 is the lower floor a command refuses to start
+ * below. An odd line below 27 is never LTS and ends six months after it starts (E-01) - 23 and
+ * 25 are already end-of-life. From 27 every line goes LTS, so the rule stops there.
  */
 export function nodeLine(version = process.versions.node) {
   const { major } = nodeParts(version);
   if (!Number.isFinite(major)) return { level: 'fail', detail: `could not read a Node version from ${JSON.stringify(version)}`, fix: '' };
+  // The floor the READMEs state, not "22 or newer": a reader who installed 22.0 on those words
+  // would be failed by the next run of doctor (ADR-0230).
   if (major < REQUIRED_NODE_MAJOR) {
-    return { level: 'fail', detail: `node ${version}; this kit needs ${REQUIRED_NODE_MAJOR} or newer`, fix: 'install Node 24 (Active LTS) from nodejs.org' };
+    return { level: 'fail', detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}`, fix: INSTALL_STATED_FLOOR };
   }
-  // A 22 that cannot keep a euro sign is not a 22 the kit can collect on (ADR-0159).
+  // A Node that cannot keep a euro sign is not one the kit can collect on, on any line (ADR-0159).
   if (!nodeDecodesWindows1252(version)) {
     return {
       level: 'fail',
       detail: `node ${version} decodes windows-1252 pages as Latin-1 (nodejs/node#60888): a page's euro signs, curly quotes and dashes would be captured as control characters, with no warning`,
-      fix: 'install Node 22.22.1 or newer on the 22 line, or Node 24 (Active LTS) from nodejs.org',
+      fix: INSTALL_STATED_FLOOR,
+    };
+  }
+  // Below the floor the READMEs state, a 22 that keeps its euro signs fails as well: CI runs the
+  // suite on the newest 22 only. The line had failed a 22 only for the defect above, so doctor
+  // said READY on 22.0.0 to 22.12.0 - 22.0 and 22.1 among them, which lack `zlib.crc32`, so that
+  // every ZIP read would throw there until the reader carried a table (the review of #442,
+  // finding 1; ADR-0200, ADR-0230).
+  if (belowStatedFloor(version)) {
+    return {
+      level: 'fail',
+      detail: `node ${version} is below the floor this kit states, ${STATED_NODE_FLOOR}: CI tests the newest 22.x, not this build`,
+      fix: INSTALL_STATED_FLOOR,
     };
   }
   if (major % 2 === 1 && major < 27) {
     return {
       level: 'warn',
       detail: `node ${version} is an odd-numbered line: never LTS, and end-of-life six months after release`,
-      fix: 'move to Node 24 (Active LTS) or 26',
+      fix: 'move to Node 24.13.1 or newer on the 24 line, or Node 26',
     };
   }
   return { level: 'pass', detail: `node ${version}`, fix: '' };
@@ -487,18 +749,19 @@ export function checkPython({ run = spawnSync } = {}) {
  * it. Returns the resolved report so a caller can print it.
  *
  * Exit code 3 is distinct on purpose: a prerequisite failure is not a product failure and
- * a script should be able to tell them apart without reading prose.
+ * a script should be able to tell them apart without reading prose. `run` is the tests' seam, as
+ * `checkGit`'s and `checkPython`'s is.
  */
-export function requireRuntime({ node = true, git = false, python = false,
+export function requireRuntime({ node = true, git = false, python = false, run = spawnSync,
   exit = (code) => process.exit(code), write = (text) => process.stderr.write(text) } = {}) {
   const checks = [];
   if (node) checks.push(['node', checkNode()]);
-  if (git) checks.push(['git', checkGit()]);
-  if (python) checks.push(['python', checkPython()]);
+  if (git) checks.push(['git', checkGit({ run })]);
+  if (python) checks.push(['python', checkPython({ run })]);
 
   const failed = checks.filter(([, result]) => !result.ok);
   if (failed.length) {
-    write(`this host cannot run that command:\n${failed.map(([name, r]) => `  ${name}: ${r.detail}\n    ${r.fix ?? ''}`).join('\n')}\n`);
+    write(hostLacks(failed));
     exit(3);
   }
   return Object.fromEntries(checks.map(([name, result]) => [name, result.detail]));
@@ -514,6 +777,55 @@ export function requireRuntime({ node = true, git = false, python = false,
 export const FREE_FETCH_TRANSPORTS = Object.freeze(['http-keyless', 'browser']);
 export function fallbackCost(name) {
   return FREE_FETCH_TRANSPORTS.includes(name) ? `free on ${name}, which has no meter` : 'this spends fetch credits';
+}
+
+/** The search providers that charge nothing for a search (ADR-0300). One the kit does not know may, so it is counted. */
+export const FREE_SEARCH_PROVIDERS = Object.freeze(['http-keyless', 'searxng']);
+
+/**
+ * By this variable auto-collect tells the child it starts that it reads a count of searches in the report. A panel left running
+ * while the kit under it was updated does not set it: its child sends the report that panel knows, where one with a field more
+ * would be refused whole, and the request failed for it (ADR-0300).
+ */
+export const ACCOUNTS_SEARCHES = 'FETCHPROOF_ACCOUNTS_SEARCHES';
+
+/**
+ * Send the collection accounting on auto-collect's private channel (ADR-0149), when it is open:
+ * resolves null once sent, or the error. Waits for the callback and the channel's closure before
+ * the caller's explicit exit. The parent still requires actual receipt and validation; this
+ * callback is not its acknowledgment. `searches` are those asked of a provider that may charge for one.
+ */
+export function sendAccounting({ spent, stoppedOn = '', searches }) {
+  if (typeof process.send !== 'function') return Promise.resolve(null);
+  const report = { type: 'fetchproof-accounting', spent, stoppedOn, ...(process.env[ACCOUNTS_SEARCHES] === '1' ? { searches } : {}) };
+  return new Promise((resolve) => {
+    if (!process.connected) { resolve(new Error('IPC channel is closed')); return; }
+    let callbackRan = false;
+    let error = null;
+    const disconnected = () => resolve(error ?? (callbackRan ? null : new Error('IPC channel closed before the accounting send callback')));
+    process.once('disconnect', disconnected);
+    const closeChannel = () => {
+      if (!process.connected) {
+        process.removeListener('disconnect', disconnected);
+        disconnected();
+        return;
+      }
+      try { process.disconnect(); } catch (err) {
+        process.removeListener('disconnect', disconnected);
+        resolve(error ?? err);
+      }
+    };
+    try {
+      process.send(report, (err) => {
+        callbackRan = true;
+        error = err ?? null;
+        closeChannel();
+      });
+    } catch (err) {
+      error = err;
+      closeChannel();
+    }
+  });
 }
 
 /** A URL cut to its host, so a query string - a key - and a password never ride along. */
@@ -533,12 +845,152 @@ const hostOnly = (text) => String(text).replace(/https?:\/\/[^\s)'"]+/g, (u) => 
  * signed or credential-bearing URL in a plan was printed to the terminal and written into
  * `research/raw/.fetches.jsonl` as that entry's error: nine copies of one token, in the one
  * directory `doctor`'s secret scan excludes by design (found 2026-10-01, break-test).
+ *
+ * The reason is every level of the cause chain, outermost first, a few deep: a proxy that refuses the kit's tunnel -
+ * a 407 for a wrong password, a 403, a 502 - is undici's RequestAbortedError "Proxy response (407) !== 200 when HTTP
+ * Tunneling" under fetch's own "Request was cancelled.", and one level read every such failure, on every fetch child,
+ * as "fetch failed (Request was cancelled.)", naming no proxy and no status (the phase-2 review of the transports,
+ * round 4, 2026-11-26, F10; undici's proxy-agent.js and fetch's makeAppropriateNetworkError, which keeps the error as
+ * its cause, in the undici of Node v22.22.1, v24.20.0 and v26.0.0, read 2026-11-26).
  */
 export function fetchFailure(err) {
   const message = String(err?.message ?? err);
-  const cause = err?.cause;
-  const first = Array.isArray(cause?.errors) ? cause.errors[0] : null;
-  const detail = cause ? String(cause.message || cause.code || first?.message || first?.code || '').trim() : '';
-  if (!detail || message.includes(detail)) return hostOnly(message);
-  return `${hostOnly(message)} (${hostOnly(detail)})`;
+  const said = [];
+  let cause = err?.cause;
+  for (let depth = 0; cause && depth < FAILURE_CAUSE_DEPTH; depth += 1, cause = cause.cause) {
+    const first = Array.isArray(cause.errors) ? cause.errors[0] : null;
+    const words = String(cause.message || cause.code || first?.message || first?.code || '').trim();
+    if (words && !said.includes(words) && !message.includes(words)) said.push(words);
+  }
+  if (!said.length) return hostOnly(message);
+  // A level's closing full stop gives way to the colon that joins it to the next.
+  return `${hostOnly(message)} (${hostOnly(said.map((words, i) => (i < said.length - 1 ? words.replace(/\.$/, '') : words)).join(': '))})`;
+}
+
+/** How deep `fetchFailure` reads a cause chain: undici puts a proxy's refusal two levels down. */
+const FAILURE_CAUSE_DEPTH = 4;
+
+// ---------------------------------------------------------------- another program's words, recorded
+//
+// What a child process, a vendor CLI, a browser or a server says becomes the kit's own text - a ledger entry's
+// `error`, the timeline, research/witnesses.jsonl, a line of output - at the boundary where the kit reads it. That
+// boundary is where a secret is taken out, by one rule: Node quotes a proxy value it refuses whole, password and
+// all, and the keyless child's stderr was recorded raw (the phase-2 review of the transports, round 2, 2026-11-14,
+// F1). Each route's reader of another program's words calls `withoutSecrets` with the environment it gave that
+// program; a page's own bytes, the capture, are never rewritten.
+
+/** A variable whose name says it holds a secret: a key, a token, a password. */
+const SECRET_NAME = /(?:^|_)(?:API_?KEY|KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIALS?|AUTH)(?:_|$)/i;
+/** Shorter than this, a value is not replaced on its own, as `serpapi.redact` refuses a short key: replacing two
+ * characters everywhere hides more than it protects. A credential inside a URL is taken out at any length. */
+const SECRET_MIN = 8;
+
+/**
+ * The credential a URL-shaped value carries, as written and decoded: the user and password, and the password - or,
+ * where there is none, the user name, which is then the secret: a token sent as the Basic user, `token:` as much as
+ * `token` (the phase-2 review of the transports, round 3, 2026-11-15, F1).
+ */
+function credentialsIn(value) {
+  const text = String(value);
+  const authority = text.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').split(/[/?#]/)[0];
+  const at = authority.lastIndexOf('@');
+  if (at <= 0) return [];
+  const userinfo = authority.slice(0, at);
+  const colon = userinfo.indexOf(':');
+  const decode = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
+  const secret = colon === -1 ? userinfo : userinfo.slice(colon + 1) || userinfo.slice(0, colon);
+  return [userinfo, decode(userinfo), secret, decode(secret)];
+}
+
+/**
+ * Every secret value `env` holds, longest first: a proxy variable's credential, a credential in any value that is a
+ * URL, and the value of a variable whose name says it is a secret (`SECRET_NAME`). Each at least SECRET_MIN long.
+ * A value carrying a credential is a secret whole as well, as written: Node quotes a proxy value it cannot parse as
+ * it stands, and a password holding a `/` or a space is no URL credential the rule above can find in it.
+ */
+function secretsIn(env) {
+  const found = new Set();
+  for (const [name, raw] of Object.entries(env ?? {})) {
+    if (typeof raw !== 'string' || !raw) continue;
+    const proxy = PROXY_VARIABLES.some((v) => v.toLowerCase() === name.toLowerCase());
+    if ((proxy || raw.includes('://')) && raw.includes('@')) {
+      found.add(raw);
+      found.add(raw.trim());
+      for (const part of credentialsIn(raw.trim())) found.add(part);
+    }
+    if (SECRET_NAME.test(name)) found.add(raw.trim());
+  }
+  return [...found].filter((part) => part.length >= SECRET_MIN).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * `text` with the secrets of `env` taken out: a URL's credential removed - `//user:password@host` reads `//host`, up to
+ * the last `@` before the host - and then every secret value the environment holds (`secretsIn`) replaced by
+ * `<redacted>`, wherever it stands. For another program's words, never for a page's bytes.
+ */
+export function withoutSecrets(text, env = process.env) {
+  let out = String(text ?? '').replace(/\/\/[^\s/?#]*@/g, '//');
+  for (const secret of secretsIn(env)) out = out.split(secret).join('<redacted>');
+  return out;
+}
+
+/**
+ * Whether `text` holds a key this machine holds (`held`: `heldKeys`, machine.mjs): null, or `{ name, shown }` - where the kit reads
+ * that key, and the text with every such value withheld, the only form of it that is recorded or printed.
+ *
+ * The one rule for a text about to be sent or written: a search, a topic, a plan, a request, a dispatch's inputs. The SerpAPI adapter
+ * alone refused a query, for its own key, and the run then gave the same query to the provider beside it and to the failure log
+ * (Fable's review, 2026-12-24, F-62; ADR-0306).
+ */
+export function keyIn(text, held) {
+  const whole = String(text ?? '');
+  const found = held.filter(({ value }) => whole.includes(value)).sort((a, b) => b.value.length - a.value.length);
+  if (!found.length) return null;
+  return { name: found[0].name, shown: found.reduce((shown, { name, value }) => shown.split(value).join(`[${name} withheld]`), whole) };
+}
+
+/**
+ * The line of a dead Node process's stderr that says why it ended: Node's `TypeError [CODE]: ...` line, else its last
+ * line but the version banner and the braces of a printed error - '' when it printed nothing. One line of at most 300
+ * characters, read after `withoutSecrets`: the guard child's rule (ADR-0246), now every fetch child's.
+ */
+export function stderrReason(stderr, env = process.env) {
+  const lines = withoutSecrets(stderr, env).split(String.fromCharCode(13)).join('\n').split('\n').map((line) => line.trim()).filter(Boolean);
+  const named = lines.find((line) => /^\[?[\w$.]*(?:Error|Exception|Rejection)\b[^:]*:/.test(line))
+    ?? lines.filter((line) => !/^Node\.js v\d/.test(line) && !/^[{}]$/.test(line)).at(-1) ?? '';
+  return named.slice(0, 300);
+}
+
+/**
+ * A fetch child that printed no answer, in words: `who` - "the keyless fetch child" - how it ended, and why
+ * (`stderrReason`). Its whole stderr had been the fetch's error: a Node stack of twenty lines, the proxy URL Node
+ * refused quoted in it with its password (the phase-2 review of the transports, round 2, 2026-11-14, F1).
+ */
+export function childEnded(result, who, env = process.env) {
+  const how = result?.signal ? `was killed by ${result.signal}` : `exited ${result?.status}`;
+  const why = stderrReason(result?.stderr, env);
+  return `${who} ${how} without an answer${why ? `: ${why}` : ''}`;
+}
+
+/**
+ * A request given up on when its budget of `ms` ran out, in the words every fetch child writes
+ * (`fetchFailureWithin`) and the keyless parent writes for its own wait.
+ */
+export function noAnswerWithin(ms) {
+  return `no answer within ${ms / 1000}s - the request was abandoned; a retry may succeed`;
+}
+
+/**
+ * A fetch child's failure in words, its own budget known: `signal` is the child's
+ * `AbortSignal.timeout(budget)`. When it has aborted, the request was given up on at that
+ * budget - before an answer, or while the body was still arriving - and that is what is said,
+ * whatever fetch threw; otherwise `fetchFailure(err)`.
+ *
+ * Fetch throws the signal's own words, "The operation was aborted due to timeout", which name no
+ * budget, and the keyless child passed them on (independent audit 2026-11-04, FP-053 (E-10));
+ * so did the SerpAPI, SearXNG and Wayback children, found while fixing it. The signal is asked,
+ * not the error, so the words do not hang on how fetch wraps an abort.
+ */
+export function fetchFailureWithin(err, { signal, budget }) {
+  return signal?.aborted ? noAnswerWithin(budget) : fetchFailure(err);
 }

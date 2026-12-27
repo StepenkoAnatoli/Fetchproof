@@ -16,6 +16,8 @@ research/raw/.diagnostics.jsonl
 research/raw/.usage.jsonl
 research/raw/.failures.jsonl
 research/raw/.fetches.lock
+# A recovery claim left beside the lock by a process killed while recovering it (ADR-0226).
+research/raw/.fetches.lock.recover-*
 research/overrides.log
 
 # The same rules, at ANY depth. The rules above are anchored to this directory, so a
@@ -28,7 +30,10 @@ research/overrides.log
 **/research/raw/.usage.jsonl
 **/research/raw/.failures.jsonl
 **/research/raw/.fetches.lock
+**/research/raw/.fetches.lock.recover-*
 **/research/overrides.log
+# What a command killed while it wrote a file left beside it (ADR-0079).
+.*.tmp-*
 
 # export-warc's default output (ADR-0090), at any depth: a copy of a corpus for archive
 # tools, not evidence. Written into the project root by `export-warc.mjs` with no --out, and

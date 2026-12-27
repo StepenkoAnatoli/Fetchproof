@@ -52,7 +52,9 @@ name: collect
 #
 # The topic appeared in none of the readable responses. So a stranger learns the SHAPE of
 # a run - that one happened, when, how long it took, what the steps were called, that an
-# artifact of N bytes exists - and not its subject or its contents.
+# artifact of N bytes exists - and not its subject or its contents. One thing more is written
+# for whoever can open the run's page: its summary names the host of each page collected, and
+# a host can name the subject. No probe reads that page (the review from six points of view, 2026-12-24, F-123).
 #
 # AND THE SIGNED-IN SURFACE IS DIFFERENT. MEASURED 2026-09-22, AND IT IS NOT SAFE.
 #
@@ -77,15 +79,16 @@ name: collect
 # Nothing here is the place to fix that - passing an input through `env:` is exactly the
 # rule that keeps it out of a shell (see below), and routing it around the log would mean
 # routing it around that protection. What changes is the CLAIM: do not read "the topic
-# appeared in none of the readable responses" as "the topic is private". Research a subject
-# you would not publish, and use a private repository or a different route.
+# appeared in none of the readable responses" as "the topic is private". For a subject you
+# would not publish, use a private repository on GitHub Pro, Team or Enterprise, or collect
+# locally.
 #
 # bin/disclosure.mjs cannot see this and should not: it probes unauthenticated on purpose,
 # because a probe that quietly authenticated would answer a different question. A clean
 # disclosure report means "a stranger learns the shape", never "nobody learns the subject".
 #
-# That is why the naming rules above are the primary control rather than a minor one: the
-# names are the disclosure surface, and they are the part this workflow governs.
+# That is what the naming rules above are for: to a stranger the names are the disclosure
+# surface, and they are the part this workflow governs. They keep nothing from a signed-in reader.
 #
 # Re-run the measurement instead of trusting this comment, which can go stale:
 #   node fetchproof/bin/disclosure.mjs --repository OWNER/REPO --run <id> --topic "..."
@@ -109,51 +112,35 @@ name: collect
 
 on:
   workflow_dispatch:
-    # SEVEN INPUTS, AND THE CEILING IS PROBABLY TEN.
+    # 9 INPUTS OF 25, AND 65,535 CHARACTERS FOR ALL OF THEM TOGETHER.
     #
-    # Checked after `prior` became the seventh, using this collector (run 35757458056).
-    # `workflow_dispatch` refuses at dispatch with ``you may only define up to 10 `inputs`
-    # for a `workflow_dispatch` event`` - which is the reassuring half, because exceeding it
-    # fails loudly rather than dropping an input silently.
+    # Both limits are GitHub's workflow-syntax page, read 2026-12-23. This comment used to
+    # give a ceiling of ten, from a community discussion quoting a dispatch refused above it,
+    # when that page named none.
     #
-    # Held to the weaker claim it deserves: the only witness is a GitHub community
-    # discussion quoting that runtime error, and it calls the figure a SOFT limit while
-    # asking for it to be raised to 25. The official workflow-syntax page says nothing about
-    # it - its own "10"s are about concurrency and background steps. So treat three as the
-    # remaining budget, not as a guarantee, and expect a loud failure rather than a quiet one.
+    # NOTHING TRUNCATES. MEASURED 2026-09-22.
     #
-    # PER-INPUT LENGTH: NOTHING TRUNCATES. MEASURED 2026-09-22, after the corpus failed.
-    #
-    # This was recorded as unknown, and search could not close it. The one on-topic capture
-    # was a 2024 community question asserting "its length is limited to 1024 characters",
-    # whose only reply is a dormancy bot - nobody ever confirmed it. So it was measured
-    # instead, by dispatching a payload of known length with a marker at the very end:
+    # A 2024 community question put an input at 1024 characters, unconfirmed, so a payload of
+    # known length was dispatched with a marker at the very end:
     #
     #   1200 chars  run 35762363585  accepted, arrived as 1200, PROBE-END intact
     #   8000 chars  run 35762574315  accepted, arrived as 8000, PROBE-END intact
     #
-    # The 1024 figure is NOT what this repository observes, and the dangerous case does not
-    # occur: no silent truncation, so a registered prior cannot be quietly corrupted while
-    # still looking intact.
-    #
-    # What is still unknown, stated rather than rounded off: WHERE the ceiling is. It is
-    # above 8000, and locating it costs one dispatch per probe, so it was not bisected. A
-    # realistic prior is a few hundred characters, which is an order of magnitude inside
-    # what has actually been shown to work.
+    # So a registered prior cannot be quietly corrupted while still looking intact.
     inputs:
       topic:
         description: 'What to research. Visible to anyone who can read this repository.'
         required: true
       max_pages:
-        description: 'Pages to collect. Each costs at least one credit.'
+        description: 'Pages to collect. Each costs at least one credit, a PDF one more for each of its pages.'
         required: true
         default: '8'
       depth:
-        description: 'Collection tier'
+        description: 'Collection tier: the most pages a run collects - probe 2, quick 4, normal 10, deep 25. max_pages can only lower it.'
         required: true
         default: 'quick'
         type: choice
-        options: [probe, quick, normal]
+        options: [probe, quick, normal, deep]
       prefer:
         description: 'Domains that OWN the fact, comma-separated - e.g. "tavily.com,docs.github.com". On a shared host name the path: "github.com/actions/upload-artifact" ranks that repository, not all of GitHub. Ranked above pages merely about it. Optional, and it only bites because the candidate pool is now wider than the page budget.'
         required: false
@@ -171,7 +158,7 @@ on:
         required: false
         default: ''
       search_transport:
-        description: 'Which provider performs the SEARCH. auto follows the ladder - a SerpApi key wins, else the fetch provider. Pin one to compare them on the same topic.'
+        description: 'Which provider performs the SEARCH. auto asks SerpApi and Firecrawl both when a SerpApi key is set, else Firecrawl alone. Pin one to compare them on the same topic.'
         required: true
         default: 'auto'
         type: choice
@@ -189,10 +176,13 @@ run-name: collect ${{ inputs.client_ref != '' && inputs.client_ref || github.run
 # Paid runs are SERIALISED PER CALLER, not globally: two people researching different
 # things should not queue behind each other, and the same caller retrying should not run
 # twice concurrently. `cancel-in-progress: false` is deliberate - cancelling a paid
-# collection wastes the credits already spent and can tear a scratch ledger.
+# collection wastes the credits already spent and can tear a scratch ledger. `queue: max`
+# lets each wait its turn: by default one waits, and the next cancels it before it starts
+# (docs.github.com, workflow syntax, `concurrency`, read 2026-12-26).
 concurrency:
   group: collect-${{ inputs.client_ref != '' && inputs.client_ref || github.run_id }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
@@ -203,27 +193,26 @@ permissions:
 cache-mode: none
 
 jobs:
-  # THE SCOPE CANARY. This job proves the credential is NOT reachable without approval.
+  # THE SCOPE CANARY. This job proves that no copy of the credential stands outside the environment.
   #
   # It declares NO environment, deliberately. A job without `environment:` cannot see
   # environment secrets - it sees only repository and organization ones. So if
   # `secrets.FIRECRAWL_API_KEY` resolves to anything HERE, the credential exists at a
-  # scope that no protection rule guards, and any workflow in the repository can read it
-  # without a reviewer ever being asked.
+  # scope that no environment keeps, and any workflow in the repository can read it.
   #
   # This supersedes what ADR-0033 originally recorded as an unprovable limit. It is true
   # that GitHub tells a job nothing about where a resolved secret CAME from - but it does
   # not have to. Asking from a context that can only see one scope answers the question by
   # construction. What remains genuinely undecidable is repository versus organization,
-  # and that distinction does not matter here: neither is behind the approval gate.
+  # and that distinction does not matter here: neither is kept in the environment.
   #
-  # It runs FIRST so a misplaced credential costs no reviewer's time and no credits.
+  # It runs FIRST so a misplaced credential costs no credits.
   scope-check:
-    name: the credential is not reachable without approval
+    name: the credential is kept in the environment alone
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: a credential visible without an environment is a credential without a gate
+      - name: a credential visible without an environment is one any workflow can read
         env:
           # If either resolves, it did NOT come from the environment.
           UNSCOPED_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
@@ -232,38 +221,48 @@ jobs:
           if [ -n "${UNSCOPED_SEARCH_KEY:-}" ]; then
             echo "::error::SERPAPI_API_KEY is readable by a job with NO environment, so it exists as a repository or organization secret."
             echo ""
-            echo "The same argument as for the fetch credential: a key reachable without an"
-            echo "environment is a key the approval gate does not protect. Move it to"
+            echo "The same argument as for the fetch credential: any workflow in this repository can"
+            echo "read a key kept outside the environment. Move it to"
             echo "Settings > Environments > research-collection > Environment secrets, and"
             echo "delete the repository-level copy."
+            echo "Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
+            echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
           if [ -n "${UNSCOPED_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is readable by a job with NO environment, so it exists as a repository or organization secret."
             echo ""
-            echo "Collection would still work - and the approval gate would be protecting nothing."
+            echo "Collection would still work - and the environment would be protecting nothing."
             echo "Any workflow in this repository, including one added in a pull request, could read"
-            echo "this credential without a reviewer ever being asked."
+            echo "this credential."
             echo ""
             echo "Fix, in this order:"
             echo "  1. Settings > Environments > research-collection > Environment secrets"
             echo "     Add FIRECRAWL_API_KEY there."
+            echo "     Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             echo "  2. Settings > Secrets and variables > Actions > Repository secrets"
             echo "     DELETE FIRECRAWL_API_KEY."
             echo "  3. Re-run. This job will go green when the only copy is the scoped one."
+            echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
-          echo "no unscoped copy: the credential is reachable only through the protected environment"
+          echo "no unscoped copy: only a job that names the environment can read the credential"
 
   collect:
     name: collect
     needs: scope-check
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 30
+    # Ten minutes more than the collect step's own limit: what it had collected when it ran out of
+    # time is kept in them, at the end of this job.
+    timeout-minutes: 40
     # THE CREDENTIAL SCOPE. Naming an environment is what lets the Firecrawl key live
-    # somewhere only this job can read it; a repository secret is readable by every
+    # where only a job that names it can read it; a repository secret is readable by every
     # workflow in the repository, including one added in a pull request. The `scope-check`
-    # job above proves that is where it actually lives.
+    # job above proves that no copy stands outside it.
+    #
+    # Any workflow file, on any branch, may name it: whoever can push a branch can read the key,
+    # unless the environment's own setting "Deployment branches and tags" admits main alone
+    # (the review from six points of view, 2026-12-24, F-119).
     #
     # It is ALSO where protection rules would go - required reviewers, a wait timer - and
     # this repository deliberately has NONE configured. A reviewer approving a dispatch is
@@ -272,11 +271,15 @@ jobs:
     # the end, where the corpus exists, and is carried by `buildAuthorized` rather than by
     # a button.
     #
-    # So what bounds the spend is not approval. It is `max_pages` (1..25), the depth tier,
-    # and the vendor's own account cap, which returns 402 at zero rather than billing over.
-    # Worst case is a month's allowance, not an open-ended bill. Add required reviewers
-    # here if that trade ever stops being the right one - nothing in the workflow depends
-    # on their absence.
+    # So what bounds the spend is not approval. `max_pages` (1..25) and the depth tier bound
+    # the pages of one run. Nothing here bounds a PDF's length, which Firecrawl charges for
+    # by the page, or the number of runs: the Firecrawl account does. With its automatic
+    # top-up off, a request at zero is refused with 402. With it on, Firecrawl charges the
+    # card and requests go on, up to the monthly limit where a paid plan sets one, so turn it
+    # off, set that limit, or give this key a spend limit of its own
+    # (docs.firecrawl.dev/billing, read 2026-12-23). Add required reviewers here if that
+    # trade ever stops being the right one - nothing in the workflow depends on their absence,
+    # but every run then waits for a person, an agent's too.
     environment: research-collection
     defaults:
       run:
@@ -300,7 +303,8 @@ jobs:
         env:
           MAX_PAGES: ${{ inputs.max_pages }}
         run: |
-          case "$MAX_PAGES" in (''|*[!0-9]*) echo "::error::max_pages must be a whole number"; exit 1;; esac
+          # Two digits at most: past the range of the test below, it is an error and not true, and the run went on.
+          case "$MAX_PAGES" in (''|*[!0-9]*|???*) echo "::error::max_pages must be a whole number from 1 to 25"; exit 1;; esac
           if [ "$MAX_PAGES" -lt 1 ] || [ "$MAX_PAGES" -gt 25 ]; then
             echo "::error::max_pages=$MAX_PAGES is outside 1..25"
             echo "This workflow spends real credits. A larger run belongs on a machine where"
@@ -341,13 +345,13 @@ jobs:
       # CREATES it, with no protection rules and no secrets (E-06, verbatim: "Running a
       # workflow that references an environment that does not exist will create an
       # environment with the referenced name ... the newly created environment will not
-      # have any protection rules or secrets configured"). So a typo in the name above,
-      # or a deleted environment, silently removes the approval gate and this job would
-      # otherwise run straight past it.
+      # have any protection rules or secrets configured"). So after a typo in the name above,
+      # or with the environment deleted, this job would run in an empty one: without the key,
+      # and without any rule its owner had set.
       #
       # `FETCHPROOF_COLLECTION_ENV` is a VARIABLE set on the environment itself. An
-      # auto-created environment has none, so an absent or wrong value means the gate that
-      # was supposed to guard this run is not there - and the run stops before spending.
+      # auto-created environment has none, so an absent or wrong value means this run is not in
+      # the environment that was set up for it - and the run stops before spending.
       #
       # HONEST LIMIT, STATED RATHER THAN IMPLIED: GitHub does not tell a workflow which
       # SCOPE a secret or variable came from. `secrets.X` resolves environment-first and
@@ -355,19 +359,21 @@ jobs:
       # available to this job that distinguishes them. So this check proves the
       # environment was configured for this purpose; it cannot prove a repository-level
       # value did not serve the request. Setting a repository-level variable of this name
-      # would defeat it - which is why it is a deliberate act, and why the enforcement
-      # that matters is the environment's own protection rules rather than this step.
-      - name: the protected environment is the one that approved this run
+      # would defeat it - which is why it is a deliberate act, and why what keeps the key
+      # from other workflows is its scope, checked above, rather than this step.
+      - name: this run is in the environment that was set up for it
         env:
           DECLARED_ENV: ${{ vars.FETCHPROOF_COLLECTION_ENV }}
         run: |
           expected='research-collection'
           if [ -z "${DECLARED_ENV:-}" ]; then
             echo "::error::the research-collection environment did not supply FETCHPROOF_COLLECTION_ENV"
-            echo "Either the environment does not exist - in which case GitHub created an UNPROTECTED one"
-            echo "with that name and there is no approval gate on this run - or its variables are unset."
-            echo "Fix: Settings > Environments > research-collection > add variable"
-            echo "     FETCHPROOF_COLLECTION_ENV = research-collection, and add the required reviewers."
+            echo "Either the environment did not exist - then GitHub has just created an empty one with"
+            echo "that name, with no secrets and no rules - or its variable is not set."
+            echo "Fix: Settings > Environments > research-collection: add the secret FIRECRAWL_API_KEY"
+            echo "     and the variable FETCHPROOF_COLLECTION_ENV = research-collection."
+            echo "     Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
+            echo "A private repository has environments only on GitHub Pro, Team or Enterprise."
             exit 1
           fi
           if [ "$DECLARED_ENV" != "$expected" ]; then
@@ -382,13 +388,13 @@ jobs:
         run: |
           if [ -z "${FIRECRAWL_API_KEY:-}" ]; then
             echo "::error::FIRECRAWL_API_KEY is not set for the research-collection environment"
-            echo "This collector has no keyless route on purpose: a beginner asking for research"
-            echo "should get the metered quality or a clear refusal, not a silently worse corpus."
+            echo "Without a key this collector refuses: no keyless route stands in for a missing credential."
             echo "Fix: Settings > Environments > research-collection > Environment secrets."
+            echo "Set its Deployment branches and tags to main alone, or whoever can push a branch can read the key."
             exit 1
           fi
           # Presence only. The value is never echoed, never written to a file, and never
-          # put on a command line - the CLI reads it from its own config.
+          # put on a command line - the CLI reads it from the collect step's environment.
           echo "credential present"
 
       - name: install the vendor CLI, pinned to the tested version
@@ -432,6 +438,7 @@ jobs:
             echo "SCRATCH=$RUNNER_TEMP/collect-project"
             echo "ARTIFACT_NAME=fetchproof-corpus-v1-$suffix"
             echo "ARTIFACT_PATH=$RUNNER_TEMP/fetchproof-corpus-v1-$suffix.zip"
+            echo "PARTIAL_NAME=fetchproof-partial-$suffix"
           } >> "$GITHUB_ENV"
           echo "artifact will be named fetchproof-corpus-v1-$suffix"
 
@@ -479,10 +486,14 @@ jobs:
             // firecrawl-cli 8 -> 8 distinct", max_pages 8, and all 8 were collected
             // including seven that were off topic.
             //
-            // Widening costs nothing. A search is billed per search, not per result - so
-            // this changes what the ranking gets to choose FROM, and spend stays bounded by
-            // maxScrapes and perQuery exactly as before.
+            // Widening is not free: Firecrawl bills a search 2 credits for every 10 results,
+            // rounded up, so the 24 asked for at the default max_pages cost up to 6 credits and
+            // the 75 at 25 pages up to 16. The dry run below prints that price. The pages stay
+            // bounded by maxScrapes and perQuery exactly as before.
             plan.limit = Math.max(Number(process.env.MAX_PAGES) * 3, 10);
+            // Every line the dispatcher wrote is asked, up to the most a run may: the 20 the
+            // scaffold sets would leave the rest to a second run, whose pages are another package.
+            plan.maxSearches = 50;
             // Preferred domains - prefer the page that OWNS the fact - restored on
             // the path everyone actually uses. Applied to every query - runResearch unions
             // plan.prefer with the per-query list.
@@ -554,18 +565,21 @@ jobs:
           cd "$SCRATCH"
           node -e '
             const { execFileSync } = require("node:child_process");
-            execFileSync(process.execPath, [`${process.env.KIT}/bin/prior.mjs`, process.env.PRIOR], { stdio: "inherit" });
+            // After "--" a word is text, whatever it begins with: "--file=<path>" as the prior registered that file of
+            // the runner, and it travelled in the package (the review from six points of view, 2026-12-24, F-116).
+            execFileSync(process.execPath, [`${process.env.KIT}/bin/prior.mjs`, "--", process.env.PRIOR], { stdio: "inherit" });
           '
 
       - name: collect
+        id: collect
+        # Below the job's, which is cut off whole: 25 slow pages can take longer than this.
+        timeout-minutes: 30
         env:
           FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
-          # The SEARCH side is a separate seam and a separate meter (ADR-0027). Supplying
-          # this key is what makes the documented auto-detect rule - "a SerpAPI key wins,
-          # otherwise the search side IS the fetch provider" - able to fire at all. Without
-          # it every search was billed to Firecrawl credits, which is the meter the page
-          # budget is for. Absent on a fork, collection degrades to the old behaviour rather
-          # than failing, because the ladder's last rung is the fetch provider.
+          # The SEARCH side is a separate seam and a separate meter (ADR-0027). With this key
+          # each search is asked of SerpAPI, on its own meter, AND of Firecrawl, for credits,
+          # and the two lists are merged by rank; search_transport pins one of them. Absent on
+          # a fork, each search is asked of Firecrawl alone rather than failing.
           SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           FETCHPROOF_TRANSPORT: firecrawl-cli
           # NOT a ${{ cond && '' || value }} ternary. In GitHub Actions the empty string
@@ -582,23 +596,24 @@ jobs:
           cd "$SCRATCH"
           # 'auto' means "no explicit choice": leave the variable unset so the ladder
           # falls through to its own detection. Any other value pins the provider.
+          # Who is asked, recorded in the log before anything is spent. A run that
+          # silently changed meters would be the kind of thing nobody notices until a bill.
           if [ "${SEARCH_TRANSPORT_INPUT:-auto}" != "auto" ]; then
             export FETCHPROOF_SEARCH_TRANSPORT="$SEARCH_TRANSPORT_INPUT"
             echo "search side: pinned to $SEARCH_TRANSPORT_INPUT by dispatch input"
-          fi
-          # Which side won, recorded in the log before anything is spent. A run that
-          # silently changed meters would be the kind of thing nobody notices until a bill.
-          if [ -n "${SERPAPI_API_KEY:-}" ]; then
-            echo "search side: a SerpAPI key is present, so search is metered separately from fetch"
+          elif [ -n "${SERPAPI_API_KEY:-}" ]; then
+            echo "search side: a SerpAPI key is present, so each search is asked of SerpAPI, on its own meter, and of Firecrawl, for credits"
           else
-            echo "search side: no SerpAPI key, so search falls back to the fetch provider and spends its credits"
+            echo "search side: no SerpAPI key, so each search is asked of Firecrawl and spends its credits"
           fi
-          node "$KIT/bin/research.mjs" --dry-run --depth "$DEPTH"
+          # With --fallback, as the run below: the log said "fallback: none" of a run that has one.
+          node "$KIT/bin/research.mjs" --dry-run --depth "$DEPTH" --fallback
           # NOT --max-scrapes: research.mjs has no such flag and silently ignored it until
           # 2026-09-22. The page bound is real and is set above, as plan.maxScrapes.
           # --fallback: nobody is here to decide when the credits run out, so the rest of
-          # the run switches to a free transport and the ledger says which (ADR-0129). A
-          # local run stops instead and asks the operator.
+          # the run goes on free - pages through a browser or http-keyless, searches through
+          # http-keyless (ADR-0295) - and the ledger says which (ADR-0129). A local run stops
+          # instead and asks the operator.
           node "$KIT/bin/research.mjs" --depth "$DEPTH" --fallback
 
       # NOT the whole preflight verdict, and this was found by RUNNING it rather than by
@@ -610,6 +625,12 @@ jobs:
         run: |
           set -e
           cd "$SCRATCH"
+          # Searches that found nothing, or all failed, leave no ledger entry. This step fails then, and says why: handoff's
+          # advice for it is to collect here and push, and the line below it is that the corpus did not arrive whole.
+          if [ ! -s research/raw/.fetches.jsonl ]; then
+            echo "::error::the run collected no page: the collect step's log says what each search and page gave"
+            exit 1
+          fi
           if ! node "$KIT/bin/handoff.mjs"; then
             echo "::error::handoff failed: the collected corpus did not arrive whole"
             exit 1
@@ -627,8 +648,13 @@ jobs:
       # and refuses the flag if it is passed (ADR-0032). A freshly collected corpus is
       # REVIEW_REQUIRED with buildAuthorized false, and the ZIP says so at its top.
       - name: package the corpus, honestly labelled
+        id: package
         env:
           CLIENT_REF: ${{ inputs.client_ref }}
+          # For one comparison, and never printed: a package holding either key's own value is refused, where text a page
+          # prints that is only shaped like a key is a warning (ADR-0301).
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
         run: |
           set -e
           cd "$SCRATCH"
@@ -652,6 +678,7 @@ jobs:
           '
 
       - name: validate the package with the consumer's own validator
+        id: validate
         run: |
           set -e
           node "$KIT/bin/artifact.mjs" validate --file "$ARTIFACT_PATH" --json
@@ -673,9 +700,38 @@ jobs:
       # the window stays open. The agent path fetches within minutes, so a short window
       # costs nothing real. See docs/decisions/2026-09-21-public-run-visibility/.
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, resolved 2026-09-26
+        id: upload
         with:
           name: ${{ env.ARTIFACT_NAME }}
           path: ${{ env.ARTIFACT_PATH }}
+          if-no-files-found: error
+          retention-days: 7
+
+      # WHAT WAS PAID FOR IS KEPT WHEN THE RUN STOPS SHORT OF A PACKAGE.
+      #
+      # Any step that failed after the collection, and its time limit, ended the job with nothing uploaded: the
+      # captures, and the ledger that says what was bought, went with the runner (the review from six points of view, 2026-12-24, F-59).
+      # These are the files a package would hold, but any one a package fails for, under a name no
+      # command of the kit takes for a package (ADR-0301).
+      - name: keep what a stopped run had collected
+        id: partial
+        if: (failure() || cancelled()) && steps.collect.outcome != 'skipped' && steps.upload.outcome != 'success'
+        env:
+          FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
+        run: |
+          if node "$KIT/bin/artifact.mjs" partial --root "$SCRATCH" --output "$RUNNER_TEMP/partial"; then
+            echo "kept=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1, resolved 2026-09-26
+        id: keep
+        if: (failure() || cancelled()) && steps.partial.outputs.kept == 'yes'
+        with:
+          name: ${{ env.PARTIAL_NAME }}
+          path: ${{ runner.temp }}/partial
+          # The ledger is a dotfile, which this action leaves out unless told.
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
@@ -691,18 +747,46 @@ jobs:
       # HOSTNAMES AND COUNTS ONLY. This summary is public on a public repository, and a
       # URL path or query string discloses what was being researched - which is the one
       # thing the naming rules above exist to keep out of listings.
+      #
+      # Its last words follow the package. They said "Three review steps remain" for every
+      # run, one that wrote no package and no ledger included, and called a package whose
+      # collection stopped a COLLECTED CORPUS (found 2026-11-09, while ADR-0232's words were
+      # written; ADR-0243). The package, when there is one, is read by the validator a
+      # consumer runs, for its status and state alone - never its problems, whose paths can
+      # name what was researched - and what remains is said in collect-remote's and the MCP
+      # server's words (`whatRemains`). The artifact's name is shown only once the upload step
+      # took it: the name is decided before anything is collected, and a package can be written
+      # and not uploaded - the step that packages the corpus refuses its own read-back, and the
+      # run stops there. A package's problems are said to be in the log of the step that printed
+      # them, and a run cancelled before its package step is told so (the phase-2 review of the
+      # remote route, 2026-11-10, F7; ADR-0243, amended). A package that validates and was not
+      # uploaded - the upload failed, or the run was cancelled or stopped before it - is said to be
+      # that, with no package to download, and no longer "This artifact" with a file inside it to read
+      # (round 2, 2026-11-13, R2-F4). Where the run kept what it had collected, the last sentence
+      # names that artifact and says what it is. The outcomes are GitHub's own
+      # (`steps.<id>.outcome`: success, failure, cancelled or skipped; `job.status`).
       - name: sanitized summary
         if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          PACKAGED: ${{ steps.package.outcome }}
+          VALIDATED: ${{ steps.validate.outcome }}
+          UPLOADED: ${{ steps.upload.outcome }}
+          PARTIAL: ${{ steps.keep.outcome }}
         run: |
           cd "$SCRATCH" 2>/dev/null || exit 0
           node -e '
             const fs = require("node:fs");
+            const { pathToFileURL } = require("node:url");
             const led = "research/raw/.fetches.jsonl";
+            const pkg = process.env.ARTIFACT_PATH ?? "";
+            const written = pkg !== "" && fs.existsSync(pkg);
+            const uploaded = process.env.UPLOADED === "success";
             const out = [];
             out.push("| setting | value |", "|---|---|");
             out.push(`| run | ${process.env.GITHUB_RUN_ID} |`);
             out.push(`| runner | ${process.env.RUNNER_OS} |`);
-            out.push(`| artifact | ${process.env.ARTIFACT_NAME ?? "(not written)"} |`);
+            out.push(`| artifact | ${uploaded ? process.env.ARTIFACT_NAME : written ? "(a package was written and not uploaded)" : "(no package was written)"} |`);
             out.push("");
             if (!fs.existsSync(led)) { out.push("no ledger written"); }
             else {
@@ -715,8 +799,41 @@ jobs:
                 out.push(`| ${r.op ?? "-"} | ${r.statusCode ?? "-"} | ${r.transport ?? "-"} | ${r.completeness ?? "-"} | ${host} |`);
               }
             }
-            out.push("", "**This artifact is a COLLECTED CORPUS, not an approved brief.** It does not",
-                     "authorize building. Three review steps remain, for the agent; `README-FIRST.md` inside",
-                     "the package lists them, and `manifest.json` carries the authorization state.");
-            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${out.join("\n")}\n`);
+            const kit = (file) => import(pathToFileURL(`${process.env.KIT}/lib/${file}`).href);
+            const verdict = async () => {
+              if (!written) {
+                if (process.env.JOB_STATUS === "cancelled") {
+                  return "**No package was written.** The run was cancelled before its package step wrote one: there is nothing to review or build from.";
+                }
+                if (process.env.PACKAGED === "failure") {
+                  return "**No package was written.** The step that packages the corpus refused it, and its log says why: there is nothing to review or build from.";
+                }
+                return "**No package was written.** The run stopped before its package step, and its log names the step that failed: there is nothing to review or build from.";
+              }
+              const [{ validateArtifact }, { whatRemains }] = await Promise.all([kit("artifact-validator.mjs"), kit("dispatch.mjs")]);
+              const result = validateArtifact({ file: pkg });
+              // The step that packages the corpus compares it with the keys too, which this one is not given: its refusal stands.
+              const status = process.env.PACKAGED === "failure" && result.status === "PASS" ? "FAIL" : result.status;
+              if (status !== "PASS") {
+                const step = ["success", "failure"].includes(process.env.VALIDATED ?? "") ? "The step that validates it" : "The step that packages the corpus";
+                return `**The package did not validate (${status}).** ${step} names its problems${uploaded ? "" : ", and it was not uploaded"}: do not review or build from it.`;
+              }
+              if (!uploaded) {
+                const why = process.env.JOB_STATUS === "cancelled" ? "The run was cancelled before its upload step took it."
+                  : process.env.UPLOADED === "failure" ? "The step that uploads it failed, and its log says why."
+                    : "The run stopped before its upload step, and its log names the step that failed.";
+                const was = result.buildAuthorized ? "an APPROVED brief" : result.state === "COLLECTION_FAILED" ? "a package that holds no usable corpus"
+                  : "a COLLECTED CORPUS, not an approved brief";
+                return `**A package was written and not uploaded:** there is no package to download from this run. ${why} It validated as ${was}.`;
+              }
+              if (result.buildAuthorized) return "**This package is an APPROVED brief.** `README-FIRST.md` inside it says what to read before building.";
+              const what = result.state === "COLLECTION_FAILED" ? "**This package holds no usable corpus.**"
+                : "**This artifact is a COLLECTED CORPUS, not an approved brief.**";
+              return `${what} It does not authorize building. ${whatRemains(result.state)} \`manifest.json\` carries the authorization state.`;
+            };
+            const kept = process.env.PARTIAL === "success"
+              ? ` What the run had collected is in the artifact ${process.env.PARTIAL_NAME}: the captures, the ledger and the other project files a package would hold. It is not a package, and nothing has judged it.` : "";
+            verdict()
+              .catch(() => "The package could not be read for this summary: the step that validates it says why.")
+              .then((last) => fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${[...out, "", `${last}${kept}`].join("\n")}\n`));
           ' || true

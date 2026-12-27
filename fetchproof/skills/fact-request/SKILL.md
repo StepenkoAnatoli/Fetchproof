@@ -23,11 +23,15 @@ research/requests/<id>.json        id: lower-case letters, digits and dashes
   "urls":    ["https://<the page that owns the fact>"],
   "queries": ["<a search, when no owner page is known>"],
   "prefer":  ["<owner domain>"],          optional
-  "unknown": "U-NN",                      optional: an existing contract row
+  "unknown": "U-NN",                      optional: an existing contract row that is not CLOSED
   "maxPages": 4,                          optional: at most the collector's cap
   "topic":   "<a whole new project>"      optional, instead of one fact in this one
 }
 ```
+
+To have a closed fact checked again, leave `unknown` out once its capture is older than the plan's
+`refreshDays` (30 days unless changed); until then a request does not fetch the page again, so ask for
+a `freshness-recheck` in prose (below).
 
 The collector pulls it, checks it, adds the contract row and the plan entry, collects with
 the same `research.mjs`, and pushes the corpus with its ledger, plus `<id>.result.json`
@@ -37,16 +41,20 @@ beside your request. Pull, and read the result:
   and current authored brief in the Git corpus. Run handoff, preflight and
   `brief.mjs --state`; stop dependent building until the complete review is present
   (ADR-0150). The result alone does not authorize building.
-- `partial`: credits ran out after some pages were collected. The collector pauses without
+- `partial`: credits ran out before the request was done, perhaps before it had any page. The collector pauses without
   switching transports; the result records the target, unknown, pages spent, and remaining
   allowance. The operator can top up and press Resume, after which the collector continues
   that same request without resetting its page cap.
-- `refused`: its `problems` say why (a page on an internal address, too many pages, a
-  missing field). Fix the request under a new id.
+- `refused`: its `problems` say why (a page on an internal address, too many pages, more
+  paid searches than the collector allows a day, a missing field). Fix the request under a
+  new id.
 - `failed`: its `detail` says why. When no page could be fetched, its `next` says what to
   change - another owner page in `urls`, or a search in `queries`. Edit the request and push
-  it: a changed request is processed again, on the contract row it already has.
-- no result yet: the request is waiting, either for today's cap, for the operator to top up
+  it: a changed request is processed again, on the contract row it already has, and its
+  searches are asked, and paid for, again. One with a `topic` goes under a new id instead,
+  as its first try made the topic's folder.
+- no result yet: the request is waiting, either for today's cap on pages or on paid
+  searches, for the operator to top up
   the credits, for the operator to approve a folder for new topics (a `topic` request), or
   for the collector to retry delivery of a previous result.
 
@@ -87,3 +95,6 @@ Meanwhile: <what is being built that does not depend on it, or "stopped">
   failure this kit exists to prevent.
 - When handoff or preflight is what failed, the request says which check and quotes its
   output; that is the fact the collector needs.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

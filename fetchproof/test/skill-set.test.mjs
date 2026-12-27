@@ -11,8 +11,9 @@
 //   skill that collects (ADR-0010: a builder does not collect).
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, fs, path, KIT_ROOT, tempDir, Unsupported } from './harness.mjs';
-import { writeText } from '../lib/core.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, tempDir, makeProject, makePassingProject, Unsupported, gitsOwnShell } from './harness.mjs';
+import { sha256, writeText } from '../lib/core.mjs';
+import { listTree, SKILLS_REVISION } from '../lib/shipped.mjs';
 
 describe('skill-set');
 
@@ -72,6 +73,50 @@ test('the router names every skill the kit ships exactly once, research-first in
   const expected = ['research-first', ...names()].sort();
   assert.deepEqual([...listed].sort(), expected, 'the router table and skills/ disagree');
   assert.equal(new Set(listed).size, listed.length, 'a skill is listed twice');
+  // Fable's review, 2026-12-24, F-39: the page that says what the install touches said "the shipped skill set", and named one.
+  const readme = fs.readFileSync(path.join(KIT_ROOT, '..', 'README.md'), 'utf8');
+  assert.deepEqual(names().filter((name) => !readme.includes(`\`${name}\``)), [], 'README.md does not name these skills, which the install writes');
+});
+
+// Fable's review, 2026-12-24, F-78 and F-38: LICENSE, NOTICE and LICENSES/ stand at the repository's root, which no install copies. What went into a
+// kit's home, a project's skills and a new project named no licence, and two skills said nowhere whose text they follow (ADR-0130, amended).
+test('whatever an install or a new project writes says what licence it is under, and a skill that follows another carries its notice', () => {
+  const read = (...at) => fs.readFileSync(path.join(KIT_ROOT, ...at), 'utf8').replaceAll('\r\n', '\n');
+  assert.equal(read('LICENSE'), read('..', 'LICENSE'), 'the licence of the deployed kit is not the repository\'s');
+  const own = `under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0\n${read('LICENSE').match(/^Required Notice: .*$/m)[0]}\n`;
+  const received = [...read('..', 'REUSE.toml').matchAll(/"fetchproof\/(skills\/[^"]+)"/g)].map((m) => m[1]);
+  assert.ok(received.length > 10, 'the premise: REUSE.toml lists what was received');
+  const texts = ['template/AGENTS.md', ...['skill', 'skills'].flatMap((dir) => listTree(path.join(KIT_ROOT, dir)).map((rel) => `${dir}/${rel}`))]
+    .filter((rel) => !rel.endsWith('/LICENSE.txt') && !received.some((p) => (p.endsWith('/**') ? rel.startsWith(p.slice(0, -2)) : rel === p)));
+  assert.deepEqual(texts.filter((rel) => !read(rel).endsWith(own)), [], 'the kit\'s own, and without its licence at the end');
+  const licences = Object.fromEntries([...new Set(received.map((p) => p.split('/')[1]))].map((name) => [name, read('skills', name, 'LICENSE.txt')]));
+  assert.deepEqual(Object.keys(licences).filter((name) => !licences[name].endsWith(read('..', 'LICENSES', 'Apache-2.0.txt'))), [], 'received, and without the text of its licence');
+  const mit = read('..', 'LICENSES', 'MIT.txt');
+  const permission = mit.slice(mit.indexOf('Permission is hereby granted'));
+  const followed = mit.match(/^Copyright .*$/gm);
+  assert.equal(followed.length, 2, 'the premise: two skills follow another');
+  for (const line of followed) {
+    assert.equal(Object.values(licences).filter((text) => text.includes(`${line}\n\n${permission}`)).length, 1, `${line}: with its permission in the folder of one skill`);
+    assert.ok(read('..', 'NOTICE').includes(line), `${line}: in NOTICE`);
+  }
+  // The recorded answers among the tests' fixtures hold whole pages of others, an install copies them, and the licence beside them claimed the
+  // tests (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 6). Nor does that licence name a file that is not there.
+  const answers = fs.readdirSync(path.join(KIT_ROOT, 'test', 'fixtures')).filter((name) => name.endsWith('.json')).map((name) => `fetchproof/test/fixtures/${name}`);
+  assert.ok(answers.length >= 7, `${answers.length} recorded answers - this test is looking in the wrong place`);
+  const preamble = read('LICENSE').split('\n# ')[0];
+  const [captured] = read('..', 'REUSE.toml').split('[[annotations]]').filter((text) => text.includes('LicenseRef-Captured-Page'));
+  for (const [where, text] of Object.entries({ LICENSE: preamble, NOTICE: read('..', 'NOTICE'), 'REUSE.toml': captured })) {
+    const named = (text.match(/fetchproof\/test\/fixtures\/[\w.*-]+[.]json/g) ?? []).map((glob) => new RegExp(`^${glob.replaceAll('.', '[.]').replaceAll('*', '[^/]*')}$`));
+    assert.deepEqual(answers.filter((file) => !named.some((glob) => glob.test(file))), [], `${where} does not name these`);
+  }
+  assert.deepEqual(preamble.match(/\S*NOTICE\b\S*/g).filter((name) => !name.startsWith('https://')), [], 'the deployed licence names a file that no install copies');
+});
+
+// ADR-0305: an older kit leaves the copy of a newer one by this number alone, where a project shared by two machines holds the skills.
+test('SKILLS_REVISION is raised with every change to a shipped skill', () => {
+  const files = ['skill', 'skills'].flatMap((dir) => listTree(path.join(KIT_ROOT, dir)).map((rel) => `${dir}/${rel}`)).sort();
+  const digest = sha256(files.map((rel) => `${rel}\n${fs.readFileSync(path.join(KIT_ROOT, ...rel.split('/')), 'latin1').replaceAll('\r\n', '\n')}`).join('\n')).slice(0, 16);
+  assert.deepEqual([SKILLS_REVISION, digest], [6, '5c6c528eb79fdd7d'], `a shipped skill changed: raise SKILLS_REVISION in lib/shipped.mjs by one, and write [${SKILLS_REVISION + 1}, '${digest}'] here`);
 });
 
 test('the router never sends a builder to a skill that collects', () => {
@@ -102,9 +147,7 @@ test('the router never sends a builder to a skill that collects', () => {
 });
 
 test('auto-build readiness script rejects a missing --base value', () => {
-  const candidates = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
-  const bash = candidates.find((candidate) => spawnSync(candidate, ['-c', 'echo ok'],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout?.trim() === 'ok');
+  const bash = gitsOwnShell('bash');
   if (!bash) throw new Unsupported('NO_BASH', 'bash is required to run the auto-build readiness script');
 
   const script = path.join(SET, 'auto-build', 'scripts', 'pr-readiness.sh');
@@ -120,9 +163,7 @@ test('auto-build readiness script rejects a missing --base value', () => {
 });
 
 test('auto-build readiness script accepts hyphen-leading base refs', () => {
-  const candidates = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe'];
-  const bash = candidates.find((candidate) => spawnSync(candidate, ['-c', 'echo ok'],
-    { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout?.trim() === 'ok');
+  const bash = gitsOwnShell('bash');
   if (!bash) throw new Unsupported('NO_BASH', 'bash is required to run the auto-build readiness script');
 
   const script = path.join(SET, 'auto-build', 'scripts', 'pr-readiness.sh');
@@ -138,12 +179,53 @@ test('auto-build readiness script accepts hyphen-leading base refs', () => {
   }
 });
 
+// The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 13 and 15. For a branch behind its base the script said to
+// rebase it, which a pushed branch can take up by a forced push alone, and no force is allowed; and it ended READY by naming the Mandate's
+// GO MERGE, which approves no head. The base comes in by a merge, and the head that merge makes needs the owner's reply on itself.
+test('auto-build takes a moved base into a pushed branch by a merge, and its readiness script accepts that head and asks for the reply on it', () => {
+  const bash = gitsOwnShell('bash');
+  if (!bash) throw new Unsupported('NO_BASH', 'bash is required to run the auto-build readiness script');
+  const dir = tempDir('fetchproof-readiness-');
+  const slashed = (p) => p.split(path.sep).join('/');
+  // A stand-in for gh: signed in, and answering with the pull request in a file.
+  fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\n[ "$1" = auth ] || cat "$GH_ANSWER"\n', { mode: 0o755 });
+  const answer = path.join(dir, 'pull-request.json');
+  const env = { ...process.env, GH_ANSWER: slashed(answer), PATH: [dir, path.dirname(process.execPath), process.env.PATH].join(path.delimiter) };
+  const head = 'a1b2c3d4'.repeat(5);
+  const asked = (mergeStateStatus) => {
+    writeText(answer, JSON.stringify({ number: 7, url: 'https://example.invalid/pull/7', state: 'OPEN', isDraft: false, baseRefName: 'main', headRefName: 'work', headRefOid: head,
+      mergeable: 'MERGEABLE', mergeStateStatus, reviewDecision: '', statusCheckRollup: [] }));
+    return spawnSync(bash, [slashed(path.join(SET, 'auto-build', 'scripts', 'pr-readiness.sh')), '7', '--base', 'main'], { env, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+  };
+  const behind = asked('BEHIND');
+  assert.equal(behind.status, 1, `${behind.stdout}${behind.stderr}`);
+  assert.match(behind.stdout, /^FAIL: branch is behind base .*; merge the base in, per merge-protocol section 2$/m);
+  const ready = asked('CLEAN');
+  assert.equal(ready.status, 0, `${ready.stdout}${ready.stderr}`);
+  assert.ok(ready.stdout.includes(`@ ${head}\n`), ready.stdout);
+  assert.match(ready.stdout, /^READY\nLead still confirms: .*; the owner's reply approving that SHA is in MANDATE\.md and RUN\.md\.\n$/m);
+  const protocol = fs.readFileSync(path.join(SET, 'auto-build', 'references', 'merge-protocol.md'), 'utf8').replace(/\s+/g, ' ');
+  assert.match(protocol, /Rebase only a branch that was never pushed\. Once it is pushed, merge the base in/);
+  assert.match(protocol, /\`CONFLICTING\` \| base moved \| [^|]*merge the base in[^|]*section 5's approval for the new head/);
+  assert.match(protocol, /Any push, fix, rebase or merged base update changes the head and lapses approval/);
+});
+
+// The same review, finding 23: what a run may remove after the merge is what the Mandate named, and the Mandate had no line that could name
+// the builders' or break-test's worktrees, so each run left them.
+test('the Mandate, the standing one and the section a project pastes each have the line that lets a run remove its own worktrees', () => {
+  const at = (...names) => fs.readFileSync(path.join(SET, 'auto-build', ...names), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ');
+  assert.match(at('references', 'merge-protocol.md'), /List the run's branches and worktrees, the builders', break-test's and the working one, and remove only what the Mandate named/);
+  const line = /remove this run's builder and break-test worktrees and branches(?: after merge)?:? (?:<yes\/no>|yes)/g;
+  assert.deepEqual([at('references', 'mandate.md'), at('assets', 'claude-md-auto-build-mandate.md')].map((text) => (text.match(line) ?? []).length), [2, 1]);
+});
+
 test('the router names no model and no runtime (ADR-0012)', () => {
   assert.doesNotMatch(router(), /\b(claude|gpt|gemini|opus|sonnet|haiku|copilot|codex|cursor)\b/i);
 });
 
 test('deploy puts every skill in every skill root, beside research-first, and --into the project', async () => {
   const { deploy, shippedSkills, deployedDrift } = await import('../lib/installer.mjs');
+  const { readInstallState, runtimePaths } = await import('../lib/machine.mjs');
   const rootA = tempDir('fetchproof-skillset-a-');
   const rootB = tempDir('fetchproof-skillset-b-');
   const project = tempDir('fetchproof-skillset-project-');
@@ -159,6 +241,8 @@ test('deploy puts every skill in every skill root, beside research-first, and --
 
   const result = deploy({ from: KIT_ROOT, kitHome, env, into: project });
   assert.equal(result.ok, true);
+  // What an install used is in its record, which an approval of edits and an uninstall go by (ADR-0063, amended 2026-12-27).
+  assert.deepEqual(readInstallState(env).installedInto, { settings: [runtimePaths(env).settingsPath], skillRoots: [rootA, rootB] });
   const set = shippedSkills(KIT_ROOT);
   assert.deepEqual(set, names());
   for (const root of [rootA, rootB, path.join(project, '.claude', 'skills')]) {
@@ -192,6 +276,62 @@ test('auto-build carries the kit note that governs it, and the router points at 
   const route = table(router(), 'Step 3: route by task (once building is allowed)')
     .find(([, use]) => use.includes('`auto-build`'));
   assert.ok(route && route[1].includes('references/fetchproof.md'), 'the router does not point auto-build at its note');
+});
+
+// The phase-2 review of the pages, the skills and the tests (2026-12-27), findings 3, 11 and 18: what auto-build and lead-orchestrator are told
+// in a project whose own research is open, and on a builder. The run's ledger and a topic's project went to folders both gates refuse then;
+// doctor's READY was asked for, which only the finished research gives; and the audit stage went to a skill that a builder may not run.
+test('a run that starts in an unfinished project is sent to folders the gate lets through, past the blockers that only its research removes', async () => {
+  const { isPhaseOneEdit } = await import('../lib/gate.mjs');
+  const { runDoctor } = await import('../lib/doctor.mjs');
+  const folded = (text) => text.replace(/\s+/g, ' ');
+  const note = (skill) => fs.readFileSync(path.join(SET, skill, 'references', 'fetchproof.md'), 'utf8');
+  const texts = { 'auto-build': note('auto-build'), 'lead-orchestrator': note('lead-orchestrator'), 'skill-router': router() };
+  const lets = (folder) => isPhaseOneEdit(KIT_ROOT, `${folder.replace(/<[^>]*>/g, 'x')}RUN.md`);
+  assert.deepEqual(['docs/orchestration/<date>-<slug>/', 'docs/research/<date>-<topic>/'].map(lets), [false, false], 'the premise: the gate refuses these while it fails');
+  for (const [skill, folders] of [['auto-build', ['orchestration', 'topics']], ['lead-orchestrator', ['orchestration', 'topics']], ['skill-router', ['topics']]]) {
+    const text = folded(texts[skill]);
+    assert.match(text, /[Ww]hile the project's own gate fails\W/, skill);
+    for (const folder of folders) {
+      const named = text.match(new RegExp(`\`((?:[\\w.-]+/)*${folder}/(?:<[^\`]*)?)\``, 'g'))?.map((name) => name.slice(1, -1)).filter((name) => !name.startsWith('docs/')) ?? [];
+      assert.ok(named.length > 0 && named.every(lets), `${skill}, ${folder}: ${named.join(', ') || 'no folder the gate lets through'}`);
+    }
+  }
+  // What doctor blocks on in a new project and not in a finished one is passed over, by name, at each place that has a blocker stop a run or be
+  // resolved first.
+  const dir = tempDir('fetchproof-unfinished-');
+  writeText(path.join(dir, 'c.json'), JSON.stringify({ role: 'collector' }));
+  const env = { ...process.env, FETCHPROOF_CONFIG: path.join(dir, 'c.json'), FETCHPROOF_INSTALL_STATE: path.join(dir, 'install.json'), GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1' };
+  const blockers = (root) => runDoctor(root, { env, gitPaths: { env }, probe: () => ({ installed: true, authenticated: true, version: '1.4.0', credits: 940 }), record: false })
+    .findings.filter(({ severity }) => severity === 'fail').map(({ name }) => name);
+  const finished = blockers(makePassingProject());
+  const own = blockers(makeProject(tempDir(), { content: true })).filter((name) => !finished.includes(name));
+  assert.deepEqual(own, ['preflight', 'ledger-missing']);
+  for (const [skill, text] of Object.entries(texts)) {
+    const places = text.split(/\n(?=\|)|\n\s*\n/).map(folded).filter((part) => /\bblocker\b|\bresolve it before\b/.test(part));
+    assert.deepEqual([places.length > 0, places.filter((part) => !part.includes(own.map((name) => `\`${name}\``).join(' and ')))], [true, []], skill);
+    // A ledger that was lost on the way is not research that is unfinished: the second is passed over by what handoff says, which says it of no
+    // project whose ledger is gone (the last review before the push, 2026-12-27, finding 12).
+    assert.deepEqual(places.filter((part) => !part.includes('`ledger-missing` (the second only while `handoff` says that nothing has been collected in this project)')), [], skill);
+  }
+  const lost = makePassingProject();
+  fs.rmSync(path.join(lost, 'research', 'raw', '.fetches.jsonl'));
+  assert.deepEqual(blockers(lost).filter((name) => own.includes(name)), own, 'the premise: a lost ledger has the same two blockers');
+  const says = [makeProject(tempDir(), { content: true }), lost]
+    .map((root) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'handoff.mjs')], { cwd: root, env, encoding: 'utf8' }).stdout.includes('nothing has been collected in this project'));
+  assert.deepEqual(says, [true, false]);
+});
+
+test('auto-build\'s kit note says what a builder does in each stage that a collecting skill performs, and that skill does not stop it', () => {
+  const collects = table(router(), 'Skill table').filter(([, c]) => c === 'yes').map(([name]) => name);
+  const stages = table(fs.readFileSync(path.join(SET, 'auto-build', 'SKILL.md'), 'utf8'), 'Quick reference').filter(([, , by]) => collects.some((name) => by.includes(name)));
+  assert.ok(stages.length > 0, 'the premise: no collecting skill performs a stage of auto-build');
+  const sections = fs.readFileSync(path.join(SET, 'auto-build', 'references', 'fetchproof.md'), 'utf8').split(/^## /m);
+  for (const [n, name, by] of stages) {
+    const said = sections.find((text) => text.startsWith(`Stage ${n}: `)) ?? '';
+    assert.match(said, /On a builder\W[^]*\bcollect nothing\b/, `Stage ${n}, ${name}`);
+    for (const skill of collects.filter((one) => by.includes(one))) assert.match(fs.readFileSync(path.join(SET, skill, 'SKILL.md'), 'utf8'), /`role=builder`, collect nothing\b/, skill);
+  }
 });
 
 test('every references/*.md a shipped skill names is shipped where it says (ADR-0190)', () => {
@@ -266,6 +406,27 @@ test('lead-orchestrator\'s kit note puts the E-## rows, cite-in-code and contrac
   assert.match(builder, /`E-##` comment[^.]*naming its `EVIDENCE\.md` path when the project is not the repository root/,
     'the builder brief\'s cite-in-code rule no longer names the EVIDENCE.md path outside the root');
   assert.match(builder, /`contract-tests` rule[^.]*red-first[^.]*`E-##: /, 'the builder brief no longer carries the contract-tests rule');
+  // The phase-2 review of the pages, the skills and the tests (2026-12-27), finding 12: a builder owns its unit's files and was to commit each green
+  // step, and in a scaffolded project the gate refuses code without its row in the map, which two builders' rows then conflict in. The lead
+  // commits each unit with its row, and no text of the skill has a builder commit.
+  assert.match(builder, /The builder commits nothing and writes no row in `docs\/ARCHITECTURE\.md`/);
+  assert.match(builder, /The lead writes the unit's row as it commits the unit/);
+  const skill = ['SKILL.md', ...['agent-briefs', 'careful-execution', 'run-ledger'].map((name) => `references/${name}.md`)]
+    .map((rel) => [rel, fs.readFileSync(path.join(SET, 'lead-orchestrator', ...rel.split('/')), 'utf8').replace(/<!--[\s\S]*?-->/g, '').replace(/\s+/g, ' ')]);
+  assert.deepEqual(skill.filter(([, text]) => !/\b[Cc]ommits? nothing\b|until the lead commits it/.test(text)).map(([rel]) => rel), [], 'these do not say who commits a unit');
+  assert.deepEqual(skill.filter(([, text]) => /\bcommit(?:s|ted)?(?: only| each time)?,? (?:only )?to (?:your|its|their) (?:own )?branch|cherry-pick|on the builder branch/i.test(text)).map(([rel]) => rel), [], 'these have a builder commit');
+  // And with nothing committed, each says how a guard taken out for a test is put back: `git checkout` gave back the commit the unit started from,
+  // and the stash is one list for all worktrees (the last review before the push, 2026-12-27, finding 4). One wording in the three.
+  const RESTORE = 'Nothing of yours is committed, so copy a file to your temporary directory before you mutate or revert it, and restore it from there. '
+    + 'Never `git checkout`, `restore`, `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all worktrees.';
+  const { 'references/agent-briefs.md': briefs, 'references/careful-execution.md': careful } = Object.fromEntries(skill);
+  const brief = (title) => briefs.slice(briefs.indexOf(`## ${title} `)).split('REPORT ')[0];
+  const says = { builder: brief('4. Builder'), fixer: brief('5. Fix'), discipline: careful.slice(careful.indexOf('DISCIPLINE Before')) };
+  for (const [who, text] of Object.entries(says)) assert.ok(text.includes(RESTORE), `the ${who}'s text does not say how to restore a file`);
+  for (const who of ['builder', 'fixer']) assert.match(says[who], /Temporary directory: <path>/, `the ${who} is given no temporary directory`);
+  // So what a run finds uncommitted may be a finished unit, which the run's record says (the same review, finding 13).
+  const resuming = fs.readFileSync(path.join(SET, 'auto-build', 'references', 'fetchproof.md'), 'utf8').split('## Resuming')[1].replace(/\s+/g, ' ');
+  assert.match(resuming, /Uncommitted changes, in a builder's worktree too, are the work of a unit that is not integrated: `RUN\.md` says whether it was accepted\./);
 });
 
 test('lead-orchestrator\'s kit note has a research reviewer with five checks and no gate token (ADR-0196)', () => {
@@ -406,10 +567,12 @@ test('the kit\'s own copy in a project bound earlier is still updated after the 
 test('a set skill is mirrored: a file the kit no longer ships is drift, and the next deploy removes it', async () => {
   const { deploy, deployedDrift, driftNote } = await import('../lib/installer.mjs');
   const { from, root, project, env, kitHome } = sandbox('fetchproof-skillset-mirror');
+  const dropped = path.join(from, 'skills', 'break-test', 'references', 'retired.md');
+  writeText(dropped, 'a reference a later kit dropped\n');
   assert.equal(deploy({ from, kitHome, env, into: project }).ok, true);
   const orphans = [path.join(root, 'break-test', 'references', 'retired.md'),
     path.join(project, '.claude', 'skills', 'break-test', 'references', 'retired.md')];
-  for (const file of orphans) writeText(file, 'a reference a later kit dropped\n');
+  fs.rmSync(dropped);
   const drift = deployedDrift({ from, kitHome, env });
   assert.ok(drift.skills.some((s) => s.location === path.join(root, 'break-test') && s.extra.includes('references/retired.md')),
     'the orphaned file was not reported');

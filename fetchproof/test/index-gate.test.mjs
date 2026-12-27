@@ -53,6 +53,26 @@ test('materializeIndex writes the index content to a scratch dir and touches not
   }
 });
 
+// The phase-2 review of the gates, the config and the install, round 6 (2026-12-25), finding 14: on Windows a healthy commit was blocked as
+// "could not materialise the index" where 250 names of a project deep below the top passed 32,767 characters in one command, or a copy's
+// path passed 260. The names go in parts by their length, and git is told to take long paths (ADR-0024, amended).
+test('the index is read out whatever the length of its names, in one command and in the scratch folder', () => {
+  const dir = makeRepo();
+  const deep = path.join('research', 'notes', 'which-provider-supports-split-payouts-for-sellers-in-the-union'.repeat(2));
+  for (let i = 0; i < 260; i += 1) writeText(path.join(dir, deep, `a-page-of-the-${i}.md`), `${i}\n`);
+  git(dir, ['-c', 'core.longpaths=true', 'add', '-A', '-f']);   // the repository itself asks for no long paths
+  const tmp = path.join(tempDir('fp-deep-'), 't'.repeat(100));
+  fs.mkdirSync(tmp);
+  const commands = [];
+  const run = (args, options) => { commands.push(args); try { return execFileSync('git', args, { cwd: options.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch { return null; } };
+  const held = materializeIndex(dir, { run, tmp });
+  assert.equal(held.ok, true, held.detail);
+  assert.equal(readText(path.join(held.root, deep, 'a-page-of-the-259.md')).trim(), '259');   // its line end is git's config's
+  assert.equal(held.files, git(dir, ['ls-files', 'research']).trim().split('\n').length);
+  const longest = Math.max(...commands.map((args) => args.join(' ').length));
+  assert.ok(longest < 9000, `one command held ${longest} characters, and a Windows command line holds 32,767`);
+});
+
 test('F08: a staged OPEN contract BLOCKS even when the working tree says CLOSED', () => {
   const dir = makeRepo();
 

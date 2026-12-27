@@ -1,7 +1,7 @@
 # ADR-0050 — A command that runs the kit is quoted, and a project that travels spells it `$HOME`
 
-- **Date:** 2026-09-27
-- **Status:** accepted
+- **Date:** 2026-09-27 (amended 2026-12-25, below)
+- **Status:** accepted; amended 2026-12-25 (a path is printed bare only where every shell takes it so)
 - **Area:** scaffold, templates, the collector's packages
 - **Evidence:** [`docs/decisions/2026-09-27-kit-path-spelling`](../decisions/2026-09-27-kit-path-spelling/research/BRIEF.md)
 
@@ -68,3 +68,25 @@ not help: bash and zsh expand a tilde only when it is unquoted (E-06, E-13).
 Windows PowerShell 5.1 ceasing to be the shell Windows ships, with every supported PowerShell
 expanding `~` by default. Or the operator settling on cmd, which would make `%USERPROFILE%` the
 primary spelling.
+
+## Amendment, 2026-12-25 - a path is printed bare only where every shell takes it so
+
+Fable's review (2026-12-24), F-85. A printed command quoted the kit's path for white space alone. An apostrophe, as in
+`C:\Users\O'Brien`, opens a string in PowerShell and sh, `&` and `;` end the command, and Git Bash, the shell an agent has on
+Windows, drops each backslash. The path is bare now where it is letters, digits and `_ . / : -` alone, and in double quotes
+otherwise (`shellPath`). It is one rule for every command that names a path of the kit, the hook's `Run:` line and the `chmod` of a
+hook that cannot run among them (ADR-0218's lines of 2026-11-15).
+
+In double quotes sh and PowerShell still read a `$` and a backtick, and cmd.exe a `%`. No one spelling reaches all of them there,
+and none is claimed.
+
+## Amendment, 2026-12-25 - a new project spells the standard place by `$HOME` unless told otherwise
+
+Fable's review, 2026-12-24, F-93. Decision 2 kept this machine's absolute path for a project scaffolded locally. Its files
+are pushed all the same. They gave away the account's name, and told the builder to run its first command at a path that
+only the collector has.
+
+`new-project` without `--kit` now writes `$HOME/.agents/fetchproof` where the kit stands at that place (`kitSpelling`).
+Each shell that decision 2 names reads it there. The full path stays in two cases: a kit that stands elsewhere, and a
+machine where a shell's home is not the one node gives the kit. Git's sh on Windows takes HOME, or HOMEDRIVE and HOMEPATH,
+before USERPROFILE (measured 2026-12-25), so a domain account's home drive can differ. For cmd, decision 3 holds.

@@ -1,7 +1,8 @@
 # ADR-0141: The installer records no hand-on to another copy of the kit's gate
 
 Date: 2026-10-04
-Status: accepted. Supersedes one rejection in ADR-0134 ("have the install skip recording a
+Status: accepted; superseded in part by ADR-0112's amendment of 2026-12-25 (git's record counts before the install state's,
+a folder that is gone is not brought back once git's is unset, and the uninstall asks the same rule). Supersedes one rejection in ADR-0134 ("have the install skip recording a
 kit folder"); refines ADR-0112 (the hand-on) and ADR-0134 (the finding). A bug fix under the
 freeze (ADR-0117): no new command, flag, key or check.
 

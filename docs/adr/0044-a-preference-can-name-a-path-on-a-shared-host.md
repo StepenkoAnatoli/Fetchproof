@@ -41,6 +41,8 @@ path form, and a test pins that they do.
 - **A separate `prefer_paths` input.** `collect.yml` uses 9 of the 10 dispatch inputs
   GitHub allows, and a test says the next one must be a decision. Spending it on a second
   list that has to be kept in step with the first is the wrong use of the last slot.
+  [2026-12-23: GitHub documents 25 inputs, not ten, so no last slot was at stake. A second list to keep in
+  step with the first is reason enough.]
 - **Regular expressions or globs.** A dispatch input that the runner evaluates as a regex
   is a denial-of-service surface, and a pattern cannot be reviewed at a glance the way a
   path can.

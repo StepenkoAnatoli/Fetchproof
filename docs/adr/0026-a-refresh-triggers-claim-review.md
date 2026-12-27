@@ -1,7 +1,7 @@
 # ADR-0026 — A refresh triggers claim review; it never substitutes silently
 
 - **Date:** 2026-09-17
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-26, below (the reason is recorded where the citation moves to)
 - **Area:** the check registry, evidence freshness
 
 ## Context
@@ -101,3 +101,16 @@ checks that judge whether a capture is any good, before the ones that judge tidi
   pretended: it needs the adapter's field verified against a pinned CLI version before
   anything is built on it, which is a collection task on the collector machine. Recorded as
   outstanding rather than half-implemented.
+
+## Amendment, 2026-12-26 - the reason is recorded where the citation moves to
+
+The decision's words offered a second way out, "or record why the earlier reading still holds", and no check reads such a
+record. Written in either row's Finding, in the Evidence cell or in a note, it ended nothing (the phase-2 review of the
+reader, 2026-12-26, finding 26). A moved citation ends the finding, and so do quoted words that the new capture still holds
+(ADR-0193).
+
+The finding says now: move the citation to the new row, and record there why the earlier reading still holds, if it does. What
+the check asks does not change.
+
+Rejected: a check that accepts the recorded reason. It could not tell a claim somebody re-read from one nobody did, which is
+what this record is for.

@@ -16,7 +16,7 @@
         "properties": {
           "principalId": { "type": "string", "minLength": 1 },
           "roleId": { "type": "string", "minLength": 1 },
-          "package": { "type": "string", "enum": ["R28", "R29", "R30", "R31", "R32", "*"] },
+          "package": { "type": "string", "enum": ["R28", "R29", "R30", "R31", "R32", "R33", "*"] },
           "scope": { "type": "string", "minLength": 1 },
           "validFrom": { "type": "string", "minLength": 1 },
           "validUntil": { "type": "string", "minLength": 1 },

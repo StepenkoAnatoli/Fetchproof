@@ -1,5 +1,7 @@
 # Careful Execution
 
+<!-- Modified by Fetchproof on 2026-12-27: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04) and, until this change, shipped as received (ADR-0190); the discipline block leaves the commit to the lead, and says how a file is restored (ADR-0190, amended). -->
+
 The working discipline that keeps orchestrated work reliable. It is the `careful-coding` skill
 compressed for two audiences: sub-agents, who cannot see this skill or that one and therefore
 receive the discipline inside their brief; and the lead, whose mistakes are mostly about trusting
@@ -40,7 +42,11 @@ DISCIPLINE   Before changing anything:
                failure, concurrent writes, partial write on crash. Never swallow an error.
              - Nothing temporary in the final code: no hardcoded paths, credentials, debug output,
                test-only values.
-             - Work in steps you can check; commit to your branch when a step is green.
+             - Work in steps you can check. Commit nothing: the lead commits the work.
+             - Nothing of yours is committed, so copy a file to your temporary directory before you
+               mutate or revert it, and restore it from there. Never `git checkout`, `restore`,
+               `reset`, `clean` or `stash`: they take uncommitted work, and the stash is one for all
+               worktrees.
              After writing:
              - Run the tests that cover the change, then the wider affected set; run lint and
                type checks if the project has them. Read the output, not the exit code:

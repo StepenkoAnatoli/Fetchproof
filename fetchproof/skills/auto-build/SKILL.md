@@ -6,7 +6,7 @@ metadata:
   version: "1.0"
   origin: Auto-Build Mode (research-to-production autonomous builder), 2026-10-04
 ---
-<!-- Modified by Fetchproof: ADR-0146 adaptations and 2026-10-08 approval-summary corrections (description, purpose, stage table, research/design handoffs, Mandate, merge and stop summaries), plus ADR-0150 complete-review guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-10-22 the ledger reference was returned to lead-orchestrator's `references/run-ledger.md`, as received, once lead-orchestrator 2.0 shipped it (ADR-0190). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 adaptations and 2026-10-08 approval-summary corrections (description, purpose, stage table, research/design handoffs, Mandate, merge and stop summaries), plus ADR-0150 complete-review guidance. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-10-22 the ledger reference was returned to lead-orchestrator's `references/run-ledger.md`, as received, once lead-orchestrator 2.0 shipped it (ADR-0190). On 2026-12-24 the stop conditions name a research project's gate as preflight does, on 2026-12-25 Stage 8 removes only the branches the Mandate named, and on 2026-12-27 a moved base is brought in without a rebase once the branch is pushed (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 Inside a Fetchproof project, `references/fetchproof.md` governs this run; where it and this
 file differ, it wins.
@@ -234,7 +234,7 @@ Record that reply and its full SHA in `MANDATE.md` and `RUN.md`. Any head change
 the approval. Recheck the exact approved head and merge with the repository's method and
 `--match-head-commit`; the command protects against movement but does not establish consent.
 After the merge, fetch the base, confirm the merge commit is there, confirm the base is green,
-remove the run's branches and worktrees, and record the merge commit in `RUN.md`.
+remove the branches and worktrees the Mandate named, and record the merge commit in `RUN.md`.
 
 Never: force-push, `--no-verify`, an admin override of branch protection, approving a review
 with the user's own account, merging a pull request this run did not open, or merging with a leg
@@ -290,8 +290,8 @@ and the report says what was not verified. Anything less is a checkpoint, report
 ## Stop conditions
 
 Stop and report rather than continue when: the kit cannot reach `READY` and the task needs
-external facts; the Mandate is not approved; a research project is INCOMPLETE or BLOCKED; a unit
-has used both retries; completed-head merge approval is absent or has lapsed; the base branch moved and the rebase touched reviewed units (re-review
+external facts; the Mandate is not approved; a research project's gate does not PASS; a unit
+has used both retries; completed-head merge approval is absent or has lapsed; the base branch moved and bringing it in touched reviewed units (re-review
 first); a required check cannot be satisfied from here; or the stop-list is hit. A stop is
 written to `RUN.md` with an accurate Next action; a partial run reported as complete is a defect.
 

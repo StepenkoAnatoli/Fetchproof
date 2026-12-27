@@ -1,6 +1,6 @@
 # Merge Protocol
 
-<!-- Modified by Fetchproof: ADR-0146 head-pinned command and 2026-10-08 corrections to entry conditions, consent, resumed/moved heads and follow-up merges. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
+<!-- Modified by Fetchproof: ADR-0146 head-pinned command and 2026-10-08 corrections to entry conditions, consent, resumed/moved heads and follow-up merges. ADR-0186 (2026-10-20) renamed the kit here too, with the paths and variables that spelled its old name. On 2026-12-25 section 7 leaves a branch the Mandate did not name to the owner, and on 2026-12-27 a pushed branch takes a moved base in by a merge, and a builder's uncommitted work is looked for by its unit (ADR-0190, amended). Received baseline: StepenkoAnatoli/SkillsMDs at 3f2d2fc. -->
 
 Stage 8 of auto-build. The pull request is the run's delivery; the merge is the one irreversible
 action in the run, so it has the strictest entry conditions and the most explicit record. The
@@ -38,11 +38,13 @@ All of these are true, recorded in `RUN.md`, before anything in this file runs:
 
 ## 2. Prepare the branch
 
-1. `git status` clean on the working branch; no builder worktree has uncommitted changes
-   (`git worktree list`, then `git -C <path> status` for each).
+1. `git status` clean on the working branch; the unit of every builder worktree (`git worktree
+   list`) is INTEGRATED in `RUN.md`, since its work is uncommitted there and nowhere else until then.
 2. Fetch the base: `git fetch origin <base>`. If the base moved since the baseline was measured,
-   lead-orchestrator's rule applies: re-measure the baseline on the new base, rebase the working
-   branch, re-run unit reviews for every unit the rebase touched, then re-run the full gate.
+   lead-orchestrator's rule applies: re-measure the baseline on the new base, bring it into the
+   working branch, re-run unit reviews for every unit that touched, then re-run the full gate.
+   Rebase only a branch that was never pushed. Once it is pushed, merge the base in
+   (`git merge origin/<base>`): a rebased branch could be pushed by force alone.
    Record the new base commit.
 3. Scan the diff for secrets before pushing: `git diff <base>...HEAD` searched for patterns such
    as `_live_`, `api[_-]?key`, `secret`, `token`, `BEGIN .* PRIVATE KEY`, long base64 or hex
@@ -153,8 +155,8 @@ stage table before doing anything else.
    approval before its merge, and recorded as a review miss.
 3. Where the gate can run locally, run it once on `origin/<base>` at the merge commit and
    compare with the baseline; record the result.
-4. Remove the run's branches and worktrees: builder worktrees, the break-test worktree and
-   branch, and the working branch if the Mandate said so. List any that remain and why.
+4. List the run's branches and worktrees, the builders', break-test's and the working one, and
+   remove only what the Mandate named. Deleting any other is the owner's decision.
 5. Fetchproof: from inside each research project, `audit.mjs` once for the report's snapshot.
 6. Write the stage DONE with the merge commit, then Stage 9.
 
@@ -162,12 +164,12 @@ stage table before doing anything else.
 
 | Condition                                           | Cause to look for                         | Action                                                                 |
 |-----------------------------------------------------|-------------------------------------------|------------------------------------------------------------------------|
-| `mergeable` is `CONFLICTING`                        | base moved                                | section 2 step 2 (re-baseline, rebase, re-review touched units, re-gate); never resolve conflicts by taking "ours" wholesale |
+| `mergeable` is `CONFLICTING`                        | base moved                                | section 2 step 2 (re-baseline, merge the base in, re-review touched units, re-gate), then section 5's approval for the new head; never resolve conflicts by taking "ours" wholesale |
 | A required check failed                             | a review miss, a platform difference, a flaky test | fix red-first as a unit (reproduce, show the guard, fix, gate); record under Findings as a review miss; never re-run until green without a cause; never mark the check non-required |
 | A check is pending past the timeout                 | runner queue, a workflow that needs approval for first-time contributors | record; Next action "re-run readiness"; ask the user if a human must approve the workflow |
 | `reviewDecision` is `REVIEW_REQUIRED` or `CHANGES_REQUESTED` | branch protection needs a person; or a person objected | BLOCKED with Next action naming the reviewer; address every change request as a finding before asking for re-review |
 | Push rejected                                       | remote branch moved                       | fetch and inspect; never force; if another person committed, stop and ask |
-| Secret found in the diff                            | a builder committed a key                 | stop; rewrite the branch history to remove it (the one force-push the user may authorize, on the run's own branch only, after being told); rotate advice to the user |
+| Secret found in the diff                            | a key committed with a unit               | stop; rewrite the branch history to remove it (the one force-push the user may authorize, on the run's own branch only, after being told); rotate advice to the user |
 | `gh pr merge` refused                               | protection rule, permissions              | read the message; never `--admin`; BLOCKED with the rule named          |
 | Base red after merge                                | a leg that did not run on the PR          | section 7 step 2                                                       |
 

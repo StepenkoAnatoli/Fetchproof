@@ -1,7 +1,8 @@
 # ADR-0155 — An explicit refusal of this machine's network judges a name asked for by what it resolves to
 
 - **Date:** 2026-10-11
-- **Status:** accepted
+- **Status:** accepted; amended by ADR-0299 (decision 4: a page a search found is not the operator's statement; the
+  trigger below has fired)
 - **Area:** `lib/http-transport.mjs` (the fetch child), `lib/browser-guard.mjs` (`judge` and
   the guard child), `lib/browser-transport.mjs` (the parent's reading of a child refusal)
 - **Refines:** ADR-0110 (redirects), ADR-0114 (lookups judged at connection time), ADR-0118
@@ -52,7 +53,8 @@ answers.
    suite's public-page fixtures are such addresses.
 4. **The default is unchanged.** `undefined` keeps ADR-0110's reading: a planned or searched
    URL that is itself internal is the operator's statement and is fetched, redirects within
-   it too. `true` still lifts every check.
+   it too. `true` still lifts every check. *(Amended by ADR-0299, 2026-12-24: a searched one no longer is. It is passed
+   over where its host is internal by its spelling, and fetched under `false` otherwise.)*
 
 ## Not decided here
 
@@ -60,7 +62,8 @@ Whether direct internal access by default should require the explicit opt-in - A
 assumption that every planned URL is an operator statement - is a policy choice for intranet
 research that this repair does not make. Trigger to reopen it: a plan or search result that
 names an internal address the operator did not type, or a collector that cannot tell the two
-apart. Until then the auto collector's `false` and the variable set to `0` are the refusal.
+apart. Until then the auto collector's `false` and the variable set to `0` are the refusal. *(It fired on 2026-12-24
+for a search's results, and ADR-0299 decides them. A planned URL is still the operator's.)*
 
 ## Consequences
 

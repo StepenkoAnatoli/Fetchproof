@@ -13,7 +13,9 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { test, describe, assert, makePassingProject, corrupt, fs, tempDir, KIT_ROOT } from './harness.mjs';
 import { PATHS, resolve, readText } from '../lib/core.mjs';
+import { renderBrief, briefState, draftStamp, briefInputsHash } from '../lib/brief.mjs';
 import { collectOne, writeRaw } from '../lib/collect.mjs';
+import { runResearch } from '../lib/research-run.mjs';
 import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
@@ -135,11 +137,28 @@ test('recheck 2: the one quote is gone from the new page - reopen, naming the qu
     + 'The page changed, or the converter changed without being recorded. Both are possible.'), detail);
 });
 
+// The phase-2 review of the reader, 2026-12-26, F22: a hyphen beside a digit ended a word, so the old words were in the reversed page. So did
+// any capital beside a small letter (the last review before the push, 2026-12-27, finding 11).
+test('a refresh that reversed the quoted words with a prefix reopens, whether a letter or a digit stands after its hyphen, or it has none', () => {
+  for (const [page, reversed] of [['2xx responses are not billed on any plan.', 'Non-2xx responses are not billed on any plan.'],
+    ['Commercial use is allowed on every plan.', 'Non-commercial use is allowed on every plan.'],
+    ['SQL databases are supported on the free plan.', 'NoSQL databases are supported on the free plan.']]) {
+    const dir = makePassingProject(tempDir('fp-recheck-'), { date: DAY1 });
+    refresh(dir, `# Limits\n\n${`${page} `.repeat(30)}`, { date: DAY1 });
+    corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01', '| CLOSED | E-02'));
+    corrupt(dir, PATHS.evidence, (text) => text.replace(`| ${page} |`, `| The page's rule. [quote: ${page}] |`));
+    const { entry } = refresh(dir, `# Limits\n\n${`${reversed} `.repeat(30)}`);
+    const { findings, mine } = about(dir, { cited: 'E-02' });
+    assert.deepEqual(mine.map((f) => f.rule), ['cites-superseded-row'], `"${reversed}": ${JSON.stringify(findings)}`);
+    assert.ok(mine[0].detail.includes(`E-02's quote "${page}" is only inside a longer word or number in E-03's capture ${entry.file}.`), mine[0].detail);
+  }
+});
+
 test('recheck 3: a row with no quote reopens exactly as ADR-0026 did, and says there was nothing to recheck', () => {
   const dir = makePassingProject(tempDir('fp-recheck-'), { date: DAY1 });
   refresh(dir, SAME_PAGE);
   const detail = reopened(dir, 'an unquoted row');
-  assert.ok(detail.includes('Re-read it, then move the citation or record why the earlier reading still holds. E-01 carries no quote to recheck.'), detail);
+  assert.ok(detail.includes('Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. E-01 carries no quote to recheck.'), detail);
 });
 
 test('recheck 4: a row whose every quote is too short reopens - a two-word quote anchors nothing', () => {
@@ -259,6 +278,60 @@ test('a too-short quote beside a usable one is not rechecked: missing from the r
   survived(neverInOld, 'a too-short quote its own capture never held');
 });
 
+// Review of #442, finding 2 (ADR-0217): the recheck compared each usable quote twice, at the cost
+// the citations check paid, so a crafted quote of a thousand fragments cost it about 2 s a capture.
+// A quote of more than 32 fragments is refused by `citations` and never compared, so it cannot
+// vouch for a refresh either: the citation reopens, though every fragment is in both captures.
+test('a quote of more than 32 fragments is not rechecked: the citation reopens, naming the cap; one of 32 survives', () => {
+  const fragmented = (n) => ['The free plan allows 10 requests per minute',
+    ...Array.from({ length: n - 1 }, (_, i) => (i % 2 ? 'The free plan' : '1,000 credits'))].join(' ... ');
+  const over = quotedProject([fragmented(33)]);
+  refresh(over, SAME_PAGE);
+  const detail = reopened(over, 'a quote of 33 fragments, all of them in both captures');
+  assert.ok(detail.includes('E-01\'s quote "The free plan allows 10 requests per min..." holds 33 fragments, more than the 32 a quote '
+    + 'may hold (quote-too-many-fragments), so it is not compared and cannot be rechecked.'), detail);
+
+  const at = quotedProject([fragmented(32)]);
+  refresh(at, SAME_PAGE);
+  survived(at, 'a quote of 32 fragments, all of them in both captures');
+});
+
+/** How many times `run` normalizes each of `texts` with NFKC, as the quote comparison does: counted, not timed. */
+function normalizationsOf(texts, run) {
+  const seen = texts.map(() => 0);
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function counted(form) {
+    if (form === 'NFKC') {
+      const at = texts.indexOf(String(this));
+      if (at >= 0) seen[at] += 1;
+    }
+    return normalize.call(this, form);
+  };
+  try { run(); } finally { String.prototype.normalize = normalize; }
+  return seen;
+}
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): the recheck read both captures
+// again for every citation it served and normalized them again for every usable quote, at the cost
+// the citations check paid - 0.1 to 0.5 s a quote for a 2 MB capture - so its time grew with
+// quotes times citations. It reads and normalizes each capture once per check now. Counted, not
+// timed: each capture's normalizations, as String.prototype.normalize sees them.
+test('the recheck reads and normalizes each capture once per check, however many quotes and citations it serves', () => {
+  const dir = quotedProject([SENTENCE, 'allows 10 requests per minute', 'includes 1,000 credits ... The free plan allows']);
+  corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |',
+    '| CLOSED | E-01: 10 requests per minute, 1,000 credits |\n| U-2 | What do the credits cover? | Sets the collector\'s budget | CLOSED | E-01: 1,000 credits |'));
+  const { entry } = refresh(dir, `# Limits (updated)\n\n${`${SENTENCE} `.repeat(3)}\n`);
+  const corpus = snapshot(dir);
+  assert.deepEqual(corpus.unknowns.map((u) => [u.id, u.cites]), [['U-1', ['E-01']], ['U-2', ['E-01']]], 'two citations of E-01, or this proves nothing');
+  const bodies = [rowOf(dir, 'E-01').raw, entry.file].map((file) => parseCapture(readText(resolve(dir, file))).body);
+  assert.notEqual(bodies[0], bodies[1], 'the old and the new capture must differ, or one count would hold both');
+  let findings;
+  const counts = normalizationsOf(bodies, () => { findings = runCheck('evidence-supersession', corpus); });
+  assert.deepEqual(findings.filter((f) => f.rule === 'quote-survived-refresh').map((f) => f.row), ['U-1', 'U-2'], JSON.stringify(findings));
+  assert.equal(findings.filter((f) => f.severity === 'fail').length, 0, JSON.stringify(findings));
+  assert.deepEqual(counts, [1, 1], 'three quotes, two citations: the old capture and the new are each normalized once, not once a quote a citation');
+});
+
 test('recheck 9: a byte-identical replacement with a usable quote passes', () => {
   const dir = quotedProject();
   const { entry } = refresh(dir, SAME_PAGE);
@@ -345,10 +418,11 @@ test('KNOWN GAP: recheck 15 (E6) - a redesign keeps the sentence under a new "En
 });
 
 // Found 2026-10-26 (Stage 7 gap audit, gap 2): Firecrawl writes struck-through text as ~~...~~,
-// the matcher keeps the tildes, and its indexOf finds a quote inside the span. The shape is the
+// the matcher kept the tildes, and its indexOf found a quote inside the span. The shape is the
 // EUDR corpus's (docs/decisions/2026-09-22-eudr-dates, the Wikipedia capture), where a postponed
-// application date is struck through beside the new one. The matcher is not changed here.
-test('KNOWN GAP: a quote found only inside a struck-through span of the new capture passes (gap 2, EUDR shape)', () => {
+// application date is struck through beside the new one. A quote found there alone is lost since
+// 2026-12-24 (Fable's review, F-60): the page took the words back.
+test('a quote found only inside a struck-through span of the new capture reopens (gap 2, EUDR shape)', () => {
   const DATED = 'Large operators must comply with the regulation from 30 December 2025.';
   const dir = quotedProject([DATED]);
   legacyBaseline(dir, `# Application\n\n${`${DATED} `.repeat(10)}\n`);
@@ -356,7 +430,8 @@ test('KNOWN GAP: a quote found only inside a struck-through span of the new capt
   const { entry } = refresh(dir, struck);
   const body = parseCapture(readText(resolve(dir, entry.file))).body;
   assert.equal(body.replace(/~~[^~]*~~/g, '').includes(DATED.slice(0, -1)), false, 'the quote occurs outside the struck span, so this proves nothing');
-  survived(dir, 'a quote that is struck through on the refreshed page');
+  const detail = reopened(dir, 'a quote that is struck through on the refreshed page');
+  assert.ok(detail.includes(`E-01's quote "${DATED}" is only in struck-through text in E-02's capture ${entry.file}.`), detail);
 });
 
 // Found 2026-10-26 (Stage 7 gap audit, gap 3): the recheck uses the matcher's ellipsis rule, so
@@ -572,7 +647,7 @@ test('a refresh that asked for the cited URL and landed on a homepage reopens th
   assert.equal(supersededRows(readCorpus(dir)).size, 0, 'supersededRows must stay a join by URL: nothing superseded E-01');
   const detail = reopened(dir, 'a refresh that landed on a homepage', { moved: true });
   assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(LANDED)}, recorded as E-02. `
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '), detail);
+    + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '), detail);
   assert.ok(detail.includes(`E-01's quote "${SENTENCE}" is not in E-02's capture ${result.entry.file}.`), detail);
   const verdict = runPreflight(dir, { env: pluralistEnv() });
   assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), ['evidence-supersession/cites-superseded-row'],
@@ -597,8 +672,8 @@ test('a refresh that landed elsewhere, with no evidence row naming its capture, 
   corrupt(dir, PATHS.evidence, (text) => text.replace(/^\| E-02 \|.*\r?\n/m, ''));
   assert.equal(rowOf(dir, 'E-02'), undefined, 'the fixture did not remove E-02, so this proves nothing');
   const detail = reopened(dir, 'a landed capture no row names', { moved: true });
-  assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(RENAMED)}, and no evidence row names its capture ${entry.file}. `
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '), detail);
+  assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(RENAMED)}, and no evidence row names its capture ${entry.file}, so give it one. `
+    + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '), detail);
 });
 
 test('a refresh that landed elsewhere, then a refresh the page answered 404 - the move reopens beside cites-gone-page, no pass', () => {
@@ -679,6 +754,126 @@ test('a refreshed row whose page then moved is rechecked against where it landed
   const detail = reopened(dir, 'a refresh, then a move to a homepage', { moved: true });
   assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(LANDED, DAY3)}, recorded as E-03. `), detail);
   assert.ok(detail.includes(`E-01's quote "${SENTENCE}" is not in E-03's capture ${entry.file}.`), detail);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F26: the words offered "or record why the earlier reading still holds", which ended nothing in
+// whichever place it was recorded. Each step they name now is followed to a gate that passes.
+test('a reopened citation is ended by the steps its words name, and by no reason recorded with the citation left where it was', () => {
+  const changed = `# Limits\n\n${'The free plan now allows 20 requests per minute and includes 500 credits. '.repeat(30)}`;
+  const why = 'The page says 20 for new accounts; the earlier reading holds for accounts opened before October, ours among them.';
+  const inFinding = (dir, id) => corrupt(dir, PATHS.evidence, (text) => text.replace(new RegExp(`^(\\| ${id} \\|.*)( \\| research/raw/\\S+ \\|)$`, 'm'), `$1 ${why}$2`));
+  for (const [name, again, lost] of [
+    ['a fresher capture', (dir) => refresh(dir, changed), ''], ['a page it landed on', (dir) => redirected(dir, RENAMED, changed), ''],
+    ['a fresher capture no row names', (dir) => refresh(dir, changed), 'Put its row back in '], ['a landed page no row names', (dir) => redirected(dir, RENAMED, changed), ', so give it one. '],
+  ]) {
+    const dir = quotedProject();
+    again(dir);
+    const file = resolve(dir, PATHS.evidence);
+    const [row] = /^\| E-02 \|.*\r?\n/m.exec(readText(file));
+    if (lost) dropRow(dir, 'E-02');
+    inFinding(dir, 'E-01');
+    if (!lost) inFinding(dir, 'E-02');
+    corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01:', `| CLOSED | E-01: ${why}`));
+    const { mine } = about(dir);
+    assert.deepEqual(mine.map((f) => f.rule), ['cites-superseded-row'], name);
+    assert.ok(mine[0].detail.includes(lost) && mine[0].detail.includes('e-read it, ') && mine[0].detail.includes(' move the citation to it, and record there why the earlier reading still holds, if it does. '), mine[0].detail);
+
+    if (lost) { fs.appendFileSync(file, row); inFinding(dir, 'E-02'); }
+    corrupt(dir, PATHS.discovery, (text) => text.replace('| CLOSED | E-01:', '| CLOSED | E-02:'));
+    assert.deepEqual(runPreflight(dir, { env: pluralistEnv() }).failures, [], name);
+  }
+});
+
+// Fable's review, 2026-12-24, F-17: a refresh of a changed page fails the citation of the old row because of the row it
+// adds, and with that one row deleted the gate was green again, over a ledger that holds the newer capture.
+const dropRow = (dir, id) => {
+  corrupt(dir, PATHS.evidence, (text) => text.replace(new RegExp(`^\\| ${id} \\|.*\\n`, 'm'), ''));
+  assert.equal(rowOf(dir, id), undefined, `the fixture did not remove ${id}, so this proves nothing`);
+};
+const CHANGED = `# Limits\n\n${PAID.concat(' ').repeat(30)}`;
+
+test('a refresh whose evidence row was deleted fails the citation, naming the capture no row names; the row put back, it is judged again (F-17)', () => {
+  // Judged before any earlier refresh: E-02 still holds the quote, and the newest capture is E-03's.
+  // Nor is it enough that an older row holds its text: E-02 does in the third.
+  for (const pages of [[CHANGED], [SAME_PAGE, CHANGED], [CHANGED, SAME_PAGE, CHANGED]]) {
+    const dir = quotedProject();
+    const { entry, row } = pages.map((page, i) => refresh(dir, page, { date: [DAY2, DAY3, '2026-10-24'][i] })).at(-1);
+    const whole = readText(resolve(dir, PATHS.evidence));
+    dropRow(dir, row.id);
+    const { findings, mine } = about(dir);
+    assert.deepEqual(mine.map((f) => [f.rule, f.severity, f.file]), [['cites-superseded-row', 'fail', entry.file]], JSON.stringify(findings));
+    assert.ok(mine[0].detail.includes(`${entry.file}, that no evidence row names. Put its row back in ${PATHS.evidence} - from git, by hand `), mine[0].detail);
+    assert.ok(mine[0].detail.includes(', or by a run of research.mjs whose plan names the page, which writes it from a capture still fresh that the file does not name elsewhere. Then re-read it, '), mine[0].detail);
+    assert.ok(mine[0].detail.endsWith(LIMIT_LINE), mine[0].detail);
+    assert.equal(runPreflight(dir, { env: pluralistEnv() }).pass, false, 'the gate passed over the capture no row names');
+    fs.writeFileSync(resolve(dir, PATHS.evidence), whole);
+    reopened(dir, 'the row put back');
+    // And by a run, as its words say (F-68): nothing is fetched while the capture is fresh. So too where a brief was answered over the table
+    // without the row, which an older kit's gate passed.
+    dropRow(dir, row.id);
+    renderBrief(dir, { force: true, gatePasses: true, corpus: readCorpus(dir) });
+    corrupt(dir, PATHS.brief, (text) => text.replace(/^\*\*TODO\*\* - [\s\S]*?\n(?=\n)/gm, 'Build against ten requests a minute; no row says otherwise.\n'));
+    const answered = readCorpus(dir);
+    assert.deepEqual([briefState(answered.brief.text), draftStamp(answered.brief.text).inputs], ['authored', briefInputsHash(answered)], 'the premise: the brief is not read as answered over this corpus');
+    const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
+    const run = runResearch(dir, { adapter, now: new Date(`${entry.retrieved}T12:00:00Z`), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
+    assert.deepEqual([run.cached, run.restored, run.spent, readText(resolve(dir, PATHS.evidence))], [1, 1, 0, whole]);
+    reopened(dir, 'the row a run wrote');
+  }
+  // Nor that the table's last row does: the page changed and changed back on one day, so the changed page's row is last and E-01 is current,
+  // and changed again on a later day (the check of the fixes of the last review before the push, 2026-12-27).
+  const back = quotedProject();
+  refresh(back, CHANGED, { date: DAY1 });
+  appendFetch(back, { ...readCorpus(back).ledger.entries.find((e) => e.raw === rowOf(back, 'E-01').raw), at: `${DAY1}T12:00:00.000Z` });
+  assert.deepEqual([supersededRows(readCorpus(back)).size, supersededRows(readCorpus(back)).get('E-02')?.id], [1, 'E-01'], 'E-01 must be current, or this proves nothing');
+  const { entry, row } = refresh(back, CHANGED, { date: DAY2 });
+  const whole = readText(resolve(back, PATHS.evidence));
+  dropRow(back, row.id);
+  assert.deepEqual(about(back).mine.map((f) => [f.rule, f.severity, f.file]), [['cites-superseded-row', 'fail', entry.file]]);
+  const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
+  runResearch(back, { adapter, now: new Date(`${entry.retrieved}T12:00:00Z`), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
+  assert.equal(readText(resolve(back, PATHS.evidence)), whole, 'the run that the message names did not write the row');
+});
+
+test('silent (d): a newer capture a row names, by a blank Raw cell or in another spelling, a page that is back at its first bytes, and a row nobody cites (F-17)', () => {
+  const blank = quotedProject();
+  refresh(blank, SAME_PAGE);
+  blankRaw(blank, 'E-02');
+  reopened(blank, 'a blank Raw cell names the newest capture of its URL');
+  const respelled = quotedProject();
+  const { entry } = refresh(respelled, SAME_PAGE);
+  corrupt(respelled, PATHS.evidence, (text) => text.replace(entry.file, entry.file.toUpperCase()));
+  assert.equal(about(respelled).mine.some((f) => f.file), false, 'a row that spells the capture otherwise was read as no row');
+  // The page changed and changed back on one day: the third fetch reuses the first capture, which E-01 names.
+  const back = quotedProject();
+  refresh(back, CHANGED, { date: DAY1 });
+  dropRow(back, 'E-02');
+  assert.equal(about(back).mine.length, 1, 'the changed page must fail before it changes back, or this proves nothing');
+  appendFetch(back, { ...readCorpus(back).ledger.entries.find((e) => e.raw === rowOf(back, 'E-01').raw), at: `${DAY1}T12:00:00.000Z` });
+  assert.deepEqual(about(back).mine, [], 'the newest capture is the one E-01 names');
+  const uncited = quotedProject();
+  corrupt(uncited, PATHS.discovery, (text) => text.replace('| CLOSED | E-01: 10 requests per minute, 1,000 credits |', '| KNOWN-UNKNOWN | day one: read the limits page |'));
+  refresh(uncited, CHANGED);
+  dropRow(uncited, 'E-02');
+  assert.deepEqual(about(uncited).findings.filter((f) => f.severity !== 'pass'), [], 'a capture of a page nobody cites stays a warning of hygiene');
+});
+
+// The phase-2 review of the reader, 2026-12-26, F7: a refresh on another day that found the page unchanged failed the citation once the row it added
+// was deleted, as the two files differ by the day they hold; and a run wrote that row again. So too where the page had changed before it, with
+// the quote still on it: the message named that run, which writes nothing (the last review before the push, 2026-12-27, finding 9).
+test('a refresh that found the same text on another day, its row deleted, fails no citation, and a run leaves it so (F-17)', () => {
+  for (const pages of [[SAME_PAGE], [`${SAME_PAGE}\n\n${PAID}`, `${SAME_PAGE}\n\n${PAID}`]]) {
+    const dir = quotedProject();
+    const { row, entry } = pages.map((page, i) => refresh(dir, page, { date: [DAY2, DAY3][i] })).at(-1);
+    dropRow(dir, row.id);
+    const text = readText(resolve(dir, PATHS.evidence));
+    assert.deepEqual(about(dir).findings.filter((f) => f.severity !== 'pass'), [], `${pages.length} refreshes`);
+    const said = [];
+    const adapter = { name: 'firecrawl-cli', runScrape: () => { throw new Error('a page was fetched'); } };
+    runResearch(dir, { adapter, now: new Date(`${entry.retrieved}T12:00:00Z`), log: (line) => said.push(line), plan: { topic: 'limits', depth: 'quick', refreshDays: 30, limit: 8, perQuery: 3, maxScrapes: 4, prefer: [], queries: [], urls: [LIMITS_URL] } });
+    assert.equal(readText(resolve(dir, PATHS.evidence)), text, 'a run wrote the row again');
+    assert.ok(said.some((line) => line.endsWith(`no evidence row cites it, and E-0${pages.length}'s capture holds the same text, so none is written`)), said.join('\n'));
+  }
 });
 
 // A row whose capture no fetch recorded has no scrape for a move to come after; provenance fails
@@ -808,7 +1003,7 @@ test('a move holding the quote, then a direct fetch of where it landed answered 
   assert.equal(failed.status, 'failed', 'the collector kept the 404 as a capture');
   const detail = reopened(dir, 'a move to a page found gone since', { moved: true });
   assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(RENAMED)}, recorded as E-02. `
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+    + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '
     + `A refresh on ${failDay(dir)} found ${RENAMED}, where the page landed, gone (HTTP 404), so no capture of it is current. `), detail);
   const verdict = runPreflight(dir, { env: pluralistEnv() });
   assert.deepEqual(verdict.failures.map((f) => `${f.check}/${f.rule}`), ['evidence-supersession/cites-superseded-row'], JSON.stringify(verdict.failures));
@@ -832,7 +1027,7 @@ test('a move holding the quote, then where it landed moved on to a homepage - re
     redirected(dir, LANDED, HOMEPAGE, { asked: RENAMED, date: '2026-10-24' });
     const detail = reopened(dir, `a move of a move, 404 first: ${first404}`, { moved: true });
     assert.ok(detail.startsWith(`U-1 rests on E-01, and ${MOVE_LINE(RENAMED)}, recorded as E-02. `
-      + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+      + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '
       + `${RENAMED} has moved on since: the refresh on 2026-10-24 asked for ${RENAMED} and landed on ${LANDED}. `
       + 'A move after a move is not followed, so E-02\'s capture is not rechecked. '), detail);
   }
@@ -852,7 +1047,7 @@ test('a redirect-first row moved through its old address, then the old address a
   const { findings, mine } = about(dir, { cited: 'E-02' });
   assert.deepEqual(mine.map((f) => [f.rule, f.severity, f.by]), [['cites-superseded-row', 'fail', 'E-03']], JSON.stringify(findings));
   assert.ok(mine[0].detail.startsWith(`U-1 rests on E-02, and ${THROUGH(DAY3, RENAMED)}, recorded as E-03. `
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+    + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '
     + `A refresh on ${failDay(dir)} found ${OLD}, the address the move asked for, gone (HTTP 404), so no capture of it is current. `), mine[0].detail);
   assert.equal(runPreflight(dir, { env: pluralistEnv() }).pass, false);
 });
@@ -871,7 +1066,7 @@ test('a redirect-first row refreshed through its old address, which is then re-p
   const { findings, mine } = about(dir, { cited: 'E-02' });
   assert.deepEqual(mine.map((f) => [f.rule, f.severity, f.by, f.landed]), [['cites-superseded-row', 'fail', 'E-03', undefined]], JSON.stringify(findings));
   assert.ok(mine[0].detail.startsWith(`U-1 rests on E-02, which has been superseded by E-03 - a fresher capture of the same URL (${DAY3}). `
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+    + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '
     + `${LIMITS_URL} has moved on since: the refresh on 2026-10-24 asked for ${OLD} - the address E-03's own fetch asked for - `
     + `and landed on ${LANDED}. A move is the newest word on the page, so E-03's capture is not rechecked. `), mine[0].detail);
   assert.ok(mine[0].detail.endsWith(LIMIT_LINE), mine[0].detail);
@@ -931,7 +1126,7 @@ test('a redirect-first row refreshed through its old address, which then answere
     const { findings, mine } = about(dir, { cited: 'E-02' });
     assert.deepEqual(mine.map((f) => [f.rule, f.severity, f.by]), [['cites-superseded-row', 'fail', 'E-03']], `HTTP ${statusCode}: ${JSON.stringify(findings)}`);
     assert.equal(mine[0].detail, `U-1 rests on E-02, which has been superseded by E-03 - a fresher capture of the same URL (${DAY3}). `
-      + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+      + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '
       + `A refresh on ${failDay(dir)} found ${OLD}, the address E-03's own fetch asked for, gone (HTTP ${statusCode}), so no capture of it is current. `
       + LIMIT_LINE);
     const verdict = runPreflight(dir, { env: pluralistEnv() });
@@ -990,7 +1185,7 @@ test('a redirect-first row refreshed through an old address holding a space, whi
   const { findings, mine } = about(dir, { cited: 'E-02' });
   assert.deepEqual(mine.map((f) => [f.rule, f.severity, f.by]), [['cites-superseded-row', 'fail', 'E-03']], JSON.stringify(findings));
   assert.equal(mine[0].detail, `U-1 rests on E-02, which has been superseded by E-03 - a fresher capture of the same URL (${DAY3}). `
-    + 'Re-read it, then move the citation or record why the earlier reading still holds. '
+    + 'Re-read it, then move the citation to it, and record there why the earlier reading still holds, if it does. '
     + `A refresh on ${failDay(dir)} found ${SPACED}, the address E-03's own fetch asked for, gone (HTTP 404), so no capture of it is current. `
     + LIMIT_LINE);
   const verdict = runPreflight(dir, { env: pluralistEnv() });

@@ -5,7 +5,11 @@ Status: accepted. Repairs the existing auto-collect daily page cap under ADR-014
 ADR-0149. Supersedes only ADR-0149's claim that durable admission is unnecessary. Its
 private IPC measurement channel and rejection of a new public measurement interface
 remain in force. No public flag, configuration key, request/result field or persisted
-format is added under ADR-0117.
+format is added under ADR-0117. Amended by ADR-0237 (2026-11-09; decision 1, last
+sentence: a scaffolding or preparation failure acquires the reservation and settles it at 0),
+and again (2026-11-10; decision 3: a refusal before the first provider call keeps a pause too);
+and by ADR-0300 (2026-12-24; decisions 1 to 4: the searches a request can pay for are reserved
+and settled beside its pages, by the same rules).
 
 ## Context
 
@@ -31,6 +35,11 @@ records together; another durable file or measurement format is not needed.
    atomically add its entire newly admitted allowance to the existing daily meter and
    save an in-flight pause. A failed admission write prevents that child from starting.
    Pre-collection validation or scaffolding failures do not acquire this reservation.
+   *(Amended by ADR-0237, 2026-11-09: the reservation comes before the first write, after
+   the checks that only read, because one refused after the scaffold and the request's
+   writes left them behind; a scaffolding or preparation failure now acquires it and settles
+   it at 0 pages at once, which refunds the pages and clears its pause. A validation failure
+   still acquires none.)*
 2. Keep an internal in-memory reservation token with the admission day, allowance, exact
    owned pause reason and settlement state. It is not written as a new JSON field. The
    private receipt validator from ADR-0149 remains the authority for measured spend.
@@ -39,6 +48,15 @@ records together; another durable file or measurement format is not needed.
    and the final owned pause are saved in one atomic write. Ordinary failed exit with a
    valid report still counts measured spend; exhaustion and interruption keep their
    explicit operator-review pauses.
+   *(Amended by ADR-0237, 2026-11-10: so does a refusal before the first provider call - a
+   failed exit whose valid report is 0, nothing stopped or interrupted. It is settled at 0,
+   which refunds its allowance, and pauses in research.mjs's words, so the next request waits
+   for the operator instead of meeting the same refusal.)*
+   *(Amended by ADR-0252 and ADR-0237, 2026-11-13: so does a refusal after a paid page - a failed
+   exit whose valid report counts pages, nothing stopped or interrupted, is research.mjs's refusal,
+   since it exits 0 for a run whose pages failed. It is settled at what it measured and pauses in
+   research.mjs's words; with no pause, one check ran every queued request into it, each paying its
+   page.)*
 4. Missing, invalid, duplicate or over-allowance reporting retains the full admitted
    charge and an actual-spend-unknown pause. A spawn failure without a valid report follows
    the same conservative policy, even if it might have attempted no page. A valid measured

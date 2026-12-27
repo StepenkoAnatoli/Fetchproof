@@ -1,7 +1,7 @@
 # ADR-0090 — The corpus exports as WARC 1.1 resource records
 
 - **Date:** 2026-09-28
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25, below (an entry with no time or no hash is left out)
 - **Area:** `lib/warc.mjs`, `bin/export-warc.mjs`
 - **Evidence:** `docs/decisions/2026-09-28-warc-export/` (U-01..U-03)
 
@@ -50,3 +50,17 @@ entry. It never keeps the HTTP exchange.
   algorithm. The kit already hashes in SHA-256, so a reader can compare against the ledger.
 - **Exporting an edited capture anyway.** The archive would then carry a page the ledger
   does not vouch for, under a date when it was not that page.
+
+## Amendment, 2026-12-25 - an entry with no time, or no hash, is left out
+
+An entry's `at` was written as it stood: a text that is no time became a WARC-Date, where the standard asks for a UTC time, and
+could date the warcinfo record. An entry with no `bodySha256` was exported unchecked, under a help that says a changed
+capture is left out (Fable's review, 2026-12-24, F-70).
+
+Both are left out and named now, with exit 2, as an edited capture is, and only a time dates the warcinfo record. In every
+ledger of this repository's history - 58 of them, 606 entries, from the first kit on - each scrape has both. The exports of
+the 45 corpora are the same, byte for byte.
+
+A bug fix under ADR-0117.
+
+Rejected: **exporting an entry with no hash, counted as unchecked.** No kit here wrote one, so a hand did.

@@ -1,7 +1,10 @@
 # ADR-0197 — A ZIP entry name another platform reads as a different name is refused
 
 - **Date:** 2026-11-06
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0215 (`pathKey` folds twice, so the capital sharp
+  s shares the key of ß and "ss", where decision 2's one round left it a key of its own; and a path
+  the kit reads, spelled another way, is refused on every machine, where the Consequences left it to
+  the validating machine's filesystem; the rest stands)
 - **Area:** `fetchproof/lib/artifact-zip.mjs` (`checkEntryName`, the new `pathKey`,
   `inspectEntries`, `openZip`'s new `directories`), `fetchproof/lib/artifact-validator.mjs` (the
   never-packaged paths), `fetchproof/lib/artifact.mjs` (`collectProjectFiles`)
@@ -102,3 +105,122 @@ inflated, and the audit's baseline package still PASSes.
   or a fold too wide: reconsider the shape list or narrow the key, with the case in hand.
 - A filesystem or extractor in use is found to alias a name these rules accept: add the shape, and
   the probe that shows it.
+
+## Amendment, 2026-11-15 - the device names are the one set the kit's writer refuses, CONIN$ and CONOUT$ among them
+
+Found 2026-11-14 by the writer of the fix to the phase-2 review of the tests and harness, round 3, finding 1, whose
+smallest fix said to mirror the writer's set here.
+
+Decision 1 refused a segment that is a Windows device name - CON, PRN, AUX, NUL, COM0 to COM9, LPT0 to LPT9, and COM or
+LPT with a superscript 1 to 3. Microsoft's documentation lists CONIN$ and CONOUT$ among the DOS device names too
+("RtlIsDosDeviceName_U function", 2023-08-30), and ADR-0267's amendment of 2026-11-14 added both to the set the kit's
+writer refuses (`WINDOWS_DEVICE_NAME`, `core.mjs`) and left this rule a set of its own, so an entry
+`project/docs/CONOUT$` validated, and an extractor on Windows may write it to the console and not a file.
+
+1. **The rule takes the writer's set** (`checkEntryName` asks `WINDOWS_DEVICE_NAME`, which `core.mjs` exports): CON, PRN,
+   AUX, NUL, CONIN$, CONOUT$, COM0 to COM9, LPT0 to LPT9, and COM or LPT with a superscript 1 to 3, alone or with an
+   extension, in any case. One set for both, so the two cannot drift. The colon after a device's name, which the set also
+   takes, is refused here before it: no entry name holds a colon (decision 1).
+2. **The words claim the documentation, no more**: the name is a device's in Microsoft's documentation, so an extractor
+   there may write to the device and not a file - where they said a write there reaches the device, which Windows 11
+   does not do for every such name (round 3's finding 6 found a name with an extension, COM0 and LPT0 written as files
+   there, for the writer's words).
+
+ADR-0267's amendment says this rule's set lacks CONIN$ and CONOUT$, and reads its decision 1, "the set ADR-0197 refuses
+for a ZIP entry", as that set and the two; that holds no longer - the set is one, and decision 1 reads as written.
+
+**Freeze (ADR-0117).** A bug fix: decision 1 refuses a Windows device's name, and the set lacked two. No code, flag or
+format is added; the producer asks the same function, so it refuses the two names before it writes
+(`UNPACKAGEABLE_NAME`).
+
+Rejected:
+
+- **Adding the two to a set of this rule's own**, as decision 1 had it. Two copies of one list is how the two drifted.
+
+Consequences:
+
+- A package holding an entry named CONIN$ or CONOUT$, in any case or with an extension, is FAIL, where it validated; a
+  project holding such a file cannot be packaged until it is renamed. None of the 1,919 files tracked in this repository
+  is so named (read 2026-11-15).
+
+Trigger to revisit: as above; and Microsoft's list of device names changes - the one set moves, and both rules with it.
+The rest of this record stands.
+
+## Amendment, 2026-11-26 - the device words claim what Microsoft's documentation says, and call the rest a precaution
+
+Prompted by the phase-2 review of the remote route, round 6, 2026-11-15, R6-F3, a regression of the amendment above in
+its words.
+
+Decision 2 of the amendment above said "The words claim the documentation, no more", and the words said the
+documentation gives CON, PRN, AUX, NUL, CONIN$, CONOUT$ and COM or LPT with a digit to a device "alone or with an
+extension". It does not. "RtlIsDosDeviceName_U function" (Microsoft Learn, 2023-08-30) lists LPTn, COMn, PRN, AUX, NUL,
+CON, CONIN$ and CONOUT$, n a digit, each alone, and says a trailing colon is ignored; "Naming Files, Paths, and
+Namespaces" (updated 2025-04-11) reserves CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9 and COM and LPT with a
+superscript 1 to 3, and says to avoid them "followed immediately by an extension" - CONIN$, CONOUT$, COM0 and LPT0 are
+not on it. And on this Windows 11 (build 22621), `RtlIsDosDeviceName_U` answers 0 and `GetFullPathNameW` a file's path
+for CONIN$.md, conout$.md, COM0, COM0.md, LPT0 and LPT0.md, a device for CONIN$, conout$, CONIN$: and NUL: - and, as
+.NET's "File path formats" says of Windows 11, for no name with an extension at all (the review's verifier, 2026-11-15,
+and a run in the fix's probes, 2026-11-26).
+
+1. **The reader's words** (`checkEntryName`) say what the documentation gives and call the rest a precaution: the
+   documentation gives CON, PRN, AUX, NUL, CONIN$, CONOUT$, and COM or LPT with a digit, to a device, "and each of them
+   but CONIN$, CONOUT$, COM0 and LPT0 with an extension too", so an extractor on Windows may write to the device and not
+   a file; the kit refuses those four with an extension, and each of them with spaces before its extension, as a
+   precaution.
+2. **The writer's words** (`WRITE_REFUSALS.WINDOWS_DEVICE_NAME`, `core.mjs`, from ADR-0267's amendment of 2026-11-14)
+   made the same claim, and say alike now: the name is a device's in the documentation alone or with a colon after it,
+   and each but the four with an extension too, "and the kit writes none of them, nor, as a precaution, those four with
+   an extension or any of them with spaces before its extension or colon".
+
+The set is unchanged: what decision 1 of the amendment above refuses stays refused, and only what the words claim
+moves.
+
+**Freeze (ADR-0117).** Words. No code, flag or format is added.
+
+Rejected:
+
+- **The review's rewording**, that the documentation gives CON, PRN, AUX, NUL and COM or LPT with a digit to a device
+  alone or with an extension: it still gives COM0 and LPT0 an extension the naming page does not (the review's
+  verifier).
+- **Dropping the four with an extension from the set.** A precaution that costs four names nobody is known to need, as
+  ADR-0267's amendment keeps COM0 and LPT0.
+
+Consequences: the two refusals read longer, and claim no more than the two pages say; the tests pin both sentences.
+
+Trigger to revisit: as above. The rest of this record stands.
+
+## Amendment, 2026-11-27 - a name a NUL or a backslash makes a path the kit reads is refused as that path, not as a spelling
+
+Prompted by the phase-2 review of the remote route, round 7, 2026-11-27, R7-F8 (low, words, a regression of ADR-0271's
+amendment of 2026-11-26).
+
+ADR-0271's amendment of 2026-11-26 reads each name the reader refuses as extractors end it at its first NUL and split it
+at its backslashes, and a reading that is a path the kit reads drew ADR-0215's refusal of another spelling: an approved
+package also holding `project/research/BRIEF.md`, a NUL and `.txt` was told the entry "is project/research/BRIEF.md
+spelled another way", which "a filesystem that folds case or Unicode form ... reads as project/research/BRIEF.md and one
+that does not (Linux) reads as a path of its own", with the remedy to spell it exactly and package the project again -
+which would make a second brief. No filesystem is asked there: Python's zipfile ends a name at its first NUL on every
+system (`_sanitize_filename`, `Lib/zipfile/__init__.py` 404-420, 3.14.7), and libarchive's tar and UnZip read a name to
+its NUL; tar.exe, Python's zipfile and UnZip 6.00 each wrote that entry as `project/research/BRIEF.md`, over the
+reviewed brief, and the same name with backslashes for its slashes, made by FAT, alike (the review's runs). Such a name
+is the path, a second one, to those extractors, whatever folds.
+
+A name that is a path the kit reads once ended at its first NUL and split at the backslashes before it - the cut and the
+split alone, no dot or space trimmed - is refused now as that path those extractors write: "... is
+project/research/BRIEF.md to every extractor named here, which ends a name at its first NUL ..., so they write it as
+project/research/BRIEF.md, over the one this package holds", a `ZIP-PATH` of its own kind, with the remedy that the
+package is not safe to extract. Where a backslash comes before the NUL, the words name those that split a name at its
+backslashes - Python's zipfile and libarchive's tar on Windows, and libarchive's tar and UnZip on every system for an
+entry made by FAT whose name holds no `/` (`archive_read_support_format_zip.c` 1057-1073; `extract.c` 1481-1502) - each
+of which ends a name at its NUL too. A name that is the path only once Windows trims a dot or a space from it is the
+path on Windows alone, and keeps the words of another spelling.
+
+**Freeze (ADR-0117).** Words: the name was refused before and is refused now, under a kind of its own inside the
+validator. No code, flag or format is added.
+
+Rejected: **the words of another spelling with a NUL clause added** - the twofold reading they explain is not there, and
+their remedy, to spell the name exactly, makes the second brief the package would be refused for.
+
+Consequences: such a name's refusal says which extractors write it over which path; the verdict is unchanged.
+
+Trigger to revisit: as above. The rest of this record stands.

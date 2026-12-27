@@ -85,8 +85,8 @@ The suite runs in a scratch repository built from the index being committed
    during the run would reach the commit untested: a changed index blocks, green or not.
 5. The scratch is removed afterwards. A gate killed mid-run (Ctrl-C, the hook's watchdog) never
    reaches that step, so each run first removes the folders of step 2's name that hold a `.git`
-   and are more than a day old - its own leftovers, never a scratch a gate in another checkout
-   is still using.
+   and are more than a day old - its own leftovers. (Amended 2026-12-24, below: one that old can
+   still be in use, and is left; and a run's two files and an emptied scratch go too.)
 
 The scratch is a repository of its own, at the real HEAD, holding the commit: its
 `git rev-parse --show-toplevel` is itself, so repo-hygiene's tests run instead of returning early,
@@ -143,7 +143,8 @@ tracked path is 172 characters) - so the scratch sits directly under `tempBase()
 - Staging while a commit's suite runs blocks that commit; commit again.
 - A run stopped at its budget can leave its scratch when a child still holds a file (Windows),
   as a stopped runner already leaves its own (ADR-0142), and a killed gate leaves all of it -
-  a copy of the checkout. The next run removes either after a day.
+  a copy of the checkout. A later run removes either once it is a day old and nobody uses it
+  (corrected 2026-12-24).
 - An intent-to-add path is not in the tested tree, as it is not in the commit. `git status` and
   `diff-files` were not used to find one: they report it as added, or as a rename or a deletion
   once its file is gone, and `diff-index` without `--ita-invisible-in-index` lists it as held.
@@ -160,3 +161,69 @@ tracked path is 172 characters) - so the scratch sits directly under `tempBase()
 - The hook runs the deployed kit's gate (ADR-0120): until `~/.agents/fetchproof` carries this
   `lib/gate.mjs`, the deployed gate still runs the working tree, and kit changes are committed
   with the working tree equal to the index.
+
+## Amendment, 2026-11-13 - repo-hygiene asks git whether its folder is the top, and a checkout git cannot read is UNSUP
+
+The phase-2 review of the tests and harness, round 2 (2026-11-13), finding 3. Test mechanics: nothing the kit does or
+promises changes.
+
+Step 2 addresses the scratch by its long name so that repo-hygiene's tests know their repository. They decided it by
+comparing git's top level with the checkout's folder through `fs.realpathSync`, which on Windows keeps the spelling it
+is given - a drive letter typed in lower case after `cd /d`, a folder typed in another case in PowerShell - where git
+answers the disk's; and they read any git failure as "not a repository". So a run by hand from such a path, or in a
+checkout git refuses under the run's scratch home (one trusted only through the user's global `safe.directory`: an
+exFAT or network drive, another account's clone), printed nine of those tests ok having run no git check. This record's
+runs were not met: its scratch is long-named and owned by the committer.
+
+1. **No `.git` beside `fetchproof/` is the one answer that skips**: an archive tree, the ZIP download, a scaffolded copy.
+2. **Where there is one, git is asked whether that folder is the top of its work tree** (`rev-parse
+   --is-inside-work-tree --show-prefix`: the empty prefix there), so no spelling is compared; and a git that cannot
+   answer - a refusal, a timeout, a `.git` it reads as no repository or as a folder of another work tree - is UNSUP
+   `GIT-CANNOT-READ-CHECKOUT`, naming git's own line, never a pass (ADR-0108: it blocks a full run and CI, and a local
+   run may waive it).
+3. **hook.test's check that every hook is tracked executable reads the index by the same rule**: in a checkout git must
+   list the hooks, or the test is UNSUP; an empty list fails. It had skipped whenever git failed.
+4. Pinned in repo-hygiene with a scratch repository: known from its folder and from another spelling of it (the drive
+   letter in another case on Windows, a link elsewhere), a folder with no `.git` skips, and the repository under
+   `GIT_TEST_ASSUME_DIFFERENT_OWNER=1` with no config trusting it is UNSUP naming "dubious ownership". Step 2's long
+   name stays: the paths the tests print still meet it.
+
+Rejected:
+
+- **Compare `realpathSync.native` of both, without case on Windows** (the review's smallest fix, the edit gate's
+  rule). It needs two resolvers, Node's and git's, to spell one folder alike - an 8.3 name, a subst drive, a mapped
+  share - where the prefix is git's own answer about the folder git was run in.
+- **FAIL rather than UNSUP for a git that cannot read the checkout.** Ownership and a timeout describe the host, not the
+  kit (ADR-0123); UNSUP says what could not be checked and still blocks a full run and CI.
+
+## Amendment, 2026-12-24 - a sweep leaves a scratch that is in use, and takes a run's two files and an emptied scratch too
+
+The phase-2 review of the tests and harness, round 8 (2026-12-24), finding 10. A bug fix under ADR-0117: no command, flag,
+config key or check is added.
+
+Decision 5 took a scratch's age for a sign that nobody uses it. A machine that sleeps during a run has a scratch of more than
+a day in use: a kit commit in another checkout emptied it, and the first commit, green, was refused as red. And some of what
+a stopped run leaves was never swept: the file of its result, the file of the runner's words (ADR-0120, amended 2026-12-23),
+and the folder that stayed where a program stood in the scratch, as its `.git` had gone first.
+
+1. **A scratch in use is left whole,** and that is asked before anything in it is removed. The gate writes the number of its
+   process into the scratch's `.git` (`gate-process`), and a scratch whose process runs is in use. On Windows so is one that
+   a program stands in or holds a file in, which can outlive its gate: Windows refuses to rename the folder then, to its own
+   name too, and where it does not, that rename changes nothing. Elsewhere a program whose gate has ended keeps no scratch.
+2. **The `.git` is removed last,** once the rest is gone, by the gate as by a sweep. What a held file or folder leaves is known
+   by it to a later sweep.
+3. **A sweep takes, past a day, only what has the gate's own names:** a scratch that holds a `.git`, an empty folder of a
+   scratch's name, and the two files of a suite run, `fp-suite-<process>-<time>.json` and the same with `.stderr`, once that
+   process has ended. A link with a scratch's name goes as a link, and what it leads to stays: a junction whose target is
+   spelled by its volume, a folder to `lstat`, was read before it was asked to go, and the project it led to was emptied (the
+   same review, round 9, 2026-12-24, finding 5). A link put in a scratch's place while the sweep runs is not guarded against.
+
+A number the system has since given to another process keeps a leftover until that process ends. A scratch made by an older
+kit's gate has no number, and off Windows its age alone decides, as before. The folder the corpus verdict is read from,
+`fetchproof-index-`, is still not swept where the gate is killed while it reads.
+
+Rejected:
+
+- **Leave a scratch whose `rmdir` answers EBUSY** (suggested in the review). A folder goes after what it holds, so by then
+  the files the suite needs are gone.
+- **A longer age than a day.** A machine can sleep for any time.

@@ -5,9 +5,10 @@
 // them as a constraint on editing; ADR-0028 treats them as a record, and this is what
 // makes the record worth keeping.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues } from '../lib/core.mjs';
 import { verifyBundle, bundleSummary, BUNDLE_INDEX } from '../lib/bundle.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printable, printableJson } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['all', 'help', 'json']);
@@ -34,7 +35,7 @@ without anybody noticing.
 const result = verifyBundle(root);
 
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  process.stdout.write(`${printableJson(JSON.stringify(result, null, 2))}\n`);
   process.exit(0);
 }
 
@@ -43,28 +44,36 @@ if (!result.present) {
   process.exit(0);
 }
 
-process.stdout.write(`${heading('bundle')}\n${bundleSummary(result)}\n`);
+// Each name is the manifest's, which the project wrote: printed raw, one holding ESC wrote its own lines.
+const list = (names) => { for (const file of names) process.stdout.write(`  ${printable(file)}\n`); };
+
+process.stdout.write(`${heading('bundle')}\n${printable(bundleSummary(result))}\n`);
 
 if (result.drifted.length) {
   process.stdout.write(`\n${heading('changed, and expected to have')}\n`);
-  for (const file of result.drifted) process.stdout.write(`  ${file}\n`);
+  list(result.drifted);
 }
 
 if (result.unexpected.length) {
   process.stdout.write(`\n${heading('changed, and NOT expected to have')}\n`);
-  for (const file of result.unexpected) process.stdout.write(`  ${file}\n`);
+  list(result.unexpected);
   process.stdout.write('\nNothing is wrong by definition - but each of these was a planning document\n'
     + 'the archive shipped, and the reason it moved should be in a commit message.\n');
 }
 
 if (result.missing.length) {
   process.stdout.write(`\n${heading('gone')}\n`);
-  for (const file of result.missing) process.stdout.write(`  ${file}\n`);
+  list(result.missing);
+}
+
+if (result.outside.length) {
+  process.stdout.write(`\n${heading('outside this folder, and not read')}\n`);
+  list(result.outside);
 }
 
 if (flags.all) {
   process.stdout.write(`\n${heading('unchanged since 2026-09-17')}\n`);
-  for (const file of result.unchanged) process.stdout.write(`  ${file}\n`);
+  list(result.unchanged);
 }
 
 // Reports; does not judge. A non-zero exit would make this a gate, and it is not one.

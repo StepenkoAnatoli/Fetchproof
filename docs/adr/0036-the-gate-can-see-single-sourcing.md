@@ -315,3 +315,18 @@ That two hosts make a claim true. Two vendors can repeat one another, and a spec
 and its own tutorial are not independent whatever their hostnames say. `independent` means
 *this check found no reason to flag the support*, which is weaker than correct and is the
 strongest thing a mechanical check can honestly report.
+
+## Amendment, 2026-11-08 - a row nothing compared is not counted as a document (ADR-0210)
+
+The property "two unjudgeable rows stay two documents rather than merging into an invented
+mirror", in the amendment that built the grouping, was half right. Not merging them is right.
+Counting them as two distinct documents was not: two byte-identical 20-word captures on two hosts
+graded `independent` - two documents, for a pair nothing compared - while the same text at 44
+words graded `mirror` (independent audit 2026-11-04, FP-010). "The conservative direction" it
+claimed was the host count the grouping exists to correct.
+
+ADR-0210 supersedes that property. A row whose sketch is null is in no group; the rows that were
+compared decide when they show distinct documents on two sites; otherwise the unknown is
+`corroboration/unjudged`, a warning. The test named above as the null rule's regression test now
+cites two compared pages, and the null rule's own tests are ADR-0210's. "`null` never means
+different" stands: it is what the change enforces.

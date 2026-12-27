@@ -160,3 +160,48 @@ crosses the deadline is the last", as a test put it).
   give the last poll a floor rather than only the time left, with the timings in hand.
 - A request outside the watch is found to hang an operator's run: give it a budget of its own, through
   an ADR, since that is a new limit.
+
+## Amendment, 2026-11-09 - each request outside the watch has a deadline of its own (ADR-0223)
+
+Decision 6's "pass no signal and behave as before", the rejected alternative "a deadline for the
+other requests" and the consequences' "not covered" are superseded by ADR-0223, by the route this
+record's second trigger names, on the owner's instruction of 2026-11-06 rather than an operator's
+hang: the dispatch, `getRunSummary` and the artifact list end within a minute, the download within
+ten, each in TIMEOUT naming what had come, and a dispatch cut off is never called safe to repeat -
+with no answer it may have reached GitHub, and after a 200 its run has started. Decision 3's
+"`readJsonBody` rethrows an abort as it is" now holds for the fetch alone: a body cut off is TIMEOUT
+carrying its status, so the watch names a 200 cut off while its JSON was read as answered, as it
+named a 403's, where it said "had no answer" (re-review of #442, a note of it). A `timeoutMs` that is
+not a positive, finite number is refused before the first poll (`TIMEOUT_MS`; the review of #442, its
+check of F06's edge values), and a deadline under a second is named in milliseconds, not "after 0s"
+(its finding 5). The rest of this record stands.
+
+## Amendment, 2026-11-09 - each caller's own words for the way back, and a dispatched run's first 404 (ADR-0232)
+
+Decision 7's "unless it names `--run-id` already (a dropped connection's does)" has lost its example:
+`getRun` is also the MCP server's read of a run, whose caller has no such flag, so its NETWORK remedy
+is now "check connectivity, then retry", and the watch adds its way back to it as to any other (a
+residual of #442). The decision's other exception, "the run's number is what is in doubt (a 404 before
+any poll read the run)", now holds for a number someone typed: a 404 before any poll read a run its
+caller dispatched - the number GitHub's dispatch answered with - is retried as a 5xx is, and then names
+the run as that number, the workflow's page and the way back (`waitForRun`'s `dispatched`, which
+collect-remote passes unless it was given `--run-id`; a residual of #442). Decision 8's "The MCP
+server's `fetch_corpus` is unchanged: its caller holds the run's number" now has a second half: the
+problems `fetchCorpus` adds to a validation carry its caller's words for a download to repeat
+(`downloadAgain`, "call fetch_corpus again with workflow_run_id N" for the MCP server), where they
+named `--run-id`, and `listArtifacts`' NETWORK remedy names no flag either. The artifact's own errors
+of decision 8 gain a name too long to be a file name, under the same ARTIFACT_NAME; a 200 list with no
+list of artifacts is BAD_BODY, not NO_ARTIFACT, and so gets the way back. The rejected alternative "the
+download's way back added in `fetchCorpus`" stands: it adds nothing to an error. The rest of this
+record stands.
+
+## Amendment, 2026-12-23 - fetch keeps a listener of its own on the watch's signal until the request is collected
+
+The consequence "one abort listener per await of a poll, removed when it settles" holds for the
+listener `unlessAborted` adds, and for no other (review of #442). `fetch` given a signal adds one of
+its own for each request, and in Node 24.20.0, whose `fetch` is undici's, it stays on the signal after
+the response and its body have been read, until the request is garbage-collected: five requests to a
+local server on one signal left five listeners, still there 200 ms later, and none after forced
+collections (measured 2026-12-23). So on the watch's one signal they add up with the polls and fall
+only as the garbage collector runs. The signal is the watch's own, made for it, and is dropped with
+it. The code does not change, and the rest of this record stands.

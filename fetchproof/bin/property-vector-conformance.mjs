@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Read-only Node conformance CLI for exported property graph/hash vectors.
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canonicalReportJson, loadPropertyVectors, runPropertyVectorConformance } from '../lib/property-vector-conformance.mjs';

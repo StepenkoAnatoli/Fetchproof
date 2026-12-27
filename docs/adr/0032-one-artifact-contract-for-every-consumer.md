@@ -1,7 +1,9 @@
 # ADR-0032 — One artifact contract, and authorization is derived rather than asserted
 
 - **Date:** 2026-09-21
-- **Status:** accepted; amended by ADR-0074 (who reviewed is declared, format 1.1.0)
+- **Status:** accepted; amended by ADR-0301 (which files a package holds, and a page that prints a key's shape), by ADR-0074 (who reviewed is declared, format 1.1.0), ADR-0208
+  (2026-11-08: unrewritten means the same letters and digits, not the same bytes) and ADR-0221
+  (2026-11-08: the empty `env` keeps out the packaging shell's overrides, not the machine's policy)
 - **Area:** delivery, packaging, authorization, provenance
 - **Depends on:** ADR-0019 (one container format, written by hand), ADR-0031 (Actions-first delivery), ADR-0011 (the handoff is checked where the corpus arrives)
 - **Evidence basis:** `docs/decisions/2026-09-21-delivery-architecture/research/BRIEF.md`
@@ -145,3 +147,31 @@ That a valid package is a good one. The format proves a package is internally co
 unmodified since it was written, and honest about its own authorization state. Whether the
 research inside it is any good is what the three human steps are for, and no schema will
 ever answer it.
+
+## Amendment, 2026-11-08 - unrewritten means the same letters and digits, not the same bytes
+
+"Byte-identical to what the extractor produces" was the third review step's negative signal, and a
+byte is too small a change to mean anything: the extractor's sentence with a full stop appended, or in
+capitals, counted as rewritten and the package as `APPROVED_BRIEF` (the independent audit of
+2026-11-04, FP-021 (F-2)). Under ADR-0208 a Finding is unrewritten when it holds the extractor's
+letters, marks and digits in the same order - spacing, punctuation, case and formatting aside - and a
+judged section of the brief is answered only when it holds a word the reviewer wrote, not the
+drafter's prompt with its marker deleted. Still negative evidence, still the line this ADR draws: a
+cell that differs was changed, which says nothing about whether it was reviewed well. The four
+conditions, and the derivation, are unchanged.
+
+## Amendment, 2026-11-08 - the empty env keeps out the packaging shell's overrides, not the machine's policy
+
+"With `env` defaulting to an empty object so a `GATE_OFF` in the packaging shell cannot become a
+property of a package" said more than the code did (the independent audit of 2026-11-04, FP-002
+(A-2)). `env` chooses which machine config is read, and with `{}` the producer's own, in the OS
+home, is: its `evidencePolicy` decides the package's gate, as it decides that machine's preflight,
+so the same corpus is `APPROVED_BRIEF` from a default machine and `PREFLIGHT_BLOCKED` from a strict
+one. And `GATE_OFF` was never a shell variable: it is `research/GATE_OFF`, read from the project, a
+warning only, and never packaged. What the empty object keeps out is the shell's own overrides - a
+`FETCHPROOF_CONFIG` or `FETCHPROOF_HOME` exported there, and its `GIT_*` variables - and nothing
+more. The owner decided on 2026-11-08 (D11 a) that the machine's policy deciding its package is
+intended: it only ever withholds approval, and every validator re-derives a claimed approval on
+the portable baseline (ADR-0160). ADR-0221 records that decision, makes the verdict read write
+nothing, and has the validator note a package that claims less than the baseline gives; the
+manifest is called self-attested where a consumer reads it. Derived, never supplied, is unchanged.

@@ -17,7 +17,7 @@
     "recordKind": { "enum": ["prepare", "commit", "abort", "promotion-intent", "promotion-commit", "promotion-revoke", "recovery", "checkpoint"] },
     "txId": { "type": "string", "minLength": 1 },
     "eventId": { "type": "string", "minLength": 1 },
-    "package": { "enum": ["R28", "R29", "R30", "R31", "R32", "ledger"] },
+    "package": { "enum": ["R28", "R29", "R30", "R31", "R32", "R33", "ledger"] },
     "artifactId": { "type": ["string", "null"] },
     "recordId": { "type": ["string", "null"] },
     "benchmarkSpecVersion": { "const": "1.0.0" },

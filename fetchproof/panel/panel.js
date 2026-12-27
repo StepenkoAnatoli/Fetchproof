@@ -42,7 +42,7 @@ function render(s) {
   $('brief').disabled = !s.brief;
   $('builder-note').textContent = s.role === 'builder'
     ? 'This machine is declared a builder: it builds from the brief and never collects. The steps below are the ones it follows.'
-    : (s.brief ? 'Preflight must print PASS before the hand-off.' : 'research/BRIEF.md does not exist yet: finish phase 1 before handing off.');
+    : (s.brief ? 'Preflight must print PASS before the hand-off.' : 'research/BRIEF.md is not written yet: finish phase 1 before handing off.');
   $('builder-text').textContent = s.builderInstructions;
   $('update-note').textContent = s.update.sameCopy
     ? `This panel runs from the installed copy (${s.update.to}). To update, get the new kit (git pull or a download), start the panel from it, and press Update.`
@@ -57,11 +57,15 @@ function renderRequests(r) {
     $('auto-mode').value = r.settings.mode;
     $('auto-per').value = r.settings.perRequestPages;
     $('auto-daily').value = r.settings.dailyPages;
+    // A panel started before the kit was updated serves this page and knows no such setting: it would refuse the whole Save.
+    $('auto-searches').disabled = r.settings.dailySearches === undefined;
+    $('auto-searches').value = r.settings.dailySearches ?? '';
     $('auto-every').value = r.settings.intervalMinutes;
     $('auto-topics').value = r.settings.topicsFolder;
   }
   const parts = [`${r.spent.pages} of ${r.settings.dailyPages} page(s) used or reserved today`];
-  if (r.busy) parts.push('collecting now');
+  if (r.settings.dailySearches !== undefined) parts.push(`${r.spent.searches} of ${r.settings.dailySearches} paid search(es)`);
+  if (r.busy) parts.push('a check is running');
   if (r.lastCheck) parts.push(`last check ${r.lastCheck}`);
   if (r.blocked) parts.push(`BLOCKED: ${r.blocked}`);
   if (r.paused) parts.push(`PAUSED: ${r.paused}`);
@@ -152,11 +156,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('auto-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    // An empty field is its default, which it shows: read as the number it holds, it was 0, and 0 paid searches a day refused every
+    // queued request that has one (the phase-2 review of the collection, 2026-12-26, F13).
+    const number = (id) => Number($(id).value || $(id).placeholder);
     const settings = {
       mode: $('auto-mode').value,
-      perRequestPages: Number($('auto-per').value),
-      dailyPages: Number($('auto-daily').value),
-      intervalMinutes: Number($('auto-every').value),
+      perRequestPages: number('auto-per'),
+      dailyPages: number('auto-daily'),
+      ...($('auto-searches').disabled ? {} : { dailySearches: number('auto-searches') }),
+      intervalMinutes: number('auto-every'),
       topicsFolder: $('auto-topics').value,
     };
     try { renderRequests(await call('/api/autocollect', { settings })); banner(''); } catch (err) { banner(err.message); }

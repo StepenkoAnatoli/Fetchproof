@@ -22,7 +22,12 @@
 
 import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, fs, path, KIT_ROOT, requireCapability } from './harness.mjs';
+import { test, describe, assert, fs, path, KIT_ROOT, requireCapability, gitsOwnShell, tempDir, makeProject } from './harness.mjs';
+import { collectedProject, printsAKey } from './artifact-fixtures.mjs';
+import { writeText } from '../lib/core.mjs';
+import { runPreflight } from '../lib/preflight.mjs';
+import { verifyHandoff } from '../lib/handoff.mjs';
+import { validateArtifact } from '../lib/artifact-validator.mjs';
 
 describe('workflow-embedded-scripts');
 
@@ -139,7 +144,9 @@ test('no workflow uses the GitHub Actions falsy-ternary footgun', () => {
   // the documentation as the defect.
   const dir = path.join(KIT_ROOT, '..', '.github', 'workflows');
   const offenders = [];
-  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.yml'))) {
+  // A .yaml workflow too, which GitHub runs as it runs a .yml one: it was never read here (the phase-2 review of the
+  // tests and harness, round 2, 2026-11-13, finding 4).
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.yml') || f.endsWith('.yaml'))) {
     const lines = fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/);
     lines.forEach((line, i) => {
       if (line.trim().startsWith('#')) return;
@@ -191,10 +198,7 @@ export function runBlocks(text, file) {
   return out;
 }
 
-const BASH = ['bash', 'C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe']
-  .find((candidate) => spawnSync(candidate, ['-c', 'echo ok'], {
-    encoding: 'utf8', timeout: 10_000, windowsHide: true,
-  }).stdout?.trim() === 'ok') ?? null;
+const BASH = gitsOwnShell('bash');
 
 function bashSyntax(body) {
   const r = spawnSync(BASH, ['-n'], { input: body, encoding: 'utf8', timeout: 20_000, windowsHide: true });
@@ -218,6 +222,112 @@ test('every run block in every workflow is valid bash', () => {
   const broken = runs.map((r) => ({ ...r, error: bashSyntax(r.body) })).filter((r) => r.error)
     .map((r) => `${r.file}:${r.line}  ${r.error.split('\n')[0]}`);
   assert.deepEqual(broken, [], 'these run blocks will fail on the runner before doing anything:\n  ' + broken.join('\n  '));
+});
+
+/** The one run block of `file` that holds `phrase`, run as the runner does with `env` beside this machine's: `{ status, out }`. */
+function ranBlock(file, phrase, env) {
+  requireCapability(BASH, 'BASH-NOT-FOUND', 'no bash on this host to run the step with');
+  const found = runs.filter((r) => r.file === file && r.body.includes(phrase));
+  assert.equal(found.length, 1, `${file}: ${found.length} run blocks hold ${phrase}`);
+  const r = spawnSync(BASH, ['-c', found[0].body], { encoding: 'utf8', timeout: 60_000, windowsHide: true,
+    env: { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter), ...env } });
+  return { status: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+// The review from six points of view, 2026-12-24, F-117: past the range bash's own test reads, both comparisons are an error and
+// neither is true, so 99999999999999999999 passed "refuse an unbounded run".
+test('the page bound refuses a number past the range of the shell\'s own test, in both collectors', () => {
+  for (const [file, most] of [['collect.yml', 25], ['live-collection.yml', 4]]) {
+    for (const [value, status] of [['1', 0], [String(most), 0], ['0', 1], [String(most + 1), 1], ['99', 1], ['100', 1], ['99999999999999999999', 1], ['', 1], ['-1', 1], ['1e1', 1]]) {
+      const r = ranBlock(file, '-lt 1 ]', { MAX_PAGES: value });
+      assert.equal(r.status, status, `${file}, max_pages ${JSON.stringify(value)}: ${r.out}`);
+    }
+  }
+});
+
+// The same review, F-116: the prior reached prior.mjs as a word of its own, so one that begins `--file=` named a file of the
+// runner's, whose text was registered in its place and travelled in the package, and `--help` registered nothing, exit 0.
+test('a dispatched prior that begins like an option is registered as the text it is, and reads no file', () => {
+  const said = 'the runner\'s own words, which no dispatch may read into a package, and long enough to be a prior of their own';
+  const file = path.join(tempDir('fp-prior-file-'), 'of-the-runner.txt');
+  writeText(file, said);
+  for (const [prior, registered] of [
+    [`--file=${file}`, null],
+    ['--help me name what I expect: the vendor states a limit, it is per minute, and it differs between the plans I looked at', true],
+  ]) {
+    const root = makeProject();
+    const r = ranBlock('collect.yml', 'bin/prior.mjs', { SCRATCH: root, KIT: KIT_ROOT, PRIOR: prior });
+    const at = path.join(root, 'research', 'PRIOR.md');
+    const text = fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : '';
+    assert.ok(!text.includes(said), `${prior}: the file's text was registered`);
+    // Registered as its own text, or refused as one too short to be a prior: never a run that goes on without it.
+    if (registered || r.status === 0) assert.ok(text.includes(prior), `${prior}: exit ${r.status}, registered ${JSON.stringify(text)}\n${r.out}`);
+  }
+});
+
+// The same review, F-59: any step that failed after the collection ended the run with nothing uploaded. The step that keeps
+// what it had collected, run over a collected project, over one with no page, and where the run stopped before it had a kit.
+test('the collector\'s partial step keeps a collected project\'s files for the upload behind it, and nothing where no page was captured', () => {
+  const ran = (root, over = {}) => {
+    const temp = tempDir('fp-partial-step-');
+    const output = path.join(temp, 'output');
+    writeText(output, '');
+    const r = ranBlock('collect.yml', ' partial --root ', { SCRATCH: root, KIT: KIT_ROOT, RUNNER_TEMP: temp, GITHUB_OUTPUT: output, ...over });
+    return { ...r, said: fs.readFileSync(output, 'utf8'), kept: path.join(temp, 'partial') };
+  };
+  const kept = ran(collectedProject());
+  assert.deepEqual([kept.status, kept.said], [0, 'kept=yes\n'], kept.out);
+  for (const rel of ['research/raw/.fetches.jsonl', 'research/EVIDENCE.md', 'AGENTS.md']) assert.ok(fs.existsSync(path.join(kept.kept, 'project', rel)), rel);
+  for (const [what, r] of [['no page', ran(makeProject())], ['no kit', ran(makeProject(), { KIT: '' })]]) {
+    assert.deepEqual([r.status, r.said, fs.existsSync(r.kept)], [0, '', false], `${what}: ${r.out}`);
+  }
+});
+
+// The same review, F-19: the step that packages the corpus refused one whose page prints an example key - for its capture, then for
+// the Finding the collector drafts from it - so nothing of a paid run was uploaded. Each step between the collection and the
+// upload passes over what the collector makes of such a page: the package step as the runner runs it, and what the steps
+// before and after it ask, asked here.
+test('a corpus whose page prints a key passes every step of the collector between the collection and the upload', () => {
+  const { root, key } = printsAKey();
+  const [step] = runs.filter((r) => r.file === 'collect.yml' && r.body.includes('bin/handoff.mjs'));
+  const checks = step.body.match(/for check in ([a-z -]+);/)[1].split(' ');
+  assert.equal(checks.length, 5, step.body);
+  assert.ok(verifyHandoff(root).ok, JSON.stringify(verifyHandoff(root).findings));
+  assert.deepEqual(runPreflight(root, { env: {} }).findings.filter((f) => f.severity === 'fail' && checks.includes(f.check)), []);
+  const file = path.join(tempDir('fp-collector-steps-'), 'corpus.zip');
+  const env = { SCRATCH: root, KIT: KIT_ROOT, ARTIFACT_PATH: file, CLIENT_REF: '', GITHUB_REPOSITORY: 'o/r', GITHUB_REF_NAME: 'main', GITHUB_SHA: '0'.repeat(40), GITHUB_RUN_ID: '7', GITHUB_RUN_ATTEMPT: '1' };
+  const r = ranBlock('collect.yml', '"create",', env);
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.out.includes('in text research/raw/ holds') && !r.out.includes(key), r.out);
+  assert.equal(validateArtifact({ file }).status, 'PASS');
+});
+
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 9: a dispatch whose only search found nothing failed in the integrity step, which
+// said that the corpus "did not arrive whole", under handoff's advice to collect here, commit and push. A ledger that holds an entry, a failed
+// page's too, goes on to handoff as before: that run is packaged as COLLECTION_FAILED, with its reasons.
+test('the collector\'s integrity step says that a run collected no page, and still fails; what the ledger holds goes to handoff', () => {
+  requireCapability(BASH, 'BASH-NOT-FOUND', 'no bash on this host to run the step with');
+  const [step] = runs.filter((r) => r.file === 'collect.yml' && r.body.includes('bin/handoff.mjs'));
+  const dir = tempDir('fp-integrity-');
+  const kit = path.join(dir, 'kit');
+  for (const [name, code] of [['handoff.mjs', 1], ['preflight.mjs', 0]]) writeText(path.join(kit, 'bin', name), `console.log('asked ${name}'); process.exit(${code});\n`);
+  const ran = (ledger) => {
+    const scratch = fs.mkdtempSync(path.join(dir, 'run-'));
+    if (ledger !== null) writeText(path.join(scratch, 'research', 'raw', '.fetches.jsonl'), ledger);
+    const env = { ...process.env, PATH: [path.dirname(process.execPath), process.env.PATH].join(path.delimiter), SCRATCH: scratch, KIT: kit };
+    const r = spawnSync(BASH, ['-c', step.body], { encoding: 'utf8', timeout: 60_000, windowsHide: true, env });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  for (const ledger of [null, '']) {
+    const r = ran(ledger);
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /^::error::the run collected no page: the collect step's log says /m);
+    assert.doesNotMatch(r.out, /asked|did not arrive whole/, r.out);
+  }
+  const failed = ran('{"op":"fail"}\n');
+  assert.equal(failed.status, 1, failed.out);
+  assert.match(failed.out, /asked handoff\.mjs[\s\S]*did not arrive whole/, failed.out);
+  assert.doesNotMatch(failed.out, /collected no page/, failed.out);
 });
 
 test('the run-block check catches a real shell syntax error, so it is not vacuously green', () => {

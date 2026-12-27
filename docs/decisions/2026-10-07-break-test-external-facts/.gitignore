@@ -19,8 +19,12 @@ research/raw/.usage.jsonl
 research/raw/.failures.jsonl
 research/raw/.diagnostics.jsonl
 research/raw/.fetches.lock
+# A recovery claim left beside the lock by a process killed while recovering it (ADR-0226).
+research/raw/.fetches.lock.recover-*
 # The gate's override log is this machine's record of a bypass (ADR-0081); doctor reads it here.
 research/overrides.log
+# What a command killed while it wrote a file left beside it (ADR-0079).
+.*.tmp-*
 
 # export-warc's default output (ADR-0090): a copy of the corpus for archive tools, not
 # evidence - the captures and the ledger are. A WARC written elsewhere with --out is yours.

@@ -1,7 +1,7 @@
 # ADR-0121 — An ill-typed posture key resolves to its restrictive state
 
 - **Date:** 2026-10-02
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-25 (the retired `claudeGate` is read as the key that replaced it)
 - **Area:** `lib/machine.mjs` (`shape`, `readMachineConfig`, `posture`), `lib/doctor.mjs`
   (`config-ill-typed`), `githooks/pre-commit` (the sh posture reader)
 - **Refines:** [ADR-0020](0020-five-trusted-boundaries-that-did-not-hold.md) and
@@ -66,3 +66,8 @@ quoted `"false"`, a quoted `"true"`, and a snapshot holding one.
 - `posture()`'s exit code for a quoted `"false"` is 1, "a config that parses says
   fail-closed", in both readers.
 - The `evidencePolicy` pin that read an unknown value as pluralist is superseded by this ADR.
+
+## Amendment, 2026-12-25 - the retired `claudeGate` is read as the key that replaced it
+
+Fable's review (2026-12-24), F-86. `"claudeGate": "hard_block"` read as `ask`, and doctor named the key's age alone. It resolves to
+`hard-block` now and is named as `editGate.mode` is, and the save that drops the retired key writes that mode down.

@@ -10,15 +10,25 @@
 //
 // So the test exists and is opted into, rather than not existing. Off by default, it
 // registers a single test that checks the gate is actually closed - so the file is never
-// dead code and the mechanism itself is covered. On, it runs the real thing.
+// dead code and the mechanism itself is covered. On - FETCHPROOF_LIVE=1 and a SerpAPI key
+// this file can read - it runs the real thing.
 //
-//   FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs
+// It cannot turn on under bin/selftest.mjs: the runner removes the vendor keys and gives the
+// run a scratch home (ADR-0123), so the command this header gave,
+// `FETCHPROOF_LIVE=1 SERPAPI_API_KEY=... node fetchproof/bin/selftest.mjs`, reaches this file
+// with no key, and its OFF test passed - "all tests passed" for an operator who asked for a
+// live run (the fresh-eyes review of the test-runner fixes, 2026-11-09, finding 6). Asked for
+// with no key, the one test registered is now UNSUP, by name (ADR-0247). The keys go in any
+// letter case since 2026-11-13: on Windows a key spelled `serpapi_api_key` is that key, the
+// runner compared names exactly, and it reached this file (the phase-2 review of the tests and
+// harness, round 2, finding 1). Which route a live run may take, carrying which keys, is the
+// owner's call.
 //
 // It scaffolds a temp project and runs there, so a live run never touches this
 // repository's own corpus.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT, Unsupported } from './harness.mjs';
 import { scaffoldProject } from '../lib/scaffold.mjs';
 import { readLedger, readCorpus } from '../lib/corpus.mjs';
 import * as firecrawl from '../lib/firecrawl.mjs';
@@ -34,7 +44,10 @@ function liveEnabled(env = process.env) {
 }
 
 if (!liveEnabled()) {
-  test('LIVE COLLECT is opt-in, and is currently OFF', () => {
+  // Asked for, and no key here - under the runner there never is one (the header). The gate's
+  // logic is still asserted; then the test says it could not run, rather than passing.
+  const askedFor = process.env[LIVE_ENV] === '1';
+  test(askedFor ? 'LIVE COLLECT was asked for, and cannot run without a SerpAPI key' : 'LIVE COLLECT is opt-in, and is currently OFF', () => {
     // Not a placeholder. This asserts the gate is shut for the right reason, which is
     // what stops a suite from quietly costing money on somebody else's machine.
     assert.equal(liveEnabled({}), false, 'the live gate opens with no opt-in at all');
@@ -44,6 +57,11 @@ if (!liveEnabled()) {
       'the gate cannot be opened even deliberately');
     assert.equal(liveEnabled({ [LIVE_ENV]: 'yes', SERPAPI_API_KEY: 'k'.repeat(40) }), false,
       'a truthy-looking value opened the gate; it must be exactly "1"');
+    if (askedFor) {
+      throw new Unsupported('NO-LIVE-KEY', `${LIVE_ENV}=1 is set and no SerpAPI key reaches this test, so the live collect did not run. `
+        + 'Under bin/selftest.mjs none can: the runner removes SERPAPI_API_KEY and FIRECRAWL_API_KEY and gives the run a scratch home, '
+        + 'so no machine config or Firecrawl login is read either (ADR-0123, ADR-0247)');
+    }
   });
 } else {
   const PLAN = {

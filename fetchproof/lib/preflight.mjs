@@ -1,13 +1,16 @@
 // preflight.mjs - the verdict, and the verdict's input unit.
 //
-// One function, three callers (the commit gate, the edit gate, the CLI), so they cannot
-// disagree. Severity policy is the OPERATOR's machine config, never the agent's pick.
+// One function, six callers: the gate's `evaluate` (the commit and edit gates), `bin/preflight.mjs`,
+// doctor, `bin/brief.mjs`, audit and the package's state (`artifact-state.mjs`). It said three - the
+// two gates and the CLI - while there were six (independent audit 2026-11-04, FP-004 (A-5);
+// ADR-0225); a preflight test now counts them.
+// Severity policy is the OPERATOR's machine config, never the agent's pick.
 
 import { PATHS, resolve, exists } from './core.mjs';
 import { readCorpus } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { runChecks, CHECK_NAMES } from './checks.mjs';
-import { evidencePolicy, loadConfig, localHooksPathOverride } from './machine.mjs';
+import { loadConfig, localHooksPathOverride } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
 /**
@@ -18,8 +21,11 @@ import { kitCommand } from './core.mjs';
  * claim rests on. Each has a defensible lenient answer - an agent page-fetch is still a
  * fetch, a partial capture can still contain the sentence, and a vendor's own reference
  * is the authority on that vendor. `strict` is where an operator says otherwise.
+ * Exported for the package validator's note on a package its producer judged by `strict`
+ * (ADR-0221), so the two name the same checks.
  */
-const POLICY_CHECKS = new Set(['transport-provenance', 'capture-completeness', 'corroboration']);
+export const EVIDENCE_POLICY_CHECKS = Object.freeze(['transport-provenance', 'capture-completeness', 'corroboration']);
+const POLICY_CHECKS = new Set(EVIDENCE_POLICY_CHECKS);
 
 export function readGateState(root, env = process.env) {
   return {
@@ -31,17 +37,20 @@ export function readGateState(root, env = process.env) {
 /**
  * The corpus, the gate state, and the operator's evidence policy, read TOGETHER.
  * A caller that injects a corpus gets its gate state from the snapshot's own root -
- * never the process cwd - so the same snapshot cannot yield a different verdict.
+ * never the process cwd - so the working folder cannot change a snapshot's verdict.
+ * The machine config is read once, for the policy and the freshness horizon both;
+ * `refreshLastGood: false` reads it without refreshing its last-good snapshot, for a
+ * caller that only judges - the package verdict (ADR-0221).
  */
-export function verdictContext(root, { corpus = null, env = process.env } = {}) {
+export function verdictContext(root, { corpus = null, env = process.env, refreshLastGood = true } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   if (!snapshot.chain) snapshot.chain = verifyLedger(snapshot.root, { corpus: snapshot });
-  const config = loadConfig(env);
+  const config = loadConfig(env, { refreshLastGood });
   return {
     root: snapshot.root,
     corpus: snapshot,
     gate: readGateState(snapshot.root, env),
-    evidencePolicy: evidencePolicy(env),
+    evidencePolicy: config.evidencePolicy,
     maxAgeDays: config.maxAgeDays,
   };
 }
@@ -57,7 +66,9 @@ function promote(finding, policy, strict) {
 
 /**
  * Run the registry over one snapshot and decide what it means.
- * `{ pass, findings, failures, warnings, counts, context }`.
+ * `{ pass, findings, failures, warnings, counts, context }`. Where `only` names fewer than all the checks the result is
+ * `partial`, with the `checks` that ran, and no `pass`, whatever they found: `--check hygiene` printed PASS for a project whose
+ * capture was edited (Fable's review, 2026-12-24, F-34; ADR-0153, amended).
  */
 export function runPreflight(root, { corpus = null, env = process.env, only = [], strict = false, context = null } = {}) {
   const ctx = context ?? verdictContext(root, { corpus, env });
@@ -70,9 +81,12 @@ export function runPreflight(root, { corpus = null, env = process.env, only = []
 
   const failures = findings.filter((f) => f.severity === 'fail');
   const warnings = findings.filter((f) => f.severity === 'warn');
+  const checks = CHECK_NAMES.filter((name) => !only.length || only.includes(name));
+  const partial = checks.length < CHECK_NAMES.length;
   return {
     root: ctx.root,
-    pass: failures.length === 0,
+    pass: !partial && failures.length === 0,
+    ...(partial ? { partial, checks } : {}),
     findings,
     failures,
     warnings,

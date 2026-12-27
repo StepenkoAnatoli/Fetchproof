@@ -1,7 +1,7 @@
 # ADR-0180 — `config-ill-typed` covers every typed config key
 
 - **Date:** 2026-10-18
-- **Status:** accepted
+- **Status:** accepted; amended 2026-12-24 (a key nothing reads is named too)
 - **Area:** `lib/machine.mjs` (`shape`, `readMachineConfig`), `lib/doctor.mjs` (`config-ill-typed`)
 - **Extends:** [ADR-0121](0121-an-ill-typed-posture-key-resolves-to-its-restrictive-state.md),
   which lifted the freeze (ADR-0117) for the `config-ill-typed` finding on the posture keys
@@ -62,3 +62,27 @@ that loses an entry is named too. Doctor says what each key should hold, for exa
   force. Nothing that was well-typed or absent changes.
 - JSON that parses to a non-object is a separate #310 change, not this finding: the config is
   `unreadable` (held from the snapshot, else fail-closed with role `unknown`).
+
+## Amendment, 2026-12-24 - a key nothing reads is named too
+
+The review from six points of view (2026-12-24, F-7): `{ "failopen": false, "evidence_policy": "strict" }` left a machine
+its operator had made strict on the defaults, fail-open and pluralist, and doctor said `READY`. A key the kit does not read
+was passed over in silence.
+
+Doctor now warns once for each such key of the config, and of its `editGate`: `config-unknown-key`. It names the key the kit
+does read that is nearest - the same letters in any case and with any mark between, one the start of the other, or two
+letters apart at most - and none where none is near. The keys it knows are `DEFAULTS`' own, which holds every key the kit
+reads, and the retired ones, which keep the words they have. A name that starts with no letter (`//`, `_note`, `$schema`)
+is a note in a file that takes no comments, and is not named. It is a warning, and no gate reads it.
+
+The freeze (ADR-0117) is lifted for this one finding by the owner's instruction of 2026-11-06 to do every fix the audits and
+the reviews found (`fetchproof-audit-rest-brief-2026-11-06.md`, "The owner's words") and the decisions of 2026-11-08
+(`fetchproof-audit-rest-owner-decisions.md`, D4).
+
+Rejected alternatives:
+
+- **Read the nearest key in its place.** A guess would then set the posture.
+- **Refuse the config, or fail.** A config a newer kit wrote is read by an older one, whose gates judge by the keys they
+  know.
+
+Trigger to revisit: a key the kit reads that `DEFAULTS` does not hold, which doctor would call unknown.

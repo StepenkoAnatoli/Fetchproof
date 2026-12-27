@@ -21,9 +21,9 @@
 //
 // So: their corpus, our semantics, our test.
 
-import { test, describe, assert, assertEqual } from './harness.mjs';
+import { test, describe, assert, assertEqual, tempDir, fs, path } from './harness.mjs';
 import {
-  CMD_UNSAFE_CHARS, cmdSafeArg, unsafeCmdArgs, resolveInvocation, exec, PROGRAM,
+  CMD_UNSAFE_CHARS, cmdSafeArg, unsafeCmdArgs, resolveInvocation, exec, PROGRAM, scrape, search, map,
 } from '../lib/firecrawl.mjs';
 
 describe('hostile-argv');
@@ -124,23 +124,20 @@ test('the denylist is exactly the characters that can break out of cmd quoting',
 
 // ---------------------------------------------------------------- the route
 
+// Each of these two found no program on the PATH it gave, a folder no host has or `/usr/bin` for a node that is elsewhere
+// there, and took "not installed" for its answer on every CI leg: the guard and the spawn their names speak of were not
+// reached (the phase-2 review of the tests and harness, round 7, 2026-12-23, finding 12). A stand-in program is on the PATH.
 test('a hostile argument is REFUSED on the cmd-shim route, never re-quoted', () => {
-  const env = { PATH: 'C:\\tools', PATHEXT: '.CMD;.EXE', ComSpec: 'C:\\Windows\\cmd.exe' };
+  const dir = tempDir('fetchproof-bin-');
+  fs.writeFileSync(path.join(dir, `${PROGRAM}.cmd`), '@echo off\r\n');
+  const route = { env: { PATH: dir, PATHEXT: '.CMD;.EXE', ComSpec: 'C:\\Windows\\cmd.exe' }, platform: 'win32', program: PROGRAM };
+  assertEqual(resolveInvocation(['scrape', 'https://example.com/docs'], route).route, 'cmd-shim', 'a safe argument does not take the route');
   for (const { caseId, value } of hostileCorpus({ count: 24 })) {
-    const invocation = resolveInvocation(['scrape', value], {
-      env, platform: 'win32', program: PROGRAM,
-    });
-    // Either the program is not resolvable in this synthetic env (not-installed), or the
-    // guard fired. What must never happen is a successful invocation carrying the value.
-    if (invocation.ok) {
-      assert(false, `${caseId} produced a runnable invocation for a hostile argument`);
-    }
-    assert(['unsafe-for-cmd-shim', 'not-installed'].includes(invocation.reason),
-      `${caseId} failed for an unexpected reason: ${invocation.reason}`);
-    if (invocation.reason === 'unsafe-for-cmd-shim') {
-      assert(invocation.detail.includes(value), `${caseId} did not name the offending argument`);
-      assert(invocation.remedy?.includes('http-keyless'), `${caseId} offered no route without an interpreter`);
-    }
+    const invocation = resolveInvocation(['scrape', value], route);
+    assertEqual(invocation.ok, false, `${caseId} produced a runnable invocation for a hostile argument`);
+    assertEqual(invocation.reason, 'unsafe-for-cmd-shim', caseId);
+    assert(invocation.detail.includes(value), `${caseId} did not name the offending argument`);
+    assert(invocation.remedy?.includes('http-keyless'), `${caseId} offered no route without an interpreter`);
   }
 });
 
@@ -150,21 +147,56 @@ test('exec never reaches a shell, and passes arguments through untouched', () =>
     seen.push({ file, args, options });
     return { status: 0, stdout: '', stderr: '' };
   };
-  // A POSIX route: the program resolves directly, so argv crosses unchanged.
-  const result = exec(['scrape', 'https://example.com/a b?x=1&y=2'], {
-    env: { PATH: '/usr/bin' },
-    platform: 'linux',
-    spawn,
-    program: 'node',            // something that exists on PATH in the test environment
-  });
+  // The direct route of this host's own platform: a program with no shim before it, so argv crosses unchanged.
+  const dir = tempDir('fetchproof-bin-');
+  const program = path.join(dir, process.platform === 'win32' ? `${PROGRAM}.exe` : PROGRAM);
+  fs.writeFileSync(program, '');
+  const argv = ['scrape', 'https://example.com/a b?x=1&y=2'];
+  const result = exec(argv, { env: { PATH: dir, PATHEXT: '.EXE' }, platform: process.platform, spawn });
+  assertEqual(result.ok, true, result.stderr);
+  assertEqual(seen.length, 1, 'exec did not start the program once');
+  assertEqual(seen[0].file, program);
+  assertEqual(seen[0].options.shell, false, 'exec must never spawn through a shell');
+  assertEqual(JSON.stringify(seen[0].args), JSON.stringify(argv), 'arguments were rewritten on the way to spawn');
+});
 
-  if (seen.length) {
-    assertEqual(seen[0].options.shell, false, 'exec must never spawn through a shell');
-    assertEqual(JSON.stringify(seen[0].args), JSON.stringify(['scrape', 'https://example.com/a b?x=1&y=2']),
-      'arguments were rewritten on the way to spawn');
-  } else {
-    // The program was not resolvable here; the contract still holds, and says so.
-    assertEqual(result.ok, false);
-    assertEqual(result.invocation.reason, 'not-installed');
+// ---------------------------------------------------------------- the positional
+
+// Independent audit 2026-11-04, FP-046 (D-7): the URL or query is the one positional of the
+// Firecrawl argv, with no `--` before it, and the denylist above does not cover a leading "-" -
+// it cannot, a "-" being harmless to cmd.exe - so `scrape('--help')`, a query such as
+// `-o out.json` or `--api-url=...`, and a "- " list item pasted as a query reached the CLI as
+// options. Each is refused before anything is spawned, with the remedy (ADR-0211); a "-"
+// anywhere else is the value's, and is still sent.
+test('a URL or query that begins with "-" is refused before the Firecrawl CLI is spawned', () => {
+  const spawned = [];
+  const payloads = {
+    scrape: '{"success":true,"data":{"markdown":"a page"}}',
+    map: '{"success":true,"links":["https://example.com/a"]}',
+    search: '{"success":true,"data":{"web":[{"url":"https://example.com/r"}]}}',
+  };
+  const execFn = (argv) => { spawned.push(argv); return { ok: true, status: 0, stdout: payloads[argv[0]], stderr: '' }; };
+  for (const url of ['--help', '-o', '--api-url=http://127.0.0.1:9/', '-']) {
+    for (const [what, result] of [['scrape', scrape(url, { execFn })], ['map', map(url, { execFn })]]) {
+      assertEqual(result.ok, false, `${what}(${JSON.stringify(url)}) was not refused`);
+      assert(/^refusing to give the Firecrawl CLI a URL that begins with "-"/.test(result.error), result.error);
+      assert(result.error.includes('http:// or https://'), `${what}: the refusal names no remedy`);
+    }
   }
+  for (const query of ['-o out.json', '--output=fetchproof-x.json', '--limit 0 --api-key x', '- firecrawl rate limits']) {
+    const result = search(query, { execFn });
+    assertEqual(result.ok, false, `search(${JSON.stringify(query)}) was not refused`);
+    assertEqual(result.query, query);
+    assertEqual(JSON.stringify(result.results), '[]');
+    assert(/^refusing to give the Firecrawl CLI a search query that begins with "-"/.test(result.error), result.error);
+    assert(result.error.includes('Begin the query with a word'), 'the refusal names no remedy');
+    assertEqual(result.textRefused, true, 'refused for its text: a run does not name it as a search to ask again');
+  }
+  assertEqual(JSON.stringify(spawned), '[]', 'an option-shaped value reached the CLI');
+  // Only the first character is the parser's question: a "-" anywhere else is part of the value.
+  search('firecrawl limits -site:example.com', { execFn });
+  scrape('https://example.com/-/x', { execFn });
+  assertEqual(JSON.stringify(spawned.map((argv) => argv.slice(0, 2))),
+    JSON.stringify([['search', 'firecrawl limits -site:example.com'], ['scrape', 'https://example.com/-/x']]),
+    'a value with a "-" after its first character was refused');
 });

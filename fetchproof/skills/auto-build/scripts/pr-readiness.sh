@@ -4,8 +4,8 @@
 # Usage: scripts/pr-readiness.sh <pr-number-or-url> [--base <branch>]
 #
 # Prints the pull request's head SHA and base, one line per condition, then READY or the
-# unmet conditions. It reads, never writes. The lead confirms the rest (gate equals baseline
-# on the printed head SHA, PR opened by this run, Mandate reply) before merging.
+# unmet conditions. It reads, never writes. The lead confirms the rest before merging: gate equals
+# baseline on that head SHA, PR opened by this run, the owner's reply approving it in MANDATE.md and RUN.md.
 #
 # Exit codes (read the code, not the prose):
 #   0  READY         every condition gh can see holds
@@ -18,8 +18,11 @@
 set -u
 
 # Modified by Fetchproof (ADR-0146): --timeout-minutes, which the parser never accepted, is
-# dropped from the usage line, and the kit's rename (ADR-0186, 2026-10-20) changed its name here
-# and in the Requires line. The rest is as received from StepenkoAnatoli/SkillsMDs at 3f2d2fc.
+# dropped from the usage line, --base refuses a missing or option-like value, and the kit's
+# rename (ADR-0186, 2026-10-20) changed its name here and in the Requires line. On 2026-12-27
+# (ADR-0190, amended) the lead looks for the owner's reply on the head itself, and a branch
+# behind its base takes it in by a merge. The rest is as received from StepenkoAnatoli/SkillsMDs
+# at 3f2d2fc.
 
 PR=""
 BASE=""
@@ -155,7 +158,7 @@ switch (pr.mergeStateStatus) {
     if (reqFail || reqPending) fails.push("mergeStateStatus UNSTABLE with required checks not green");
     else warns.push("mergeStateStatus UNSTABLE: only non-required checks are failing");
     break;
-  case "BEHIND": fails.push("branch is behind base and protection requires it up to date; rebase per merge-protocol section 2"); break;
+  case "BEHIND": fails.push("branch is behind base and protection requires it up to date; merge the base in, per merge-protocol section 2"); break;
   case "BLOCKED": fails.push("mergeStateStatus BLOCKED: a protection rule (review, check, or signing) is unmet"); break;
   case "DIRTY": fails.push("mergeStateStatus DIRTY: conflicts"); break;
   case "DRAFT": fails.push("mergeStateStatus DRAFT"); break;
@@ -168,6 +171,6 @@ for (const f of fails) console.log(`FAIL: ${f}`);
 if (fails.length) { console.log("NOT READY"); process.exit(1); }
 if (undetermined) { console.log("UNDETERMINED"); process.exit(2); }
 console.log("READY");
-console.log("Lead still confirms: gate equals baseline on the head SHA above; PR opened by this run; MANDATE.md reply is GO MERGE.");
+console.log("Lead still confirms: gate equals baseline on the head SHA above; PR opened by this run; the owner's reply approving that SHA is in MANDATE.md and RUN.md.");
 process.exit(0);
 NODE

@@ -6,8 +6,11 @@
 // `research --url` and collect.yml take arbitrary URLs. A redirect hop into an internal address
 // is refused now, unless the URL the operator asked for was itself internal.
 
+import dns from 'node:dns';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
+import { judge } from '../lib/browser-guard.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
 import { internalRedirectsSetting } from '../lib/runtime.mjs';
 
@@ -86,14 +89,17 @@ test('under an explicit refusal the fetch child skips the early judgment only fo
   // ADR-0155: the literal-address rule is not loopback-specific. The classification is judged
   // in process for every range, and the child's skip is pinned at its source, so the suite
   // sends nothing into a private range, the metadata endpoint or a ULA network.
-  for (const host of ['10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '[fd00::1]', '[fe80::1]']) {
+  // The first and the last of the site-local range, and the addresses beside it (the phase-2 review of the collection, 2026-12-26, F8).
+  const siteLocal = ['[fec0::2]', '[feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff]'];
+  for (const host of ['10.1.2.3', '172.16.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '[fd00::1]', '[fe80::1]', ...siteLocal]) {
     assert.match(await httpKeyless.internalTarget(host) ?? '', /is an internal address$/, `${host} was not classified as a literal internal address`);
   }
+  assert.equal(await httpKeyless.internalTarget('[2606:4700::1111]'), null);
   for (const host of ['localhost', 'app.localhost']) {
     assert.match(await httpKeyless.internalTarget(host) ?? '', /is this machine$/, `${host} was not classified as this machine`);
   }
   const child = fs.readFileSync(path.join(KIT_ROOT, 'lib', 'http-transport.mjs'), 'utf8');
-  assert.match(child, /if \(job\.allowInternalRedirects === false\) \{[\s\S]{0,400}net\.isIP\(.*?\) \? null : await internalTarget\(asked\.hostname\)/,
+  assert.match(child, /if \(job\.allowInternalRedirects === false\) \{[\s\S]{0,400}net\.isIP\(.*?\) \? null : await internalTarget\(asked\.hostname, \{ allowMadeUpAddresses \}\)/,
     'the child must judge a name before fetching under an explicit refusal, and leave a literal address to the caller');
   assert.match(child, /dns\.lookup = guardedLookup\(/, 'the connection-time judgment must remain beside the early one');
 });
@@ -174,6 +180,42 @@ test('the guarded lookup refuses an internal answer, unless internal was asked f
   assert.equal((await ask(asked, 'rebind.example')).err, null, 'an internal URL the operator asked for was refused');
 });
 
+// Fable's review, 2026-12-24, F-2 (ADR-0299): a page a search found is held to a public page's rule, and a proxy tool that keeps
+// name resolution to itself answers every public name with an address it made up, 198.18.0.0/15 or fc00::/18, which that rule refuses.
+test('for a page a search found a NAME may resolve to an address a proxy tool makes up, by each judgment alike, and to nothing else inside', async () => {
+  const { internalTarget, guardedLookup } = httpKeyless;
+  const real = dns.promises.lookup;
+  /** Whether the early judgment, the fetch child's as it connects, and the browser's guard each let a name with `answers` through. */
+  const verdicts = async (answers, allowMadeUpAddresses) => {
+    const found = answers.map((address) => ({ address, family: net.isIP(address) }));
+    const lookup = (host, opts, cb) => cb(null, found);
+    dns.promises.lookup = async () => found;
+    try {
+      return [
+        await internalTarget('docs.example.com', { allowMadeUpAddresses }) === null,
+        (await ask(guardedLookup(lookup, { allowMadeUpAddresses }), 'docs.example.com')).err === null,
+        !(await judge('docs.example.com', 443, { lookup, allowMadeUpAddresses })).refused,
+      ];
+    } finally { dns.promises.lookup = real; }
+  };
+  const [yes, no] = [[true, true, true], [false, false, false]];
+  const madeUp = ['198.18.0.0', '198.18.0.7', '198.19.255.255', 'fc00::', 'fc00::7', 'fc00:3fff:ffff:ffff:ffff:ffff:ffff:ffff'];
+  // The first address past each range, the rest of fc00::/7, Proxifier's 127.8.*.*, and this network's own.
+  const inside = ['fc00:4000::', 'fdfe:dcba:9876::7', 'fd00::1', '127.8.0.5', '127.0.0.1', '10.0.0.5', '100.64.0.1', '169.254.169.254', '::1', 'fe80::1'];
+  const outside = ['93.184.216.34', '198.17.255.255', '198.20.0.0', '2001:2::7'];
+  for (const address of madeUp) {
+    assert.deepEqual(await verdicts([address], true), yes, address);
+    assert.deepEqual(await verdicts([address], false), no, `${address} went through where nothing allows it`);
+    assert.match(await internalTarget(net.isIPv6(address) ? `[${address}]` : address, { allowMadeUpAddresses: true }) ?? '', /is an internal address$/, `${address} written out went through`);
+    assert.ok((await judge(address, 443, { allowMadeUpAddresses: true })).refused, `${address} written out went through the guard`);
+  }
+  for (const address of inside) assert.deepEqual(await verdicts([address], true), no, address);
+  for (const address of outside) assert.deepEqual([await verdicts([address], true), await verdicts([address], false)], [yes, yes], address);
+  // A name with several addresses goes through only where each of them does.
+  assert.deepEqual(await verdicts(['93.184.216.34', '198.18.0.7', 'fc00::7'], true), yes);
+  for (const one of inside) assert.deepEqual(await verdicts(['198.18.0.7', '93.184.216.34', one], true), no, `beside ${one}`);
+});
+
 test('Node\'s fetch connects through the guarded lookup, so the address judged is the address used', async () => {
   const { guardedLookup } = httpKeyless;
   const dns = (await import('node:dns')).default;
@@ -199,5 +241,41 @@ test('Node\'s fetch connects through the guarded lookup, so the address judged i
 test('the fetch child guards its lookups, and names the refusal', () => {
   const src = fs.readFileSync(path.join(KIT_ROOT, 'lib', 'http-transport.mjs'), 'utf8');
   const child = src.slice(src.indexOf('async function child()'));
-  assert.match(child, /dns\.lookup = guardedLookup\(/, 'the child does not guard the lookups its fetch makes');
+  assert.match(child, /dns\.lookup = guardedLookup\(dns\.lookup, \{[^}]* allowMadeUpAddresses \}\)/, 'the child does not guard the lookups its fetch makes, by the rule the first judgment had (ADR-0299)');
+});
+
+// Independent audit 2026-11-04, FP-070 (D-6): `isInternal` decoded IPv4 written as IPv6 only in
+// its mapped form, `::ffff:`, so an internal IPv4 address in another form that carries one - the
+// NAT64 prefixes 64:ff9b::/96 and 64:ff9b:1::/48, 6to4's 2002::/16, IPv4-compatible ::/96 - was
+// the public web, and a redirect to [64:ff9b::7f00:1] was attempted. Each form is judged as the
+// IPv4 it carries, however it is spelled (ADR-0211), so a public address inside one stays public:
+// on an IPv6-only network DNS64 answers every IPv4-only site with 64:ff9b::<its IPv4>.
+test('IPv4 inside a NAT64, 6to4 or IPv4-compatible address is judged as that IPv4, however it is spelled', async () => {
+  const { isInternal, internalTarget, guardedLookup } = httpKeyless;
+  const internal = [
+    '64:ff9b::7f00:1', '64:ff9b::127.0.0.1', '64:ff9b::a9fe:a9fe', '64:FF9B::A00:1', '0064:ff9b:0000:0000:0000:0000:7f00:0001',
+    '64:ff9b:1::a00:1', '64:ff9b:1:fffe::c0a8:101',
+    '2002:7f00:1::1', '2002:a9fe:a9fe::1', '2002:c0a8:101:1::1', '2002:a00:1:0:0:0:0:1',
+    '::7f00:1', '::127.0.0.1', '::a00:5', '0:0:0:0:0:0:a9fe:a9fe', '64:ff9b::7f00:1%eth0',
+    // Unchanged: the mapped form, and the unspecified and loopback addresses ::/127 holds.
+    '::ffff:7f00:1', '::ffff:127.0.0.1', '::1', '::',
+  ];
+  const external = ['64:ff9b::808:808', '64:ff9b::93.184.216.34', '64:ff9b:1::808:808', '2002:808:808::1', '::808:808', '::ffff:808:808',
+    // The low 32 bits of any other prefix are not an IPv4 address.
+    '2606:4700::7f00:1', '2001:db8::a00:1', '64:ff9b:2::7f00:1'];
+  for (const address of internal) assert.equal(isInternal(address), true, `${address} was taken for the public web`);
+  for (const address of external) assert.equal(isInternal(address), false, `${address} was taken for internal`);
+  // As a redirect names it: the URL parser writes the IPv4 in hex.
+  for (const literal of ['[64:ff9b::127.0.0.1]', '[2002:7f00:1::1]', '[::127.0.0.1]']) {
+    const host = new URL(`http://${literal}/`).hostname;
+    assert.match(await internalTarget(host) ?? '', /is an internal address$/, `${host} was followed as the public web`);
+  }
+  assert.equal(await internalTarget(new URL('http://[64:ff9b::8.8.8.8]/').hostname), null);
+  // At connection time, a name's answer is judged the same way (ADR-0114).
+  const answers = { 'nat64.example': '64:ff9b::a9fe:a9fe', 'sixtofour.example': '2002:7f00:1::1', 'dns64.example': '64:ff9b::5db8:d822' };
+  const guard = guardedLookup(fakeLookup(answers), { allowInternal: () => false, exempt: [] });
+  for (const host of ['nat64.example', 'sixtofour.example']) {
+    assert.equal((await ask(guard, host)).err?.code, 'EINTERNAL', `${host} (${answers[host]}) was connected to`);
+  }
+  assert.equal((await ask(guard, 'dns64.example')).err, null, 'a DNS64 answer for a public address was refused');
 });

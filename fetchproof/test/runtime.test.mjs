@@ -7,9 +7,12 @@
 // charset=windows-1252` page holding byte 0x80 came back with U+FFFD where the euro sign
 // was, and nothing recorded that the capture was not the page.
 
-import { spawn } from 'node:child_process';
-import { test, describe, assert, tempDir, fs, path } from './harness.mjs';
-import { boundedText, boundedBody, charsetOf, decoderFor } from '../lib/runtime.mjs';
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
+import { nodeCannotRun } from '../lib/node-floor.mjs';
+import { boundedText, boundedBody, charsetOf, decoderFor, nodeLine, nodeDecodesWindows1252 } from '../lib/runtime.mjs';
+import * as runtime from '../lib/runtime.mjs';
 import * as httpKeyless from '../lib/http-transport.mjs';
 
 describe('runtime');
@@ -245,4 +248,240 @@ test('G7 review: boundedText reads a JSON answer as UTF-8, as its callers always
   assert.equal((await boundedBody(served(bytes, 'application/json; charset=windows-1252'), 'the response')).text, '{"n":"é"}');
   assert.equal(await boundedText(served(bytes, 'application/json; charset=windows-1252'), 'the response'), '{"n":"�"}');
   assert.equal(await boundedText(served(utf8('{"n":"é"}'), 'application/json; charset=windows-1252'), 'the response'), '{"n":"é"}');
+});
+
+// --- a fetch child's own budget -------------------------------------------------------
+//
+// Independent audit 2026-11-04, FP-053 (E-10): the keyless child's budget ran out as "The
+// operation was aborted due to timeout", fetch's words, with no budget in them; the SerpAPI,
+// SearXNG and Wayback children said the same, found while fixing it. Each says it through
+// `fetchFailureWithin` now: "no answer within Ns", its own budget. Each child runs as its own
+// program with a module preloaded that leaves every name lookup unanswered - so nothing connects
+// anywhere, the Wayback Machine's fixed endpoint included - and that holds the child open until
+// it writes its answer, since an `AbortSignal.timeout` timer does not hold a process open. Half
+// a second each; no elapsed time is asserted.
+test('every fetch child that runs out of its own budget says so, with the budget', () => {
+  const hang = path.join(tempDir('fp-unanswered-lookups-'), 'unanswered-lookups.mjs');
+  fs.writeFileSync(hang, [
+    "import dns from 'node:dns';",
+    'const hold = setInterval(() => {}, 1000);',
+    'dns.lookup = () => {};',
+    'const write = process.stdout.write.bind(process.stdout);',
+    'process.stdout.write = (...args) => { clearInterval(hold); return write(...args); };',
+    '',
+  ].join(String.fromCharCode(10)));
+  const env = { PATH: process.env.PATH ?? '', SystemRoot: process.env.SystemRoot ?? '', NODE_OPTIONS: `--import "${pathToFileURL(hang).href}"` };
+  const said = 'no answer within 0.5s - the request was abandoned; a retry may succeed';
+  const rows = [
+    ['http-transport.mjs', { kind: 'fetch', url: 'https://page.invalid/p', allowInternalRedirects: true, timeout: 500 }, said],
+    ['serpapi.mjs', { kind: 'serpapi-search', query: 'limits', apiKey: 'offline-sentinel', timeout: 500 }, said],
+    ['serpapi.mjs', { kind: 'serpapi-account', apiKey: 'offline-sentinel', timeout: 500 }, said],
+    ['searxng.mjs', { kind: 'searxng-search', query: 'limits', instance: 'https://searx.invalid', timeout: 500 }, `could not reach the SearXNG instance: ${said}`],
+    ['witness.mjs', { kind: 'wayback-available', url: 'https://page.invalid/p', timestamp: '20261108000000', timeout: 500 }, `could not reach the Wayback Machine: ${said}`],
+  ];
+  const wrong = [];
+  for (const [file, job, expected] of rows) {
+    const run = spawnSync(process.execPath, [path.join(KIT_ROOT, 'lib', file)], { input: JSON.stringify(job), encoding: 'utf8', timeout: 20_000, env });
+    let answer = null;
+    try { answer = JSON.parse(run.stdout); } catch { /* reported below */ }
+    if (answer?.ok !== false || answer.error !== expected) wrong.push(`${file} ${job.kind}: ${answer ? answer.error : `no answer (${run.stdout}${run.stderr})`}`);
+  }
+  assert.deepEqual(wrong, [], `these children did not name their budget:\n  ${wrong.join('\n  ')}`);
+});
+
+// --- the Node line doctor reports -------------------------------------------------------
+//
+// The review of #442, finding 1: `nodeLine` failed a 22 only from 22.13.0 to 22.22.0, the builds
+// that lose windows-1252 (ADR-0159), so doctor passed 22.0.0 to 22.12.0, below the "Node 22.22.1+
+// or 24+" the READMEs state - 22.0 and 22.1 among them, which lack zlib.crc32. A Node below that
+// floor fails now and the finding names it; an odd line keeps ADR-0046's warning, and
+// `checkNode`'s major 22 does not move (ADR-0230). The floor on the 24 line is 24.13.1 since the
+// phase-2 review of the transports, round 3 (2026-11-15), F2: the test below.
+test('nodeLine fails a Node below 22.22.1, naming the floor the READMEs state; 22.22.1 and 24.13.1 pass, 23.0 warns', () => {
+  const floor = 'Node 22.22.1+ or 24.13.1+';
+  for (const old of ['22.0.0', '22.1.0', '22.12.0']) {
+    const line = nodeLine(old);
+    assert.equal(line.level, 'fail', `${old} is below the stated floor and was reported as ${line.level}`);
+    assert.ok(line.detail.includes(floor), `${old}: the finding does not name the stated floor: ${line.detail}`);
+    assert.ok(line.fix.includes('22.22.1 or newer on the 22 line'), `${old}: the fix does not name the first good 22: ${line.fix}`);
+  }
+  for (const lost of ['22.13.0', '22.22.0']) {
+    const line = nodeLine(lost);
+    assert.equal(line.level, 'fail');
+    assert.ok(line.detail.includes('windows-1252'), `${lost}: the defect it carries is not the reason given: ${line.detail}`);
+  }
+  const older = nodeLine('20.11.0');
+  assert.equal(older.level, 'fail');
+  assert.ok(older.detail.includes(floor), `below 22 the finding names a floor doctor itself fails: ${older.detail}`);
+  for (const ok of ['22.22.1', '22.23.3', '24.13.1', '26.0.0']) assert.equal(nodeLine(ok).level, 'pass', `${ok} is at or above the stated floor`);
+  for (const odd of ['23.0.0', '23.3.0', '25.4.0']) assert.equal(nodeLine(odd).level, 'warn', `${odd} is an odd line, never LTS`);
+});
+
+// Fable's review, 2026-12-24, F-105: on Node 18 every command ended in "SyntaxError: Invalid regular expression flags", before
+// a line of the kit had run. The first module of each says which Node the kit needs - which it can only while Node reads the
+// rest: a regular expression with the `v` flag written out, or a builtin's export imported by a name that Node lacks, ends the
+// command first. A name that is new here: see when Node added it, and list it only if Node 18 has it.
+test('a Node too old to run the kit is told which one it needs by every command, before the rest of the kit runs', () => {
+  for (const old of ['16.20.2', '18.20.4', '20.11.1', '21.6.2']) assert.match(nodeCannotRun(old)?.detail ?? '', /^node \S+; this kit needs 22 or newer$/, old);
+  for (const runs of ['20.12.0', '21.7.0', '22.0.0', '24.20.0']) assert.equal(nodeCannotRun(runs), null, runs);
+  const sources = (dir) => fs.readdirSync(path.join(KIT_ROOT, dir)).filter((name) => name.endsWith('.mjs'))
+    .map((name) => [`${dir}/${name}`, fs.readFileSync(path.join(KIT_ROOT, dir, name), 'utf8')]);
+  for (const [name, text] of [...sources('bin'), ...sources('hooks')]) {
+    if (name !== 'bin/gate.mjs') assert.equal(text.match(/^import .*$/m)[0], "import '../lib/require-node.mjs';", `the first import of ${name}`);
+  }
+  const since16 = ['execFileSync', 'fileURLToPath', 'pathToFileURL', 'spawn', 'spawnSync', 'threadId'];
+  for (const [name, text] of ['bin', 'hooks', 'lib', 'lib/release'].flatMap(sources)) {
+    const byName = [...text.matchAll(/^import .*[{]([^}]*)[}] from 'node:/gm)].flatMap(([, list]) => list.split(',').map((one) => one.trim().split(' ')[0]));
+    assert.deepEqual(byName.filter((one) => !since16.includes(one)), [], `${name} imports by name what an older Node may lack`);
+    const code = text.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n');
+    assert.doesNotMatch(code, /\/[dgimsuy]*v[dgimsuy]*(?=[\s.,;)\]])/, `${name} writes out a regular expression with the v flag`);
+  }
+  const preload = path.join(tempDir('fp-old-node-'), 'old.mjs');
+  const run = (version, script, ...args) => {
+    fs.writeFileSync(preload, `import crypto from 'node:crypto';\ncrypto.hash = undefined;\nObject.defineProperty(process, 'versions', { value: { ...process.versions, node: '${version}' } });\n`);
+    const r = spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, path.join(KIT_ROOT, script), ...args], { encoding: 'utf8', windowsHide: true, input: '' });
+    return [r.status, r.stdout, r.stderr];
+  };
+  const words = (said) => new RegExp(`^${said} \\S*18\\.20\\.4; this kit needs 22 or newer[^]*install Node 22\\.22\\.1 or newer`);
+  for (const [script, code, said] of [['bin/preflight.mjs', 3, 'this host cannot run that command:\\n {2}node: node'], ['bin/doctor.mjs', 3, 'this host cannot run that command:\\n {2}node: node'],
+    ['bin/gate.mjs', 2, 'gate: internal error - node']]) {
+    const [status, out, err] = run('18.20.4', script);
+    assert.deepEqual([status, out], [code, ''], `${script}: ${err}`);
+    assert.match(err, words(said), script);
+  }
+  assert.equal(run('20.12.0', 'bin/preflight.mjs', '--checks')[0], 0, 'a Node that runs the kit is not refused');
+});
+
+// The phase-2 review of the transports, round 3 (2026-11-15), F2: `nodeDecodesWindows1252` judged the 22 line alone, from
+// one measured 24 build (24.21.0), and doctor passed 24.0.0 to 24.13.0. Node's changelogs: the Latin-1 fast path that reads
+// windows-1252 as Latin-1 (nodejs/node#55275) shipped in 23.4.0 and 22.13.0, so every 24 and 25 began with it, and the
+// windows-1252 decoder that ended it (nodejs/node#60893) shipped in 25.4.0, 24.13.1 and 22.22.1; lib/internal/encoding.js
+// holds the fast path at each tag between (read 2026-11-15). Each such build fails for the defect, and the advice names
+// 24.13.1.
+test('nodeLine fails 24.0.0 to 24.13.0, 23.4.0 on and 25.0 to 25.3 for the windows-1252 defect; 24.13.1 passes', () => {
+  for (const lost of ['22.13.0', '22.22.0', '23.4.0', '23.11.1', '24.0.0', '24.6.0', '24.11.1', '24.13.0', '25.0.0', '25.3.0', '25.3.9']) {
+    assert.equal(nodeDecodesWindows1252(lost), false, `${lost} reads windows-1252 as Latin-1`);
+    const line = nodeLine(lost);
+    assert.equal(line.level, 'fail', `${lost} loses windows-1252 and was reported as ${line.level}`);
+    assert.match(line.detail, /windows-1252.*nodejs\/node#60888/, `${lost}: the defect is not the reason given: ${line.detail}`);
+    assert.match(line.fix, /Node 24\.13\.1 or newer on the 24 line/, `${lost}: the fix does not name the first good 24: ${line.fix}`);
+  }
+  for (const right of ['22.12.0', '22.22.1', '23.3.0', '24.13.1', '24.14.0', '24.21.0', '25.4.0', '26.0.0', '27.0.0']) {
+    assert.equal(nodeDecodesWindows1252(right), true, `${right} decodes windows-1252`);
+  }
+  assert.equal(nodeLine('24.13.1').level, 'pass');
+  assert.equal(nodeLine('25.4.0').level, 'warn', 'an odd line that decodes keeps its warning');
+  assert.match(nodeLine('25.4.0').fix, /^move to Node 24\.13\.1 or newer on the 24 line, or Node 26$/, nodeLine('25.4.0').fix);
+});
+
+// The phase-2 review of the transports, round 2 (2026-11-14), F1: what another program says - Node's
+// refusal of a proxy value, quoted whole - became a ledger entry's error with the password in it. One
+// rule takes the environment's secrets out of such words, wherever they stand: a URL's credential,
+// the whole value of a credential-bearing proxy variable as written (Node quotes it so, a `/` or a
+// space in the password and all), its decoded password, and the value of a variable whose name says
+// it is a secret. The passwords and keys here are fakes, not shaped like any key.
+test('withoutSecrets takes a URL credential and every secret value of the environment out of another program\'s words', () => {
+  const { withoutSecrets, stderrReason } = runtime;
+  const CR = String.fromCharCode(13);
+  const LF = String.fromCharCode(10);
+  assert.equal(withoutSecrets('Invalid proxy URL: http://fpuser:plain-fake-pass@proxy.corp:3128', {}), 'Invalid proxy URL: http://proxy.corp:3128',
+    'a URL keeps its host, never its credential, whatever the environment holds');
+  assert.equal(withoutSecrets('to https://a@b:c@d.example/x and back', {}), 'to https://d.example/x and back', 'the credential runs to the last @ before the host');
+  const env = {
+    HTTP_PROXY: `http://fpuser:fake pass/with@odd@proxy.corp:3128${CR}`,
+    HTTPS_PROXY: 'http://fpuser:fake%20encoded@proxy.corp:3128',
+    SERPAPI_API_KEY: 'not-a-real-key-value',
+    MY_SERVICE_TOKEN: 'fake-token-words',
+    SHORT_KEY: 'abc',
+    PATH: '/usr/bin',
+  };
+  for (const [said, secret] of [
+    [`Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: ${env.HTTP_PROXY}`, 'fake pass/with@odd'],
+    ['the decoded password: fake encoded, as a reader that decodes it quotes it', 'fake encoded'],
+    ['refused for fpuser:fake%20encoded', 'fake%20encoded'],
+    ['key=not-a-real-key-value&q=x', 'not-a-real-key-value'],
+    ['Authorization: Bearer fake-token-words', 'fake-token-words'],
+  ]) {
+    const out = withoutSecrets(said, env);
+    assert.ok(!out.includes(secret), `${JSON.stringify(said)} kept ${JSON.stringify(secret)}: ${out}`);
+  }
+  assert.equal(withoutSecrets('abc is three letters on /usr/bin', env), 'abc is three letters on /usr/bin', 'a short value, or one whose name says nothing, is not taken out');
+  // One line of a dead Node's stderr: its error line, the credential out, at most 300 characters.
+  const stack = ['node:internal/http:206', '    throw new ERR_PROXY_INVALID_CONFIG(...);', '', `Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: ${env.HTTP_PROXY}`,
+    '    at parseProxyUrl (node:internal/http:206:11)', '', 'Node.js v24.20.0', ''].join(LF);
+  const line = stderrReason(stack, env);
+  assert.ok(line.startsWith('Error [ERR_PROXY_INVALID_CONFIG]: Invalid proxy URL: '), line);
+  assert.ok(![CR, LF].some((end) => line.includes(end)) && !line.includes('fake pass'), JSON.stringify(line));
+  assert.equal(stderrReason(`${'x'.repeat(400)}${LF}Node.js v24.20.0`, {}).length, 300);
+  assert.equal(stderrReason('', {}), '');
+});
+
+// The same review, F16: a UTF-8 byte-order mark outranks the label, and the bytes after it that are
+// not UTF-8 - a windows-1252 page with a stray mark - read as U+FFFD with no fallback named, so the
+// capture was graded full. They are named now, as the UTF-8 branch names such bytes.
+test('a byte-order mark before bytes that are not UTF-8 is a named fallback, and the keyless capture is partial', async () => {
+  const bom = [0xEF, 0xBB, 0xBF];
+  const latin = [...utf8('<html><head><title>Caf'), 0xE9, ...utf8('</title></head><body><p>Caf'), 0xE9, ...utf8(' au lait.</p></body></html>')];
+  const mixed = decoderFor('text/html; charset=windows-1252', Uint8Array.from([...bom, ...latin]), 'the page');
+  assert.equal(mixed.charset, 'utf-8');
+  assert.match(mixed.fallback, /^the page begins with a UTF-8 byte-order mark but holds bytes that are not valid UTF-8 - decoded as UTF-8, so those read as U\+FFFD$/, mixed.fallback);
+  const sound = decoderFor('text/html; charset=windows-1252', Uint8Array.from([...bom, ...utf8('<p>Café</p>')]), 'the page');
+  assert.equal(sound.fallback, '', 'a mark before valid UTF-8 is an exact reading');
+  const page = await boundedBody(served([...bom, ...latin], 'text/html; charset=windows-1252'), 'the page');
+  assert.ok(page.fallback, 'boundedBody carries the fallback the keyless grade reads');
+});
+
+// The phase-2 review of the transports, round 4 (2026-11-26), F2: on a Node whose TextDecoder reads windows-1252 as
+// Latin-1 (nodejs/node#60888: 22.13.0 to 22.22.0, 24.0.0 to 24.13.0, 23.4.0 on, 25.0 to 25.3) doctor fails, and nothing
+// else asks: the keyless route kept a windows-1252 page with control characters where its euro signs and dashes stood,
+// graded full, under auto-collect too. The decode is a named fallback there, by the rule doctor reads, so the capture is
+// graded partial; the bytes are still Node's to decode (ADR-0159, amended). `decoderFor`'s fourth argument is the Node.
+test('on a Node that reads windows-1252 as Latin-1, a windows-1252 body holding 0x80 to 0x9F is a named fallback', () => {
+  const page = Uint8Array.from([...utf8('<p>Price: '), 0x80, ...utf8('5 '), 0x96, ...utf8(' '), 0x93, ...utf8('quoted'), 0x94, ...utf8('</p>')]);
+  for (const lost of ['24.6.0', '24.13.0', '22.21.0']) {
+    const read = decoderFor('text/html; charset=windows-1252', page, 'the page', lost);
+    assert.equal(read.charset, 'windows-1252');
+    assert.equal(read.fallback, `the page declares charset "windows-1252" and node ${lost} decodes windows-1252 as Latin-1 (nodejs/node#60888) - `
+      + 'its bytes 0x80 to 0x9F, where the euro sign, the curly quotes and the dashes stand, read as control characters', `${lost}: ${read.fallback}`);
+  }
+  const latin1 = decoderFor('text/html; charset=ISO-8859-1', page, 'the page', '24.6.0');
+  assert.match(latin1.fallback, /^the page declares charset "iso-8859-1", read as windows-1252, and node 24\.6\.0 decodes/, latin1.fallback);
+  // A Node that decodes it, a body with no byte in 0x80 to 0x9F, or one read as UTF-8 is read as before.
+  for (const right of ['24.13.1', '24.20.0', '22.22.1', '26.0.0']) assert.equal(decoderFor('text/html; charset=windows-1252', page, 'the page', right).fallback, '', right);
+  assert.equal(decoderFor('text/html; charset=windows-1252', Uint8Array.from([...utf8('caf'), 0xE9]), 'the page', '24.6.0').fallback, '', 'Latin-1 and windows-1252 agree above 0x9F');
+  assert.equal(decoderFor('text/html; charset=windows-1252', Uint8Array.from(utf8('Price: €5')), 'the page', '24.6.0').charset, 'utf-8');
+  assert.equal(decoderFor('text/html; charset=windows-1251', page, 'the page', '24.6.0').fallback, '', 'only the windows-1252 decoder took the fast path');
+  // The Node running the suite is the default, as in the keyless child.
+  assert.equal(decoderFor('text/plain; charset=windows-1252', page).fallback, decoderFor('text/plain; charset=windows-1252', page, 'the body', process.versions.node).fallback);
+});
+
+// The phase-2 review of the transports, round 4 (2026-11-26), F10: a proxy that refuses the kit's tunnel - a 407 for a wrong
+// password, a 403, a 502 - reached every fetch child as fetch's "Request was cancelled." with undici's words one level
+// further down, and `fetchFailure` read one level: "fetch failed (Request was cancelled.)", no proxy and no status named,
+// in the ledger, the map and the witness file. The chain is read a few levels deep now, outermost first; Node 24.20.0's
+// shape, as the review's verifier read it from the running binary.
+test('a failed fetch names every level of its cause, so a proxy\'s refusal of the tunnel is named', () => {
+  const { fetchFailure } = runtime;
+  const refused = (status) => Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new Error('Request was cancelled.'), {
+      cause: Object.assign(new Error(`Proxy response (${status}) !== 200 when HTTP Tunneling`), { name: 'AbortError', code: 'UND_ERR_ABORTED' }),
+    }),
+  });
+  for (const status of [407, 403, 502]) {
+    assert.equal(fetchFailure(refused(status)), `fetch failed (Request was cancelled: Proxy response (${status}) !== 200 when HTTP Tunneling)`);
+  }
+  // A TLS proxy's failure keeps the proxy's own words beside the cause; a deeper level with no words of its own is passed
+  // over; one level is read as before; a chain that loops ends.
+  const tls = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Secure Proxy Connection failed'),
+    { code: 'UND_ERR_PRX_TLS', cause: Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }) }) });
+  assert.equal(fetchFailure(tls), 'fetch failed (Secure Proxy Connection failed: self-signed certificate)');
+  const quiet = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { cause: new Error('') }) });
+  assert.equal(fetchFailure(quiet), 'fetch failed (connect ECONNREFUSED 127.0.0.1:9)');
+  const loop = Object.assign(new TypeError('fetch failed'), { cause: new Error('read ECONNRESET') });
+  loop.cause.cause = loop.cause;
+  assert.equal(fetchFailure(loop), 'fetch failed (read ECONNRESET)');
+  // A URL at any level is cut to its host.
+  const keyed = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Request was cancelled.'),
+    { cause: new Error('bad answer from https://x.invalid/p?api_key=SECRET') }) });
+  assert.equal(fetchFailure(keyed), 'fetch failed (Request was cancelled: bad answer from x.invalid)');
 });

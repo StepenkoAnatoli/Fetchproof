@@ -14,6 +14,8 @@
 // quoted attribute, several hrefs in one tag, a '<' that starts no tag, comments, entities.
 
 import { test, describe, assert } from './harness.mjs';
+// As a namespace: on code without `holdsWithin` the file still loads, and its test fails for its reason.
+import * as core from '../lib/core.mjs';
 import * as linear from '../lib/http-transport.mjs';
 import * as regex from './fixtures/regex-extract.mjs';
 
@@ -215,8 +217,52 @@ test('the timing check reports a shape only when a measurement taken again, seco
 // ~200 ms run is preempted all the way through, so CPU contention inflated exactly the ratio under
 // test: 8.2x of 9 in CI (2026-10-01), then 24-40x of 24 on correct code with six busy loops on two
 // cores (break-test PR #182, 1 to 3 runs in 10-12 red).
+// Fable's review, 2026-12-24, F-63: what the bounded search answers, past its bound too. A block that lies in the kept part is never searched
+// for; one outside it is left out by a word the kept part has not; and one the kept part holds as text, a notice said twice, is kept as long
+// as searches are left, and counts as left out after them.
+test('a page of many small blocks loses none it keeps, and each that is not shown to be kept counts as left out', () => {
+  const blocks = (n, text) => Array.from({ length: n }, (_, i) => `<div>${text(i)}</div>`).join('');
+  const inside = linear.mainContent(`${'w '.repeat(500)}${blocks(500, (i) => `one two three four w${i}`)}`);
+  assert.deepEqual([inside.basis, inside.dropped.length], ['densest', 0]);
+  const kept = `<div>${'a rule of the kept part that is said here, '.repeat(200)}</div>`;
+  const beside = (n, text) => linear.mainContent(`${kept}${blocks(n, text)}`).dropped.length;
+  assert.equal(beside(500, (i) => `a rule of the page about w${i}`), 500);
+  assert.equal(beside(20, () => 'rule of the kept part that is said here, a rule'), 0);
+  assert.equal(beside(20, () => 'ule of the kept part that is said here, a rul'), 0, 'its text is in the kept part, cut inside a word');
+  assert.equal(beside(20, () => 'said is that part kept the of rule a'), 20, 'the words are there, the text is not');
+  const many = beside(500, () => 'rule of the kept part that is said here, a rule');
+  assert.ok(many > 0 && many < 500, `${many} of 500 counted as left out`);
+});
+
+// The phase-2 review of the collection, 2026-12-26, F5 and F6: the answers of `includes`, by steps of 64 characters, and what each costs.
+test('a part is found where includes finds it, for a purse that every look is paid from, and not once that is empty', () => {
+  const next = rng(20261226);
+  const some = (n, letters) => Array.from({ length: n }, () => letters[Math.floor(next() * letters.length)]).join('');
+  let held = 0;
+  for (let i = 0; i < 4000; i += 1) {
+    const unit = some(1 + Math.floor(next() * 5), 'ab');
+    const text = `${some(Math.floor(next() * 40), 'ab')}${unit.repeat(1 + Math.floor(next() * 120))}${some(Math.floor(next() * 40), 'abc')}`;
+    const at = Math.floor(next() * text.length);
+    const cut = text.slice(at, at + 1 + Math.floor(next() * 300));
+    const part = i % 3 ? cut : `${cut.slice(0, -1)}${some(1, 'abc')}`;
+    const purse = { left: 1e9 };
+    assert.equal(core.holdsWithin(purse, text, part), text.includes(part), JSON.stringify([text, part]));
+    assert.ok(purse.left <= 1e9, 'a look was not paid');
+    if (part.length > 64 && text.includes(part)) held += 1;
+  }
+  assert.ok(held > 500, `only ${held} of 4000 texts held a part of more than one step`);
+  const purse = { left: 1000 };
+  assert.deepEqual([core.holdsWithin(purse, 'a'.repeat(900), 'a'.repeat(900)), purse.left <= 0, core.holdsWithin(purse, 'a', 'a')], [false, true, false]);
+});
+
 test('extraction time grows linearly with a page of unclosed tags, not quadratically', () => {
   const shapes = {
+    // A block that repeats itself was searched for by its text (the phase-2 review of the collection, 2026-12-26, F6): the declared one, to
+    // cut it out of the page; one that holds no word the kept part lacks; and the kept part, in a longer block of fewer words, whose first
+    // words use up V8's simple search. Before their fix each read 7.5x or more.
+    'a declared block that repeats itself': (n) => `<p>${'a '.repeat(n / 2)}</p><main>${'a '.repeat(n / 8)}zz ${'a '.repeat(n / 8)}</main>`,
+    'a block that repeats the kept one': (n) => `<div>zz ${'a '.repeat(n / 2)}</div><div>${'a '.repeat(n / 8)}zz ${'a '.repeat(n / 8)}</div>`,
+    'a longer block of fewer words than the kept one': (n) => `<div>${'a '.repeat(2000)}${'b'.repeat(n / 2)} ${'a '.repeat(n / 4 - 10)}</div><div>${'a '.repeat(2000)}zz ${'a '.repeat(n / 4)}</div>`,
     'unclosed <div>': (n) => '<div>word '.repeat(n),
     'unclosed <script': (n) => '<script>x '.repeat(n),
     'unclosed <p><b>': (n) => '<p><b>word '.repeat(n),
@@ -283,6 +329,13 @@ test('extraction time grows linearly with a page of unclosed tags, not quadratic
     // where it ends. Here each tag follows a `<!--` that ends at its '>', with no `-->` anywhere:
     // that none follows is remembered, and searched for again from each comment, it read 7.7-8.0x.
     'an unterminated <!-- with a ">" before each tag': (n) => '<!-- x> <b class="a">w '.repeat(n / 4),
+    // Fable's review, 2026-12-24, F-63: each block was searched for in the kept part from its start, and the words of the longest
+    // <main> were counted again for each other one. The third is what those searches cost now: blocks outside the kept part that
+    // hold none but its words, which its place and its words do not answer. Without the bound on them it reads as the first did.
+    // On a fraction of n, for a red to answer in a minute.
+    'short blocks, each a word of its own, after a long text': (n) => `${'w '.repeat(2.5 * n)}${Array.from({ length: n / 32 }, (_, i) => `<div>w${i}</div>`).join('')}`,
+    'one long <main>, then short ones': (n) => `<main>${'word '.repeat(n / 2)}</main>${`<main>${'word '.repeat(100)}</main>`.repeat(n / 200)}`,
+    'short blocks of the kept part\'s words, outside it': (n) => `<div>${'one two three four five six '.repeat(n / 4)}</div>${'<div>six five four three two one</div>'.repeat(n / 16)}`,
   };
   const { slow } = superlinearShapes(shapes, { bound: 4 });
   assert.deepEqual(slow, [], `extraction is superlinear:\n  ${slow.join('\n  ')}`);

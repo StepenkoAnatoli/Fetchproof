@@ -11,9 +11,10 @@
 // tool that quietly rendered a verdict here would be the most dangerous thing in the kit.
 
 import { PATHS, resolve, relative, readText, projectFile, isDirectory } from './core.mjs';
-import { captureOf, traceOf, parseCapture } from './corpus.mjs';
+import { captureOf, traceOf, parseCapture, escapeRawHtml } from './corpus.mjs';
 import { supersededRows } from './checks.mjs';
-import { findingWithContext } from './finding.mjs';
+import { findingWithContext, wholeWords } from './finding.mjs';
+import { printable } from './render.mjs';
 
 /** Sentences worth showing first: the ones carrying a number, a limit, or an obligation. */
 const CONCRETE = /\d|\b(must|may|required|prohibited|limit|rate|quota|credit|retain|retention|free|price|pricing|per (?:minute|hour|day|month)|concurrent)\b/i;
@@ -45,8 +46,8 @@ export function excerptFor(body, finding, { limit = 420 } = {}) {
   if (chosen.length <= limit) return chosen;
   const start = focusOf(chosen, finding, limit);
   const lead = start > 0 ? '…' : '';
-  const window = chosen.slice(start, start + limit - lead.length);
-  return `${lead}${window.trimEnd()}${start + limit - lead.length < chosen.length ? '…' : ''}`;
+  const { from, to } = wholeWords(chosen, start, start + limit - lead.length);
+  return `${lead}${chosen.slice(from, to).trimEnd()}${to < chosen.length ? '…' : ''}`;
 }
 
 /**
@@ -135,7 +136,9 @@ export function evidenceContext(corpus, unknownId, { limit = 420 } = {}) {
         // a reviewer actually has - "is there something more concrete on this page than
         // what the row says?" - without touching the row. Suggestion, never edit.
         const auto = findingWithContext(body, '');
-        if (auto.finding && auto.finding !== row.finding) {
+        // Compared as the writers write a cell, every `<` escaped on both sides (ADR-0207): a row
+        // nobody rewrote holds the extractor's sentence so, and was shown it as a suggestion.
+        if (auto.finding && escapeRawHtml(auto.finding) !== escapeRawHtml(row.finding)) {
           extractor = { candidate: auto.finding, heading: auto.heading, signals: auto.signals, excerpt: auto.excerpt };
         }
       }
@@ -187,39 +190,71 @@ export function evidenceContext(corpus, unknownId, { limit = 420 } = {}) {
   };
 }
 
-/** The human rendering. Deterministic: same corpus in, same bytes out. */
+/**
+ * The contract's own text as its lines print it: escaped as a page's text is (`printable`), run by run
+ * between the joiners U+200C and U+200D, which print as typed. Split, not `printable`'s `asGiven`, whose
+ * search for its next match starts again at each one: over a long cell of joiners that is quadratic.
+ */
+const JOINER = /(\p{Join_Control})/u;
+const contractText = (text) => String(text).split(JOINER).map((part, at) => (at % 2 ? part : printable(part))).join('');
+
+/**
+ * The human rendering. Deterministic: same corpus in, same bytes out.
+ *
+ * What a cited row shows came from the collected side - the source's title, the row's URL and
+ * Finding, the capture's excerpt, the extractor's pick - and a page can hold an ESC sequence, a line
+ * separator or a tag character, which the keyless route decodes from `&#27;` and its kin. They
+ * printed as the page had them, into the terminal and the agent's context this output lands in: in
+ * the re-review's probe a clipboard command, and lines beginning PASS for a reader that splits on
+ * U+2028 or U+0085 (the re-review of 2fe548f, C15-F2; ADR-0218, amended). So each is escaped
+ * (`printable`) where its line is built, each excerpt line after the split, and the excerpt keeps its
+ * own line feeds.
+ *
+ * The unknown's own lines - its wording, why it blocks, its recorded status - are escaped the same way,
+ * their joiners aside. They had printed as typed, on the ground that the collector never writes the
+ * contract; but it does: auto-collect turns a builder's request, which arrives over git, into a contract
+ * row (`applyRequest`), whose intake asks of `fact` and `blocks` only text of at most 300 characters, so
+ * a request's U+2028, U+0085 and clipboard write reached the collector's reviewer as two lines beginning
+ * PASS (the re-review of 545851b, C15b-F1; ADR-0218, amended again). The joiners print as typed
+ * (`contractText`), as the operator's folder does: escaped, a word of Persian, an Indic conjunct or an
+ * emoji sequence showed escapes where it is joined, in the one place the contract is read whole. A
+ * contract's other hidden characters show as escapes still - an emoji's U+FE0F, which the rainbow flag
+ * and many such sequences hold, and a directional mark, which a Persian or Arabic text may hold - as a
+ * page's do: a directional mark reorders what a terminal shows, and a variation selector is a hidden
+ * character an agent's context should see (the re-review of 74647cc, C15c-F3; ADR-0218's third amendment).
+ */
 export function renderContext(context) {
   if (!context.ok) {
     return [`${context.reason}`, context.known?.length ? `known: ${context.known.join(', ')}` : ''].filter(Boolean).join('\n');
   }
   const { unknown, cited, related, gaps } = context;
-  const out = [`${unknown.id} — ${unknown.text}`, ''];
-  if (unknown.why) out.push(`Why it blocks: ${unknown.why}`, '');
+  const out = [`${unknown.id} — ${contractText(unknown.text)}`, ''];
+  if (unknown.why) out.push(`Why it blocks: ${contractText(unknown.why)}`, '');
   out.push(`${cited.length || 'no'} cited row${cited.length === 1 ? '' : 's'}`, '');
 
   for (const row of cited) {
-    if (row.missing) { out.push(`${row.id} — CITED BUT NOT FOUND`, ''); continue; }
+    if (row.missing) { out.push(`${printable(row.id)} — CITED BUT NOT FOUND`, ''); continue; }
     const head = [row.id, row.typeLabel, row.retrieved && `retrieved ${row.retrieved}`]
       .filter(Boolean).join(' — ');
-    out.push(head);
-    if (row.title) out.push(`  ${row.title}`);
-    if (row.url) out.push(`  ${row.url}`);
+    out.push(printable(head));
+    if (row.title) out.push(`  ${printable(row.title)}`);
+    if (row.url) out.push(`  ${printable(row.url)}`);
     const meta = [row.completeness && `capture ${row.completeness}`, row.transport, row.supersededBy && `SUPERSEDED BY ${row.supersededBy}`]
       .filter(Boolean).join('    ');
-    if (meta) out.push(`  ${meta}`);
-    if (row.finding) out.push('', `  Finding: ${row.finding}`);
-    if (row.excerpt) out.push('', '  Excerpt:', ...row.excerpt.split('\n').map((l) => `    ${l}`));
-    else if (row.excerptProblem) out.push('', `  (no excerpt: ${row.excerptProblem})`);
+    if (meta) out.push(`  ${printable(meta)}`);
+    if (row.finding) out.push('', `  Finding: ${printable(row.finding)}`);
+    if (row.excerpt) out.push('', '  Excerpt:', ...row.excerpt.split('\n').map((l) => `    ${printable(l)}`));
+    else if (row.excerptProblem) out.push('', `  (no excerpt: ${printable(row.excerptProblem)})`);
 
     // Shown only when it differs from the recorded Finding, and labelled as a suggestion.
     // The recorded wording is usually a person's rewrite - that is the protocol working -
     // so this is here to answer "is there something more concrete on the page?", not to
     // imply the row is wrong.
     if (row.extractor) {
-      const where = row.extractor.heading ? ` (under "${row.extractor.heading}")` : '';
+      const where = row.extractor.heading ? ` (under "${printable(row.extractor.heading)}")` : '';
       out.push('', `  The extractor would pick this from the same page${where}:`,
-        `    ${row.extractor.candidate}`);
-      if (row.extractor.signals?.length) out.push(`    signals: ${row.extractor.signals.join(', ')}`);
+        `    ${printable(row.extractor.candidate)}`);
+      if (row.extractor.signals?.length) out.push(`    signals: ${printable(row.extractor.signals.join(', '))}`);
       out.push('    Suggestion only - nothing here edits the row.');
     }
     out.push('');
@@ -227,13 +262,13 @@ export function renderContext(context) {
 
   if (related.length) {
     out.push('Other rows for the same sources, not cited here:');
-    for (const row of related) out.push(`  ${row.id}  ${row.retrieved}  ${row.finding.slice(0, 90)}`);
+    for (const row of related) out.push(`  ${printable(`${row.id}  ${row.retrieved}  ${row.finding.slice(0, 90)}`)}`);
     out.push('');
   }
 
   if (gaps.length) {
     out.push('Worth knowing before you judge this:');
-    for (const gap of gaps) out.push(`  - ${gap}`);
+    for (const gap of gaps) out.push(`  - ${printable(gap)}`);
     out.push('');
   }
 
@@ -244,7 +279,7 @@ export function renderContext(context) {
   // an anchor, and a reviewer who sees CLOSED first is reading to confirm rather than to
   // judge. The whole point of this command is that the judgement happens after the
   // reading, so the inherited answer waits until after it too.
-  out.push(`Recorded status in ${PATHS.discovery}: ${unknown.status || '(blank)'}`);
+  out.push(`Recorded status in ${PATHS.discovery}: ${unknown.status ? contractText(unknown.status) : '(blank)'}`);
   out.push('That is what the corpus says today, not a judgement by this command.');
   out.push('');
   out.push('This command reads. Whether the evidence closes the unknown is your call.');

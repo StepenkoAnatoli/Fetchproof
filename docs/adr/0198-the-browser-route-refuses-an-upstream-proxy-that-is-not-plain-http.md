@@ -1,7 +1,11 @@
 # ADR-0198 — The browser route refuses an upstream proxy that is not plain HTTP
 
 - **Date:** 2026-11-06
-- **Status:** accepted
+- **Status:** accepted; superseded in part by ADR-0213 (the variables are read for each kind of
+  request, the lower-case name first, as Node's fetch reads them, where this decision and its
+  amendment describe the first set of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy` read
+  for every request; every upstream the guard would use is refused before it listens; the rest stands,
+  but for the consequence that `doctor` does not report a refused proxy: it does since ADR-0246)
 - **Area:** `fetchproof/lib/browser-guard.mjs` (`parseUpstream`, `startGuard`)
 - **Prompted by:** the independent audit of `532c696` (Codex, 2026-11-04), finding F02 (High)
 - **Extends:** ADR-0118 (a configured proxy is the guard's upstream), ADR-0047 (every request
@@ -66,7 +70,7 @@ that route, and whether Node speaks TLS to an `https:` proxy was not tested here
   proxy never carried a render before; a proxy that also took plain HTTP on its TLS port did, and
   no longer does.
 - `doctor` does not report this; the first render does. A doctor line would be a new check under
-  the freeze.
+  the freeze. (It does since ADR-0246, 2026-11-09: a `proxy` warning on the browser route.)
 - A value from which no host can be read is still taken as no proxy at all, as before; that path
   is not changed here.
 - The audit's own F02 assertion expects a TLS handshake from the guard, and stays red by design:
@@ -80,3 +84,34 @@ that route, and whether Node speaks TLS to an `https:` proxy was not tested here
   and SNI.
 - Node's own proxy support is found to speak plain HTTP to an `https:` proxy: the same refusal
   then belongs in `usableProxyUrl`, for the keyless route.
+
+## Amendment, 2026-11-08 - a scheme written without slashes, the variable named, and NO_PROXY host lists
+
+The fresh-eyes review of #441 (finding 2, notes 5a and 5b) found three gaps in this decision as built.
+
+1. **A scheme written without slashes is a scheme** (finding 2, a security defect). `parseUpstream`
+   decided "no scheme" by the absence of `://`, so `https:user:s3cret@proxy:8443` was read as
+   `http://https:user:s3cret@proxy:8443` - user `https`, password `user:s3cret` - and the CONNECT
+   carrying that credential went in clear to the TLS port, the harm this decision exists to stop.
+   Decision 1 now reads such a value as the keyless route's parser (WHATWG `URL`) reads it: a value
+   it parses as an `http:`, `https:` or SOCKS URL is one, slashes or not, and `https:` and SOCKS are
+   refused; a value it reads with any other scheme (`proxy:3128` is scheme `proxy:`,
+   `user:pw@proxy:3128` scheme `user:`) is host:port, read as `http://` as before. A SOCKS value
+   without slashes has no host to that parser and may hold the credential in its path, so its
+   refusal names only the scheme.
+2. **The refusal names the variable it read, and the order** (5b). The browser route reads the
+   first set of `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`; an operator whose
+   `HTTP_PROXY` already held the proxy's `http://` address was told only to name one. The message
+   now says which variable it read and that order.
+3. **A NO_PROXY host list does not exempt a render** (5a). Decision 4 exempts `NO_PROXY=*` alone:
+   with a list, the guard is still refused at its start, before any launch. The message says so,
+   and that only `NO_PROXY=*` sends every request direct. Before #441 a render of a listed host
+   behind an `https:` proxy worked, its other hosts' requests going to the proxy in clear.
+
+Rejected alternative: **refuse at the first request the guard would route upstream**, so a page
+whose host NO_PROXY lists still renders. A page loads from hosts it does not name (fonts, scripts,
+a CDN), so the render would carry a page with those requests refused, and whether a capture was
+whole would rest on which hosts it happened to use; it also adds a refusal path inside both of the
+guard's request handlers. The case needs an `https:` or SOCKS proxy and a NO_PROXY list together,
+and the remedy is one variable. Reopened when an operator meets it, or when the guard speaks TLS
+to an `https:` proxy (the first trigger above), which makes the `https:` half of it moot.

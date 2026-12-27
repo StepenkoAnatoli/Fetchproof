@@ -4,29 +4,33 @@
 // handoff findings are blockers; on a collector it is the other way round. The
 // collection entrypoints' refusal is what makes that split honest.
 //
-// One deliberate write: the repository-local hooksPath override log. The third override
-// is silent by nature - the bypassed hook cannot report itself.
+// One deliberate write: the repository-local hooksPath override log, once for each value it
+// finds (ADR-0236). The third override is silent by nature - the bypassed hook cannot report itself.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary } from './core.mjs';
+import { execFileSync } from './programs.mjs';
+import { PATHS, resolve, exists, isDirectory, readText, tempBase, looksBinary, ownIndex } from './core.mjs';
 import { verdictContext, runPreflight } from './preflight.mjs';
-import { isGated, isProjectBelowTop } from './gate.mjs';
+import { isGated, gatedState, isProject, inProject, unreadableMarker, isProjectBelowTop, gateTimeoutSeconds, GATE_REST_S, SUITE_TIMEOUT_MS } from './gate.mjs';
 import { verifyHandoff, handoffRemedy } from './handoff.mjs';
 import { validateProject, hookExecutability, GATE_MARKERS, KIT_ROOT } from './scaffold.mjs';
-import { settingsState, deployedDrift, driftNote, handOnState, boundDrift } from './installer.mjs';
+import { settingsReport, hooksOff, readsInstead, installThere, leftInOldFolder, deployedDrift, driftNote, handOnState, replacedFolder, hooksOutranked, boundDrift, editGateRegistration, failureFields, ON_FAILURE_SINCE, JUDGING_HOOKS, oldNameConfig } from './installer.mjs';
 import { recordOverride } from './provenance.mjs';
+import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
 import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
-import { nodeLine, nodeHonoursEnvProxy, proxyVariable, unusableProxy, proxySpelling, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE } from './runtime.mjs';
+import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, unusableForFetch, proxyRemedy, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE, INSTALL_STATED_FLOOR } from './runtime.mjs';
+import { upstreamRefusal, parseUpstream } from './browser-guard.mjs';
 import { verifyBundle, bundleSummary } from './bundle.mjs';
+import { SECRET_PATTERNS, credentialsIn } from './artifact-validator.mjs';
 import {
   posture, machineRole, collectionPolicy, readMachineConfig, retiredEnvNotes,
-  hooksPath, hooksPathEffective, runtimePaths, skillLocations,
-  readInstallState, runGit, gitFailure, isGitRepo, localHooksPathOverride, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, RETIRED_EDIT_GATE_HOOKS,
-  EDIT_GATE_HOOK, KIT_HOME, INSTALL_STATE_PATH, namesHook,
+  askedOf, machineHooks, hooksReadAfter, hooksPathEffective, runtimePaths, skillLocations,
+  readInstallState, runGit, gitFailure, isGitRepo, repositoryHooksPath, previousHooksPath, repoTopLevel, RETIRED_CONFIG_KEYS, nearestConfigKey, editApproval, RETIRED_EDIT_GATE_HOOKS,
+  EDIT_GATE_HOOK, KIT_HOME, kitHome, INSTALL_STATE_PATH, namesHook, UNSEEN_CONFIG_FIX, UNREAD_CONFIG_FIX, NOT_A_FILE_CONFIG_FIX, shownHooksPath, sameHooksFolder,
+  heldKeys,
 } from './machine.mjs';
 
 import { kitCommand } from './core.mjs';
@@ -40,6 +44,19 @@ function samePath(a, b) {
   return real(a) === real(b);
 }
 
+/**
+ * Which variable carries which of the kit's requests, as Node's fetch picks them (`proxyFor`,
+ * ADR-0213): one for both, the https one alone - http:// requests then go direct - or one each.
+ */
+function proxyRoutes(viaHttps, viaHttp, nodeVersion) {
+  if (!viaHttp) {
+    return `${viaHttps.name} is set, and node ${nodeVersion} sends the kit's https requests through it; `
+      + 'its http:// requests go direct, as neither http_proxy nor HTTP_PROXY is set';
+  }
+  if (viaHttp.name === viaHttps.name) return `${viaHttps.name} is set, and node ${nodeVersion} sends the kit's requests through it`;
+  return `${viaHttps.name} is set for https requests and ${viaHttp.name} for http:// ones, and node ${nodeVersion} sends the kit's requests through them`;
+}
+
 // ---------------------------------------------------------------- machine
 
 export function machineHealth({ env = process.env, gitPaths = {}, probe = probeFirecrawl, nodeVersion = process.versions.node, execArgv = process.execArgv } = {}) {
@@ -50,12 +67,34 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   if (read.state === 'unreadable') {
     const resolution = read.resolvedFrom === 'snapshot'
       ? `Posture (${post.failOpen ? 'fail-open' : 'fail-CLOSED'}) and role (${read.settings.role}) held from ${read.snapshotSource}, the last config that parsed.`
-      : 'There is no last-good snapshot: fail-CLOSED, role unknown.';
-    out.push(f('critical', 'machine-config',
-      `${read.source} exists and ${read.problem}. ${resolution}`,
-      'repair or delete the config file; the kit keeps a <config>.last-good snapshot beside it'));
+      : read.unseen || read.unread ? 'No last-good snapshot beside it can be read either: fail-CLOSED, role unknown.'
+        : 'There is no last-good snapshot: fail-CLOSED, role unknown.';
+    // A config the filesystem would not show is not known to exist, and deleting what a shell that follows the link
+    // reaches deletes the operator's settings and ends nothing (the phase-2 review of the gates and hooks, round 4,
+    // 2026-11-15, finding 4). One this user may not read, or another program holds, did not parse here, and its fix
+    // deleted settings nobody had seen; a folder at the config's name was a config that does not parse too (the same
+    // review, round 5, 2026-11-27, finding 10).
+    out.push(read.unseen
+      ? f('critical', 'machine-config',
+        `${read.source} ${read.problem}: a folder of its path is one this user may not search, a link node cannot follow or a share or a drive that cannot be reached, so whether a config is there is not known. ${resolution}`,
+        UNSEEN_CONFIG_FIX)
+      : read.unread
+        ? f('critical', 'machine-config',
+          `${read.source} ${read.problem}: something is at its name, and what it says is not known - it may be a file this user may not read, one another program holds, or a link that names nothing this user can reach. ${resolution}`,
+          UNREAD_CONFIG_FIX)
+        : read.notFile
+          ? f('critical', 'machine-config', `${read.source} ${read.problem}, where the config file should be. ${resolution}`, NOT_A_FILE_CONFIG_FIX)
+          : f('critical', 'machine-config',
+            `${read.source} exists and ${read.problem}. ${resolution}`,
+            `repair ${read.source}${read.resolvedFrom === 'snapshot' ? `; ${read.snapshotSource} holds the last one that parsed` : ''}`));
   } else {
     out.push(f('pass', 'machine-config', `${read.state} (${read.source}); posture: ${post.failOpen ? 'fail-open' : 'fail-closed'}`));
+  }
+  const old = oldNameConfig(env);
+  if (old) {
+    out.push(f('warn', 'machine-config',
+      `${old} is this kit's configuration under its old name, and nothing reads it, so this machine runs on the defaults (the steps under "the kit is renamed Fetchproof" in CHANGELOG.md say what else to move)`,
+      `rename it to ${read.source}`));
   }
   // A relative value is read against the repository's top level, where git runs the commit
   // hook, or the working directory outside one (#367): every folder of one repository names the
@@ -86,6 +125,14 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       : `"${key}" is present and not ${holds[key] ?? 'of its type'} - ${key === 'skillRoots' ? 'only the paths in it are read, and the default roots when none is left,' : 'the default is used'} until it is fixed`,
       `fix "${key}" in ${read.source}`));
   }
+  // A key nothing reads, with the one it is nearest to: a machine whose operator wrote `failopen` and `evidence_policy` ran on the
+  // defaults under READY (the review from six points of view, 2026-12-24, F-7; ADR-0180).
+  const named = (key) => (key.length > 1 ? `${JSON.stringify(key[1])} in "editGate"` : JSON.stringify(key[0]));
+  for (const key of read.unknownKeys ?? []) {
+    const near = nearestConfigKey(key);
+    out.push(f('warn', 'config-unknown-key', `${named(key)} is not a key the kit reads, so what it says is not used${near ? ` - ${named(near)} is one` : ''}`,
+      `in ${read.source}: rename or remove ${named(key)}`));
+  }
   // The same rule for the one posture value read from the environment (#290): a spelling the
   // transports cannot read refuses the internal network, and the operator is told which.
   const internal = internalRedirectsSetting(env);
@@ -113,22 +160,81 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   // Every request the kit makes on Node's fetch depends on it: keyless pages, a keyed search
   // provider's requests, and remote collection (dispatch, the MCP server, disclosure). The
   // Firecrawl CLI has its own proxy handling. No vendor is named here (NFR-3).
-  const proxy = proxyVariable(env);
-  const unusable = unusableProxy(env);
+  // The variable named is the one Node's fetch reads for each kind of request, which the browser
+  // route's guard reads too (`proxyFor`, ADR-0213): the first set of HTTPS_PROXY, https_proxy,
+  // HTTP_PROXY, http_proxy had been named, so `HTTPS_PROXY=" "` beside a working `https_proxy`
+  // was reported as the proxy in use, and HTTPS_PROXY alone as carrying http:// requests too
+  // (independent audit 2026-11-04, U02).
+  const viaHttps = proxyFor('https:', env);
+  const viaHttp = proxyFor('http:', env);
+  // A value the fetching children cannot use either, and one only a command's own proxy setup refuses - a line end in
+  // the https pair, which Node's fetch reads past (`unusableForFetch`). Both had been "the kit's requests go direct",
+  // which the browser route's guard and, for the second, every fetching child did not (the phase-2 review of the
+  // transports, round 3, 2026-11-15, F8).
+  const unusable = unusableForFetch(env);
+  const setupRefuses = unusable ? null : unusableProxy(env);
   if (unusable) {
-    out.push(f('warn', 'proxy',
-      `${unusable} is set to a value Node cannot use as a proxy (it takes an http:// or https:// URL) - the kit's requests go direct`,
-      `write it as ${proxySpelling(env[unusable])}`));
-  } else if (proxy && envProxyChoice({ env, execArgv }) === false) {
+    // Why Node cannot use it, and what to do about that cause: a line end, a raw % in the credential (the phase-2
+    // review of the transports, round 2, 2026-11-14, F1 and F2), or a value that is not an origin. The why as the fetching
+    // children read the value - the https pair past a line end - and a fix for every cause: a line end beside another
+    // cause had been named alone, and with it removed the proxy was still left off (round 4, 2026-11-26, F9). A SOCKS
+    // proxy is the kit's to leave off, not one Node cannot use (F5).
+    const { why, fix, problems } = proxyRemedy(env[unusable], unusable, { pastLineEnds: /^https_proxy$/i.test(unusable) });
+    const lead = problems.includes('socks') ? `${unusable} names a SOCKS proxy, which the kit leaves off` : `${unusable} is set to a value Node cannot use as a proxy`;
+    out.push(f('warn', 'proxy', `${lead} (${why}) - keyless pages, search requests and remote collection go direct`, fix));
+  } else if (viaHttps && envProxyChoice({ env, execArgv }) === false) {
     out.push(f('warn', 'proxy',
       'NODE_USE_ENV_PROXY is set to a value other than 1, or --no-use-env-proxy was selected; the kit leaves the proxy off and requests go direct',
       'unset NODE_USE_ENV_PROXY or set it to 1, and remove --no-use-env-proxy from Node startup options'));
-  } else if (proxy) {
-    out.push(nodeHonoursEnvProxy(nodeVersion)
-      ? f('pass', 'proxy', `${proxy} is set, and node ${nodeVersion} sends the kit's requests through it`)
-      : f('warn', 'proxy',
-        `${proxy} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
-        'upgrade to Node 22.21 or later on the 22 line, or to 24 or 26'));
+  } else if (viaHttps && !nodeHonoursEnvProxy(nodeVersion)) {
+    out.push(f('warn', 'proxy',
+      `${viaHttps.name} is set, but node ${nodeVersion} cannot send requests through it - keyless pages, search requests and remote collection go around the proxy, and fail with an error that names no proxy`,
+      // The floor the node finding beside it states: 22.21.0 to 22.22.0 send through a proxy and fail that finding
+      // (the phase-2 review of the transports, round 2, 2026-11-14, F12).
+      INSTALL_STATED_FLOOR));
+  } else if (setupRefuses && envProxyChoice({ env, execArgv }) !== true) {
+    // Who leaves it off: a command that sets up its own proxy, on every Node - Node itself only from 24.14 on the 24 line
+    // and on 26 (`http.setGlobalProxyFromEnv`), where 22 and 24.0 to 24.13 restart under the switch, which reads past
+    // the line end. Under the operator's own switch no command sets one up, and remote collection uses the proxy: the
+    // pass below says so (the phase-2 review of the transports, round 4, 2026-11-26, F6).
+    out.push(f('warn', 'proxy', `${setupRefuses} holds a carriage return or a line feed - keyless pages and search requests are not affected, Node's fetch `
+      + 'reading the value without it, but a command that sets up its own proxy leaves it off (Node refuses it there from 24.14 on the 24 line, and on 26), '
+      + 'so remote collection goes direct',
+    proxyRemedy(env[setupRefuses], setupRefuses).fix));
+  } else if (viaHttps) {
+    out.push(f('pass', 'proxy', proxyRoutes(viaHttps, viaHttp, nodeVersion)));
+  }
+  // The browser route reads the same variables, and its guard speaks only plain HTTP to a proxy:
+  // an https:// or SOCKS one refuses every render at its start (ADR-0198). With that route chosen,
+  // the finding above passed such a proxy - Node's fetch can use it - and doctor said READY while
+  // every render failed (the fresh-eyes review of the transport fixes, 2026-11-09, F3). The
+  // refusal is the guard's own, read from this environment as the guard child reads it (ADR-0246).
+  const route = env.FETCHPROOF_TRANSPORT || loadConfig(env).transport || '';
+  const refusal = route === 'browser' ? upstreamRefusal(env) : '';
+  if (refusal) {
+    // The remedy for the refusal's own cause, in the variable it was read from: the http:// address is the remedy for a
+    // proxy the guard cannot speak to, not for one Node cannot read either - a % that begins no escape was told to name
+    // the http:// address it already was (the phase-2 review of the transports, round 2, 2026-11-14, F10).
+    // The guard refuses a proxy for its scheme, or for a % in its credential that begins no escape (a URIError, which
+    // Node's readers throw too); the variable is the first the guard reads that it refuses.
+    let cause = null;
+    const refused = [proxyFor('https:', env), proxyFor('http:', env)].find((r) => {
+      if (!r) return false;
+      try { parseUpstream(r.value); return false; } catch (err) { cause = err; return true; }
+    });
+    const where = refused?.name ?? 'the proxy variable';
+    // A % that begins no escape is the refusal's cause whatever else Node finds in the value: the %25 remedy always, and
+    // the http:// spelling beside it only for a value Node reads as no origin, its credential kept in its place. Node's
+    // remedy alone had told a scheme-less value to take the http:// form: written with its credential, the guard refused
+    // it again and only then named %25; written as the bare template, the credential was gone (the phase-2 review of the
+    // transports, round 3, 2026-11-15, F11).
+    const percent = `write each % in the user name or password of ${where} as %25`;
+    const remedy = cause instanceof URIError
+      ? `${percent}${proxyRemedy(refused.value, where)?.problems.includes('shape') ? `, and write ${where} as http://user:password@host:port` : ''}`
+      : `name the proxy's http:// address in ${where} if it has one`;
+    out.push(f('warn', 'proxy',
+      `the browser transport (${env.FETCHPROOF_TRANSPORT ? 'FETCHPROOF_TRANSPORT' : 'machine config'}) refuses every render behind this proxy: ${refusal}`,
+      `${remedy}, or collect with another transport: FETCHPROOF_TRANSPORT, or "transport" in ${configPath(env)}`));
   }
 
   // "Not on PATH" only when git could not be started (#363): a git that ran and refused - a
@@ -146,7 +252,11 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
   // Nothing chosen stays a fail: that is the silent degradation this check exists to catch.
   const chosen = env.FETCHPROOF_TRANSPORT || loadConfig(env).transport || '';
   const keylessByChoice = role !== 'builder' && chosen && chosen !== 'firecrawl-cli';
-  const firecrawlSeverity = role === 'builder' || keylessByChoice ? 'pass' : 'fail';
+  // Both sides are asked before a collector is told that it does not need the CLI: its searches can be set to it alone (the
+  // phase-2 review of the docs, round 5, 2026-12-24, finding 12). Said, not failed, as `search-transport` below says it.
+  const searchesOnIt = (env.FETCHPROOF_SEARCH_TRANSPORT || loadConfig(env).searchTransport || '') === 'firecrawl-cli';
+  const byChoice = `${chosen} was chosen${searchesOnIt ? ' to fetch, but searches are set to firecrawl-cli' : ' - this collector does not need it'}`;
+  const firecrawlSeverity = role === 'builder' ? 'pass' : !keylessByChoice ? 'fail' : searchesOnIt ? 'info' : 'pass';
   // The no-account route is named beside the Firecrawl fix, as the SETTING that makes this
   // check pass (ADR-0095) - a per-run --transport flag would leave doctor red next time.
   const keylessRoute = `or collect without an account: set "transport": "http-keyless" in ${configPath(env)}`;
@@ -155,7 +265,7 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
       role === 'builder'
         ? 'the Firecrawl CLI is absent, which is expected on a builder - this machine does not collect'
         : keylessByChoice
-          ? `the Firecrawl CLI is absent, and ${chosen} was chosen - this collector does not need it`
+          ? `the Firecrawl CLI is absent, and ${byChoice}`
           : 'the Firecrawl CLI is not on PATH',
       role === 'builder' || keylessByChoice ? '' : `npm install -g ${cliInstallSpec()}   (${keylessRoute})`));
   } else {
@@ -168,12 +278,24 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
     } else {
       out.push(f('pass', 'firecrawl-cli', compat.detail));
     }
-    if (!state.authenticated) {
+    if (state.stopped) {
+      // A status check stopped at its deadline, or one that could not run, said nothing about the login: named so, in
+      // its own words, never "not authenticated" with `firecrawl login` (the phase-2 review of the transports, round 2,
+      // 2026-11-14, F4). The run refuses such a CLI before spending (`selectTransport`).
+      const unknown = `the CLI did not say whether it is logged in: ${state.error || 'its status check was stopped'}`;
+      out.push(f(firecrawlSeverity, 'firecrawl-auth',
+        role === 'builder'
+          ? `${unknown} - which does not matter on a builder, as this machine does not collect`
+          : keylessByChoice
+            ? `${unknown} - and ${byChoice}`
+            : unknown,
+        role === 'builder' || keylessByChoice ? '' : `run firecrawl --status to see why   (${keylessRoute})`));
+    } else if (!state.authenticated) {
       out.push(f(firecrawlSeverity, 'firecrawl-auth',
         role === 'builder'
           ? 'not authenticated, which is expected on a builder - this machine does not collect'
           : keylessByChoice
-            ? `not authenticated, and ${chosen} was chosen - this collector does not need it`
+            ? `not authenticated, and ${byChoice}`
             : 'not authenticated - a collector that cannot collect is broken',
         role === 'builder' || keylessByChoice ? '' : `firecrawl login   (${keylessRoute})`));
     } else {
@@ -189,11 +311,18 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
     const side = chosen.search;
     if (side?.sameAsFetch) {
       out.push(f('pass', 'search-transport', `${side.name} - same provider as fetch; one meter pays for both`));
+    } else if (side?.notReady) {
+      // A provider chosen by name whose key or address is not set passed here, and every run with it was then refused, a dry
+      // run too (the phase-2 review of the docs, round 4, 2026-12-24, finding 17). Said, not failed: a builder does not collect.
+      const refusing = side.pagesRun ? 'decompose.mjs, and research.mjs with a plan that has queries,' : 'research.mjs and decompose.mjs';
+      out.push(f('info', 'search-transport', `${side.notReady} Until then ${refusing} refuse to run with it, before anything is spent.`));
     } else {
       out.push(f('pass', 'search-transport', `${side.name} (${side.why})`));
     }
   } catch (err) {
-    out.push(f('fail', 'transport', err.message));
+    // A CLI that did not say whether it is logged in is refused by the run, as the firecrawl-auth finding above says; a
+    // builder does not collect, and is told, as that finding tells it.
+    out.push(f(err?.code === 'FIRECRAWL_STATUS_UNKNOWN' && role === 'builder' ? 'info' : 'fail', 'transport', err.message));
   }
 
   return out;
@@ -217,8 +346,8 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
  * - our hook's name, a different checkout of a different implementation, and the comment
  * recording it notes that the other tree's commit gate crashed. The hole was closed there
  * and left open here, where the substitution is if anything likelier: `core.hooksPath` is a
- * single machine-wide git setting, and husky, lefthook, simple-git-hooks and pre-commit all
- * rewrite it as a matter of course.
+ * single machine-wide git setting, so any other program or script that sets it takes the
+ * gate's place.
  *
  * Pure, and separate from `gateHealth`, because `gateHealth` reads real git config: a rule
  * testable only by fishing one finding out of an array on a host-dependent path is a rule
@@ -229,6 +358,13 @@ export function commitGateState({ hooksPath: dir, kitHome = KIT_HOME } = {}) {
   const expected = path.join(kitHome, 'githooks');
   const hook = path.join(dir, 'pre-commit');
   const mode = hookExecutability(hook);
+  // A merge's commit and git am's are judged by pre-merge-commit and pre-applypatch, which run the gate (ADR-0277), and git
+  // skips each that it cannot execute as it skips pre-commit: pre-commit alone was asked, so with all three 0644 its
+  // chmod made doctor say "current" while merges and git am went unjudged (the phase-2 review of the gates and hooks,
+  // round 4, 2026-11-15, finding 10). Each that is there and not executable is named; one that is missing is the deploy
+  // check's drift.
+  const others = JUDGING_HOOKS.filter((name) => name !== 'pre-commit').map((name) => hookExecutability(path.join(dir, name)));
+  const unusable = [mode, ...others.filter((m) => m.reason === 'not-executable')].filter((m) => !m.ok);
   // Ownership is decided BEFORE executability, and the order is the finding rather than a
   // detail. The first version asked about the mode first, so a foreign hook that happened
   // to be non-executable was reported as `unusable` with `chmod +x` beside it - advice to
@@ -240,7 +376,9 @@ export function commitGateState({ hooksPath: dir, kitHome = KIT_HOME } = {}) {
   // the suite passed - the second time today that the platform the code runs on decided
   // whether a defect was visible.
   if (path.resolve(dir) !== path.resolve(expected)) return { state: 'foreign', hook, mode, expected };
-  if (!mode.ok) return { state: 'unusable', hook, mode, expected };
+  // The fix is each one's chmod, or '' where one is missing, which the install's own refusal names.
+  const fixes = unusable.map((m) => m.fix).filter(Boolean);
+  if (unusable.length) return { state: 'unusable', hook, mode, unusable, fix: fixes.length === unusable.length ? fixes.join(' && ') : '', expected };
   return { state: 'current', hook, mode, expected };
 }
 
@@ -266,11 +404,14 @@ function topLevelAbove(root, gitPaths) {
   return fold(top) === fold(root) ? null : path.resolve(top);
 }
 
-/** Whether the index holds this project's contract: tracked, or staged in the commit to come. */
-function contractInIndex(root, gitPaths) {
+/**
+ * Whether the index holds this project's contract: tracked, or staged in the commit to come. Not asked of an index git lent
+ * the editor of a commit (`ownIndex`).
+ */
+function contractInIndex(root, top, gitPaths) {
   try {
     execFileSync('git', ['ls-files', '--error-unmatch', '--', PATHS.discovery], {
-      cwd: root, env: gitPaths.env ?? process.env, stdio: 'ignore', windowsHide: true, timeout: 10_000,
+      cwd: root, env: ownIndex(gitPaths.env ?? process.env, top), stdio: 'ignore', windowsHide: true, timeout: 10_000,
     });
     return true;
   } catch {
@@ -278,33 +419,98 @@ function contractInIndex(root, gitPaths) {
   }
 }
 
-export function gateHealth(root, { env = process.env, gitPaths = {}, record = true } = {}) {
+/**
+ * The `gate-edit` finding for a registration that points at the deployed kit: what it does with a
+ * hook that fails or times out, and whether that is what this machine's posture asks (ADR-0245).
+ * `install-hooks` registers the hook with `onFailure: "block"` and a timeout where `failOpen` is
+ * false and the gate is not off, and with neither elsewhere (`failureFields`). A posture changed after
+ * the install - `install-hooks --fail-closed --git-only`, the config edited by hand - keeps the
+ * registration it had: doctor said pass while a fail-closed machine's hook let a crashed or stalled
+ * run's edit through, and would have said it of a machine made fail-open whose hook still blocks.
+ */
+function editRegistrationFinding(settingsPath, { env, repair }) {
+  const config = loadConfig(env);
+  const mode = config.editGate.mode;
+  const want = failureFields({ failOpen: config.failOpen, mode });
+  // The hook settingsState found 'current', by the same kit home.
+  const hook = editGateRegistration({ env }) ?? {};
+  const where = `registered in ${settingsPath}, pointing at the deployed kit, with `
+    + `${hook.onFailure === undefined ? 'no onFailure' : `onFailure ${JSON.stringify(hook.onFailure)}`} and `
+    + `${hook.timeout === undefined ? 'no timeout' : `a timeout of ${JSON.stringify(hook.timeout)}${typeof hook.timeout === 'number' ? ' s' : ''}`}`;
+  const machine = config.failOpen !== false ? 'this fail-open machine'
+    : `this fail-closed machine${mode === 'off' ? ', whose editGate.mode is off,' : ''}`;
+  const since = `onFailure needs Claude Code ${ON_FAILURE_SINCE} or later, by the hooks reference; what an older Claude Code does with it is unverified`;
+  const changed = `${mode === 'off' && config.failOpen === false ? 'editGate.mode' : 'the posture'} changed after the install, or the registration was edited`;
+  // `{ type, command }` is what every kit before ADR-0245 wrote, and an update keeps it: install.mjs
+  // deploys the kit and leaves the runtime's settings alone, which only install-hooks writes. A
+  // fail-closed machine that updated was given causes that had not happened (the phase-2 review of
+  // the gates and hooks, 2026-11-10, F5).
+  const older = hook.onFailure === undefined && hook.timeout === undefined
+    ? 'it was registered before the kit wrote onFailure for a fail-closed machine (ADR-0245), and updating the kit with install.mjs leaves the registration as it was; or '
+    : '';
+  if (want.onFailure) {
+    if (hook.onFailure !== 'block') {
+      return f('warn', 'gate-edit',
+        `${where}: a hook that fails or times out lets the edit through, which ${machine} does not allow - ${older}${changed}`,
+        `${repair} (it registers the hook with onFailure "block" and a timeout of ${want.timeout} s; ${since})`);
+    }
+    if (hook.timeout !== want.timeout) {
+      return f('warn', 'gate-edit',
+        `${where}, where install-hooks writes a timeout of ${want.timeout} s on ${machine}: `
+          + (hook.timeout === undefined
+            ? 'Claude Code then waits its default 600 s for a hook that stalls before it blocks the edit'
+            : 'a hook that stalls holds the edit that long before it blocks it, and a verdict that outlasts it blocks the edit'),
+        repair);
+    }
+    return f('pass', 'gate-edit',
+      `${where}: on ${machine} a hook that fails, or runs past ${want.timeout} s, blocks the edit (${since})`);
+  }
+  if (hook.onFailure === 'block') {
+    return f('warn', 'gate-edit',
+      `${where}: a hook that fails or times out blocks the edit, though ${mode === 'off' && config.failOpen === false ? 'editGate.mode is off' : 'this machine is fail-open'} - ${changed}`,
+      `${repair} (it registers the hook without onFailure or a timeout)`);
+  }
+  return f('pass', 'gate-edit',
+    `${where}: on ${machine} a hook that fails or times out lets the edit through - Claude Code's default, which by the hooks reference blocks a failing hook instead on Windows without Git Bash`);
+}
+
+export function gateHealth(root, { env = process.env, gitPaths: given = {}, record = true } = {}) {
   const out = [];
-  const global = hooksPath('global', gitPaths);
+  // Every question here is about this project's repository, whichever one the shell's git names choose (`askedOf`, ADR-0296).
+  const gitPaths = { ...given, env: askedOf({ ...given, cwd: root }), asked: true };
+  const { lines } = machineHooks({ ...gitPaths, cwd: root });
+  const global = lines.at(-1)?.value ?? null;
   const effective = hooksPathEffective({ ...gitPaths, cwd: root });
+  const state = global ? commitGateState({ hooksPath: global, kitHome: readInstallState(env)?.kitHome ?? KIT_HOME }) : null;
 
   if (!global) {
     out.push(f('warn', 'gate-commit', 'no machine-wide core.hooksPath is set - the commit gate is not installed',
       kitCommand('install-hooks.mjs')));
   } else {
-    const state = commitGateState({ hooksPath: global, kitHome: readInstallState(env)?.kitHome ?? KIT_HOME });
     const repair = kitCommand('install-hooks.mjs');
     if (state.state === 'current') {
       // "Installed" is true of the machine; whether the gate judges THIS project depends on where
       // git runs it (#309): at the repository's top level. Below it, the gate judges a staged
       // path by its nearest project - its research/DISCOVERY.md tracked or staged, with
       // research/raw/ or the contract new-project rendered (ADR-0182) - unless the top level is
-      // itself gated, and then its verdict is the one asked, never this project's. doctor said a
-      // bare pass from packages/a.
+      // itself gated, and then its verdict is the one asked, and this project's evidence is judged
+      // for its integrity alone. doctor said a bare pass from packages/a.
       const below = isGated(root) ? topLevelAbove(root, gitPaths) : null;
-      if (below && isGated(below)) {
+      const rootState = below ? gatedState(below) : null;
+      if (below && rootState.gated) {
         out.push(f('warn', 'gate-commit',
-          `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and that root is itself a gated project: the commit gate judges every staged path by the root's verdict, never by this project's`));
+          `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and that root is itself a gated project: the commit gate judges every staged path by the root's verdict, and of this project asks only that its evidence is whole`));
+      } else if (below && rootState.gated === null) {
+        // The commit gate cannot tell whether that root is gated, and hands every commit there to
+        // the machine's posture (ADR-0214); doctor said it judged this project (ADR-0235).
+        out.push(f('warn', 'gate-commit',
+          `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and the gate cannot tell whether that root is gated (${unreadableMarker(rootState)}): every commit there goes to the machine's posture, and this project's gate is not asked`,
+          `make ${path.join(below, 'research')} readable to the user git runs as`));
       } else if (below && !isProjectBelowTop(root)) {
         out.push(f('warn', 'gate-commit',
           `${global} (pre-commit ${state.mode.reason}) - but this project is below the repository root (${below}), where git runs the commit gate, and it is not recognised there: below the root the commit gate judges a folder holding ${PATHS.discovery} together with ${PATHS.raw}/ or the contract new-project writes`,
           kitCommand('new-project.mjs', '.')));
-      } else if (below && !contractInIndex(root, gitPaths)) {
+      } else if (below && !contractInIndex(root, below, gitPaths)) {
         // The commit gate finds a project below the root by its tracked contract (ADR-0182); a
         // scaffold nobody has committed yet is judged only once its contract is staged.
         out.push(f('warn', 'gate-commit',
@@ -319,27 +525,45 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
     } else if (state.state === 'foreign') {
       out.push(f('fail', 'gate-commit',
         `core.hooksPath is ${global}, which is NOT the deployed kit's ${state.expected} - the commit gate that runs belongs to another tree and blocks, or passes, on its own rules`,
-        repair));
+        hooksOutranked({ dir: state.expected, gitPaths: { ...gitPaths, cwd: root } }) || repair));
     } else {
+      // Each hook git would skip, and each one's chmod (round 4 of the gates and hooks review, finding 10).
       out.push(f('fail', 'gate-commit',
-        `${state.hook} is ${state.mode.reason} - git skips a hook it cannot execute, silently, and reports the commit clean`,
-        state.mode.fix || repair));
+        `${state.unusable.map((m) => `${m.file} is ${m.reason}`).join(', ')} - git skips a hook it cannot execute, silently, and reports the commit clean`,
+        state.fix || repair));
     }
   }
 
   {
     // Through the same probe the installer and preflight use, so a project that is a
-    // subdirectory of its repository is warned like the root (2026-10-03).
-    const local = localHooksPathOverride(root, gitPaths);
-    if (local) {
+    // subdirectory of its repository is warned like the root (2026-10-03). The unset names the
+    // scope git holds the value in: one set for this worktree alone is not the local scope's (the
+    // phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 10; ADR-0131). Only the value git runs, where it
+    // names a folder other than the machine-wide one, and an empty one too (round 4, findings 7 and 9).
+    const own = repositoryHooksPath(root, gitPaths);
+    const local = own?.value ?? null;
+    if (local !== null && !inProject(root, topLevelAbove(root, gitPaths))) {
+      out.push(f('info', 'gate-local-override',
+        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, so the machine-wide gate does not run here (husky does this) - and this folder is in no project of the kit's`));
+    } else if (local !== null) {
       out.push(f('warn', 'gate-local-override',
-        `this repository sets core.hooksPath=${local}, which displaces the machine-wide gate (husky, lefthook, simple-git-hooks and pre-commit all do this)`,
-        'git config --local --unset core.hooksPath'));
-      if (record) { try { recordOverride(root, 'local-hooks-path', local); } catch { /* read-only checkout */ } }
+        `this repository sets core.hooksPath=${shownHooksPath(local)}${own.scope === 'worktree' ? ' for this worktree' : ''}, which displaces the machine-wide gate (husky does this)`,
+        own.scope === 'worktree' ? 'git config --worktree --unset core.hooksPath' : 'git config --local --unset core.hooksPath'));
+      // Recorded when the log's last local-hooks-path line names another value, or there is none: a
+      // standing configuration once, and each change of it. Every run appended a line, so preflight's
+      // count of overrides grew with each run of doctor (independent audit 2026-11-04, FP-018 (E-4);
+      // ADR-0236). Lines already in the log stay as they are: it is the operator's record (ADR-0081). Asked in a folder below
+      // the project, doctor records nothing: a research/ of its own would be made there.
+      if (record && isProject(root)) {
+        const last = readOverrides(root).filter((entry) => entry.kind === 'local-hooks-path').at(-1);
+        if (last?.detail !== local) { try { recordOverride(root, 'local-hooks-path', local); } catch { /* read-only checkout */ } }
+      }
     }
   }
-  if (effective && global && path.resolve(effective) !== path.resolve(global)) {
-    out.push(f('warn', 'gate-hooks-path', `effective core.hooksPath here is ${effective}, not the machine-wide ${global}`));
+  if (effective !== null && global && !sameHooksFolder(effective, global, { ...gitPaths, cwd: root })) {
+    const covered = hooksReadAfter({ ...gitPaths, cwd: root }, { here: true });
+    out.push(f('warn', 'gate-hooks-path', `effective core.hooksPath here is ${shownHooksPath(effective)}, not the machine-wide ${global}`
+      + (covered?.value === effective ? ` - ${covered.file} sets it for this repository, where the gate does not run, and an install does not change that` : '')));
   }
   // What the hooks hand on to (ADR-0134). Quiet when nothing is recorded or the folder holds
   // somebody else's hooks: that hand-on is the point of ADR-0112.
@@ -350,19 +574,23 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
       'git config --global --unset fetchproof.previousHooksPath'));
   } else if (handOn.state === 'missing') {
     out.push(f('warn', 'gate-hand-on',
-      `the hooks folder the install replaced, ${handOn.previous}, no longer exists - the hooks hand on to nothing there`,
-      'git config --global --unset fetchproof.previousHooksPath'));
+      `the hooks folder the install replaced, ${handOn.previous}, is not there - the hooks hand on to nothing until it is`,
+      'correct fetchproof.previousHooksPath in git\'s global config, or if those hooks are gone for good: git config --global --unset fetchproof.previousHooksPath'));
+  } else if (handOn.state === 'none' && state && state.state !== 'foreign') {
+    // A folder the system's file or ~/.config/git/config names, which an older kit's install recorded nowhere (`machineHooks`).
+    const unrecorded = replacedFolder(lines, {}, { own: state.expected, gitPaths, cwd: root });
+    if (unrecorded) {
+      out.push(f('warn', 'gate-hand-on', `git's config names ${unrecorded} beside the gate, and no install recorded it - its hooks run in no repository`,
+        kitCommand('install-hooks.mjs', '--git-only')));
+    }
   }
 
   const runtime = runtimePaths(env);
-  let registered = 'none';
-  try {
-    registered = settingsState({ env });
-  } catch {
-    registered = 'unparseable';
-  }
+  const { state: registered, error, off, instead, gone } = settingsReport({ env });
   const repair = kitCommand('install-hooks.mjs', '--edit-only');
-  if (registered === 'current') out.push(f('pass', 'gate-edit', `registered in ${runtime.settingsPath}, pointing at the deployed kit`));
+  if (instead && ['current', 'none'].includes(registered)) out.push(f('warn', 'gate-edit', readsInstead(runtime.settingsPath, instead), installThere(instead)));
+  else if (registered === 'current' && off) out.push(f('warn', 'gate-edit', `${hooksOff(runtime.settingsPath)}: no edit is judged`, `take "disableAllHooks" out of ${runtime.settingsPath}`));
+  else if (registered === 'current') out.push(editRegistrationFinding(runtime.settingsPath, { env, repair }));
   else if (registered === 'foreign') {
     out.push(f('fail', 'gate-edit',
       `registered in ${runtime.settingsPath}, but pointing at a hook OUTSIDE the deployed kit - the gate that runs is not the kit that is installed`,
@@ -374,10 +602,26 @@ export function gateHealth(root, { env = process.env, gitPaths = {}, record = tr
   } else if (registered === 'retired') {
     out.push(f('warn', 'gate-edit',
       `registered at a RETIRED hook name in ${runtime.settingsPath}`, repair));
-  } else if (registered === 'unfamiliar' || registered === 'unparseable') {
-    out.push(f('fail', 'gate-edit', `${runtime.settingsPath} does not parse - the edit-time gate cannot load`));
+  } else if (registered === 'unfamiliar') {
+    out.push(f('fail', 'gate-edit', `${runtime.settingsPath} cannot be used: ${error} - the edit-time gate cannot load`));
   } else {
     out.push(f('warn', 'gate-edit', `not registered in ${runtime.settingsPath}`, repair));
+  }
+  // A kit whose folder was moved, or taken away, leaves its registration, which fails at every edit (the phase-2 review of the gates, the
+  // config and the install, round 6, 2026-12-25, finding 16).
+  if (gone.length) {
+    out.push(f('fail', 'gate-edit', `${runtime.settingsPath} registers ${gone.join(', ')}, which is not there: it fails at every edit, and with onFailure "block" it blocks each one`,
+      `take that registration out of ${runtime.settingsPath}`));
+  }
+  const old = leftInOldFolder({ env });
+  if (old.length) {
+    out.push(f('info', 'claude-config-dir', `CLAUDE_CONFIG_DIR is set, so Claude Code reads ${env.CLAUDE_CONFIG_DIR}. The kit's own in ${old.join(' and ')} counts only for one started without it, and is left as it is`));
+  }
+  const held = editApproval(kitHome(env), env);
+  if (held !== null) {
+    out.push(f('info', 'gate-edit-approve', held ? `editGate.approve is on and approves nothing: ${held}`
+      : registered !== 'current' ? 'editGate.approve is on and approves nothing: no edit gate of this kit is registered'
+      : 'editGate.approve is on: Claude Code does not ask before an edit the gate has no objection to, below the folder it works in or in a git repository, but for a file that decides permissions or the gates (ADR-0298)'));
   }
 
   return out;
@@ -416,16 +660,6 @@ export function editGateState(settings) {
  * `sk-`, so `doctor` on a folder holding OpenSSH reported fourteen committed keys that
  * were none (2026-10-02, ADR-0128). A `.pem` is text and stays caught.
  */
-export const SECRET_PATTERNS = Object.freeze([
-  { name: 'firecrawl-key', re: /\bfc-[A-Za-z0-9]{16,}\b/ },
-  { name: 'openai-style-key', re: /\bsk-[A-Za-z0-9_-]{16,}\b/ },
-  { name: 'github-token', re: /\bgh[pousr]_[A-Za-z0-9]{16,}\b/ },
-  { name: 'aws-access-key-id', re: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ },
-  { name: 'google-api-key', re: /\bAIza[A-Za-z0-9_-]{20,}\b/ },
-  { name: 'slack-token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/ },
-  { name: 'private-key-block', re: /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/ },
-  { name: 'bearer-in-url', re: /[?&](?:api[_-]?key|access[_-]?token|token)=[A-Za-z0-9._-]{12,}/i },
-]);
 
 const SECRET_SKIP_DIRS = new Set(['node_modules', '.git', 'research/raw']);
 // A capture is page content, not a committed credential: the root's `research/raw` has
@@ -436,8 +670,25 @@ const SECRET_SKIP_DIRS = new Set(['node_modules', '.git', 'research/raw']);
 const isRawFolder = (rel) => rel === 'research/raw' || rel.endsWith('/research/raw');
 const SECRET_MAX_BYTES = 512 * 1024;
 
-export function scanForSecrets(root, { maxFiles = 2000 } = {}) {
-  const hits = [];
+/** The files in the captures' folder of the project at `home`, `[name in a package, text]` each, but for a link, which may lead out of it. */
+function capturesOf(root, home) {
+  let entries;
+  try { entries = fs.readdirSync(resolve(root, `${home}${PATHS.raw}`), { withFileTypes: true }); } catch { return []; }
+  return entries.filter((entry) => entry.isFile()).map((entry) => `${PATHS.raw}/${entry.name}`)
+    .map((rel) => [`project/${rel}`, readText(resolve(root, `${home}${rel}`), '')]);
+}
+
+/**
+ * `{ hits, scanned, ... }`, a hit for each pattern in a file, `{ file, pattern, at, captures, remedy }`: `at` names every line
+ * of it, where the first alone was named, and an example that stays in a file hid the operator's own key further down. Each
+ * match is judged as a package of its project judges it (`credentialsIn`): text a captured page prints, in a file the kit
+ * writes from it, is no committed key, and has a hit of its own that names their folder, `captures`, null in any other (the review
+ * from six points of view, 2026-12-24, F-19; ADR-0301). `keys` are the ones this machine holds, no example in any file.
+ */
+export function scanForSecrets(root, { maxFiles = 2000, keys = [] } = {}) {
+  // The files with a match, by the project each is in - a decision under docs/ is one of its own (ADR-0030) - and by the
+  // name it has in a package of that project.
+  const matched = new Map();
   let scanned = 0;
   let skippedLarge = 0;
   let skippedBinary = 0;
@@ -478,15 +729,19 @@ export function scanForSecrets(root, { maxFiles = 2000 } = {}) {
       if (text === null) continue;
       if (looksBinary(text)) { skippedBinary += 1; continue; }
       scanned += 1;
-      for (const pattern of SECRET_PATTERNS) {
-        const match = text.match(pattern.re);
-        if (!match) continue;
-        const line = text.slice(0, match.index).split('\n').length;
-        hits.push({ file: childRel, line, pattern: pattern.name });
-      }
+      if (!SECRET_PATTERNS.some(({ re }) => re.test(text))) continue;
+      const [, home = '', packed = childRel] = /^(.*\/)?(research\/.*)$/s.exec(childRel) ?? [];
+      if (!matched.has(home)) matched.set(home, []);
+      matched.get(home).push([`project/${packed}`, text]);
     }
   };
   walk(root, '');
+
+  const hits = [...matched].flatMap(([home, files]) => credentialsIn([...files, ...capturesOf(root, home)], keys)
+    .filter(({ pattern, path: name }) => pattern && !name.startsWith(`project/${PATHS.raw}/`))
+    .map(({ fails, path: name, pattern, at, remedy }) => ({
+      file: name.replace('project/', () => home), pattern, at: at.replace('project/', () => home), captures: fails ? null : `${home}${PATHS.raw}/`, remedy,
+    })));
 
   return {
     hits,
@@ -502,21 +757,85 @@ export function scanForSecrets(root, { maxFiles = 2000 } = {}) {
   };
 }
 
+// ---------------------------------------------------------------- the gate's time
+
+/**
+ * The share of the commit hook's watchdog at which doctor warns. Doctor times the verdict over
+ * the working tree; the gate also starts node, reads the staged list, copies the staged research/
+ * out of the index before it judges and removes the copy after, so it takes longer than what is
+ * timed here - and a corpus keeps growing between two runs of doctor.
+ */
+const WATCHDOG_WARN_SHARE = 0.5;
+
+/**
+ * A warning when this project's verdict takes half the commit hook's watchdog or more, else null
+ * (independent audit 2026-11-04, FP-082 (H-1); ADR-0220). The watchdog kills a gate that overruns
+ * it and the posture decides the commit, so on a default, fail-open machine a corpus that had grown
+ * past the budget was no longer gated - every commit allowed with one line on stderr - and doctor
+ * said nothing. The budget is the hook's: `FETCHPROOF_GATE_TIMEOUT` when it is a duration the hook
+ * reads (0 runs the gate unwatched), else the hook's default, `GATE_REST_S`.
+ */
+export function gateWatchdog(verdictMs, env = process.env) {
+  const set = gateTimeoutSeconds(env.FETCHPROOF_GATE_TIMEOUT);
+  if (set === 0) return null;
+  const budget = set ?? GATE_REST_S;
+  const took = verdictMs / 1000;
+  if (!(took >= budget * WATCHDOG_WARN_SHARE)) return null;
+  const source = set !== null ? 'FETCHPROOF_GATE_TIMEOUT'
+    : `its default; FETCHPROOF_GATE_TIMEOUT is ${env.FETCHPROOF_GATE_TIMEOUT ? 'not a duration the hook reads' : 'not set'}`;
+  const decided = posture(env).failOpen
+    ? 'on this fail-open machine the commit is then allowed, unjudged, with one line on stderr'
+    : 'on this fail-closed machine the commit is then blocked';
+  const enough = Math.ceil((2 * took) / 60) * 60;
+  return f('warn', 'gate-watchdog',
+    `reading this corpus, verifying its ledger and running the checks took ${took.toFixed(1)} s here, half or more of the ${budget} s `
+      + `the commit hook's watchdog gives the gate (${source}). The gate does that work over the staged research/, which it first copies `
+      + `out of the index, so it takes longer; past the watchdog the hook kills it, and ${decided}`,
+    `set FETCHPROOF_GATE_TIMEOUT to at least ${enough} for the commit (in sh: FETCHPROOF_GATE_TIMEOUT=${enough} git commit ...) - twice this time, `
+      + `rounded up to a minute, and the suite's ${SUITE_TIMEOUT_MS / 1000} s more for a commit that runs the kit's own suite (ADR-0142); `
+      + 'a corpus that keeps growing needs it raised again');
+}
+
 // ---------------------------------------------------------------- the report
+
+/** How many files of a skill are not as this tree has them, those an install would leave apart. */
+const differing = (skill) => skill.missing.length + skill.changed.length + skill.extra.length;
+
+/** What doctor says of a skill an install leaves as it is, named `what`, or null for one it writes. `again` is the install that would write it. */
+function leftSkill(skill, what, again) {
+  if (skill?.left) {
+    return f('warn', 'skill', `${what} was edited since the kit wrote it, or is not the kit's: an install leaves it as it is, so the protocol an agent reads is not the one here`,
+      `to take the kit's, rename or remove ${skill.location}, then ${again}`);
+  }
+  if (skill?.linked && differing(skill)) {
+    return f('warn', 'skill', `${what} is reached through a link, where an install writes nothing, and differs from this tree, so the protocol an agent reads is not the one here`,
+      `to take the kit's, remove the link, then ${again}`);
+  }
+  return skill?.newer ? f('warn', 'skill', `${what} was written by a newer kit than this one, as the record beside it says: an install of this one leaves it as it is`, 'update the kit on this machine') : null;
+}
 
 /**
  * `runDoctor(root, opts)` -> `{ findings, ok, blocking }`.
  * Explicit Git/config/settings paths and a child environment let diagnostics run
- * against disposable fixtures without consulting host state.
+ * against disposable fixtures without consulting host state. `clock` (ms, monotonic) times
+ * the verdict for the watchdog warning, and is a test seam.
  */
-export function runDoctor(root, { env = process.env, gitPaths = {}, probe = probeFirecrawl, record = true } = {}) {
+export function runDoctor(root, { env = process.env, gitPaths = {}, probe = probeFirecrawl, record = true, clock = () => performance.now() } = {}) {
   const findings = [...machineHealth({ env, gitPaths, probe })];
   const role = machineRole(env);
 
-  // project shape
-  const gated = isGated(root);
-  findings.push(f(gated ? 'pass' : 'warn', 'project-gated',
-    gated ? `gated by ${GATE_MARKERS.filter((m) => exists(resolve(root, m)) || isDirectory(resolve(root, m))).join(', ')}` : 'no gate marker here - this project is not gated'));
+  // project shape. A marker doctor cannot look at is not "no gate marker here", which it said, READY,
+  // for a research/ it could not search - the command the commit hook's fail-open line names (a
+  // finding of fixing FP-033 (A-9), independent audit 2026-11-04, named in ADR-0214). Nothing in its
+  // research/ can be checked then - the overrides and handoff findings below are left out, where they
+  // said "none recorded" and "does not exist yet" - and the gates cannot judge it: a blocker (ADR-0235).
+  const marked = gatedState(root);
+  const gated = marked.gated;
+  findings.push(gated === null
+    ? f('fail', 'project-gated', `could not tell whether this project is gated - ${unreadableMarker(marked)}; what research/ holds was not checked`,
+      'make research/ readable to the user this runs as (or fix the fault the error names), then run doctor again')
+    : f(gated ? 'pass' : 'warn', 'project-gated',
+      gated ? `gated by ${GATE_MARKERS.filter((m) => exists(resolve(root, m)) || isDirectory(resolve(root, m))).join(', ')}` : 'no gate marker here - this project is not gated'));
 
   if (gated) {
     for (const finding of validateProject(root).findings) {
@@ -524,12 +843,14 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     }
   }
 
-  // the verdict and the chain, from one snapshot
+  // the verdict and the chain, from one snapshot - timed, as the commit gate's watchdog times it
+  const started = clock();
   const context = verdictContext(root, { env });
   const corpus = context.corpus;
 
   if (gated) {
     const verdict = runPreflight(root, { context, env });
+    const verdictMs = clock() - started;
     findings.push(verdict.pass
       ? f('pass', 'preflight', `PASS (${verdict.counts.warn} warning(s))`)
       : f('fail', 'preflight', `${verdict.counts.fail} blocking finding(s): ${verdict.failures.slice(0, 3).map((x) => `${x.check}/${x.rule}`).join(', ')}`,
@@ -537,7 +858,8 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
 
     const chain = corpus.chain;
     if (!chain.present) {
-      findings.push(f('fail', 'ledger-missing', `${PATHS.ledger} is absent`));
+      // A ledger that leads out of the project is not read (`readLedger`, ADR-0270), and named so.
+      findings.push(f('fail', 'ledger-missing', chain.outside ? `${PATHS.ledger} ${chain.outside.what} - not read; ${chain.outside.fix}` : `${PATHS.ledger} is absent`));
     } else if (!chain.ok) {
       findings.push(f('fail', 'ledger-chain', `${chain.problems.length} chain problem(s): ${chain.problems.slice(0, 3).map((p) => p.rule).join(', ')}`));
     } else {
@@ -547,6 +869,9 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     for (const problem of corpus.problems.filter((p) => p.kind === 'raw-dangling')) {
       findings.push(f('fail', 'raw-dangling', `${problem.row} cites ${problem.file}, which is not on disk`));
     }
+
+    const watchdog = gateWatchdog(verdictMs, env);
+    if (watchdog) findings.push(watchdog);
   }
 
   // overrides, counted
@@ -555,17 +880,22 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   if (counts.size) {
     findings.push(f('warn', 'overrides',
       [...counts].map(([kind, n]) => `${kind} x${n}`).join(', ')));
-  } else {
+  } else if (gated !== null) {
     findings.push(f('pass', 'overrides', 'none recorded'));
   }
 
-  const secrets = scanForSecrets(root);
-  if (secrets.hits.length) {
-    for (const hit of secrets.hits) {
-      findings.push(f('critical', 'secret',
-        `${hit.file}:${hit.line} matches ${hit.pattern} - the key never belongs in this repository (Rule 6)`,
+  // A line of the log that is no override record is named, and counted above as none: it was counted
+  // as an override of kind `undefined` and printed "undefined x1" (independent audit 2026-11-04,
+  // FP-050 (E-7); ADR-0236). Preflight names it too, as `gate-integrity/overrides-malformed`.
+  const malformed = corpus.overridesMalformed ?? [];
+  if (malformed.length) findings.push(f('warn', 'overrides-malformed', malformedOverridesDetail(malformed)));
+
+  const secrets = scanForSecrets(root, { keys: heldKeys(env) });
+  for (const { at, pattern, captures, remedy } of secrets.hits) {
+    findings.push(captures
+      ? f('warn', 'secret', `${at} the ${pattern} credential pattern, in text ${captures} holds`, remedy)
+      : f('critical', 'secret', `${at} ${pattern} - the key never belongs in this repository (Rule 6)`,
         'move it to the CLI config or the environment, then rotate it: a committed key is a leaked key'));
-    }
   }
   if (secrets.capped) {
     findings.push(f('warn', 'secret-scan', secrets.coverage));
@@ -576,8 +906,10 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   findings.push(...gateHealth(root, { env, gitPaths, record }));
 
   // the arrival question - composed ONCE, from the corpus already read
-  const handoff = verifyHandoff(root, { corpus });
-  if (!handoff.ok) {
+  const handoff = isProject(root) ? verifyHandoff(root, { corpus }) : null;
+  if (!handoff) {
+    findings.push(f('info', 'handoff', 'this folder is no project of the kit\'s, so no corpus is expected here'));
+  } else if (!handoff.ok && gated !== null) {
     // On a collector these are what a BUILDER would meet, so they are information, and
     // they say so. They used to be graded `pass` with the builder's wording, which on a
     // fresh collector project read "pass ... the corpus arrived without its ledger" when
@@ -632,7 +964,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
   if (!installed?.kitHome) {
     const stateFile = env.FETCHPROOF_INSTALL_STATE || INSTALL_STATE_PATH;
     const detail = exists(stateFile) ? `the install state at ${stateFile} is not readable` : 'no install state recorded';
-    findings.push(f('warn', 'deploy', `${detail} - run: node ${path.join(KIT_ROOT, 'bin', 'install.mjs')}`));
+    findings.push(f('warn', 'deploy', `${detail} - run: ${kitCommand('install.mjs')}`));
   } else if (samePath(KIT_ROOT, deployHome)) {
     // Found 2026-10-02 (break-test pass 3): run from the deployed copy - the copy an agent
     // runs - after a line was appended to its lib/core.mjs, doctor printed "matches this
@@ -645,7 +977,7 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     findings.push(f('warn', 'deploy',
       `the deployed kit is NOT this one - ${driftNote(drift)}. `
       + `Recorded ${installed.at ?? 'at an unknown time'}; an agent runs the deployed copy, not this tree. `
-      + `Fix: node ${path.join(KIT_ROOT, 'bin', 'install.mjs')}`));
+      + `Fix: ${kitCommand('install.mjs')}`));
   } else {
     findings.push(f('pass', 'deploy', `kit deployed ${installed.at ?? ''} to ${deployHome}, and it matches this tree`));
   }
@@ -656,21 +988,27 @@ export function runDoctor(root, { env = process.env, gitPaths = {}, probe = prob
     }
     const skill = drift.skills.find((s) => s.location === location);
     const stale = skill ? skill.missing.length + skill.changed.length : 0;
-    findings.push(stale
-      ? f('warn', 'skill', `${location} is STALE - ${stale} file(s) differ from this tree, so the protocol an agent reads is not the one here`)
-      : f('pass', 'skill', `${location}`));
+    findings.push(leftSkill(skill, location, kitCommand('install.mjs'))
+      ?? (stale ? f('warn', 'skill', `${location} is STALE - ${stale} file(s) differ from this tree, so the protocol an agent reads is not the one here`)
+        : f('pass', 'skill', `${location}`)));
   }
   // The copy `install --into` bound into THIS project (#328), compared the way the personal root
   // is: it is committed here and is the protocol a cloud or Cowork session here reads (ADR-0006),
   // and doctor had looked only at the personal root and said pass while this one differed.
-  const bound = boundDrift({ root, env }).filter((s) => !skillLocations(env).some((l) => samePath(l, s.location)));
+  const bound = boundDrift({ root, env }).filter((s) => !skillLocations(env).some((l) => samePath(path.dirname(l), path.dirname(s.location))));
   if (bound.length) {
-    const stale = bound.filter((s) => s.missing.length + s.changed.length + (s.set ? s.extra.length : 0));
-    const named = stale.slice(0, 3).map((s) => s.location).join(', ') + (stale.length > 3 ? ` and ${stale.length - 3} more` : '');
-    findings.push(stale.length
-      ? f('warn', 'skill', `${named} - bound into this project, and STALE: it differs from this tree, so the protocol a session here reads is not the one here`,
-        `node ${path.join(KIT_ROOT, 'bin', 'install.mjs')} --into .`)
-      : f('pass', 'skill', `${bound[0].location} - bound into this project${bound.length > 1 ? `, with ${bound.length - 1} set skill(s) beside it` : ''}, and current`));
+    const again = kitCommand('install.mjs', '--into .');
+    const some = (list) => list.slice(0, 3).map((s) => s.location).join(', ') + (list.length > 3 ? ` and ${list.length - 3} more` : '');
+    // research-first alone is `left` here: a set skill that is somebody else's is no copy of the kit's (`boundDrift`).
+    const left = [bound.filter((s) => s.left), bound.filter((s) => s.newer), bound.filter((s) => s.linked && differing(s))].filter((list) => list.length)
+      .map((list) => leftSkill(list[0], `${some(list)} - bound into this project -`, again));
+    const stale = bound.filter((s) => s.writes && differing(s));
+    findings.push(...left);
+    if (stale.length) {
+      findings.push(f('warn', 'skill', `${some(stale)} - bound into this project, and STALE: it differs from this tree, so the protocol a session here reads is not the one here`, again));
+    } else if (!left.length) {
+      findings.push(f('pass', 'skill', `${bound[0].location} - bound into this project${bound.length > 1 ? `, with ${bound.length - 1} set skill(s) beside it` : ''}, and current`));
+    }
   }
 
   const blocking = findings.filter((x) => x.severity === 'fail' || x.severity === 'critical');

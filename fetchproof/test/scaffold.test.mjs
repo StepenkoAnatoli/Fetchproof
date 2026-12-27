@@ -3,13 +3,15 @@
 // invented a directory the template never carried.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makeProject, tempDir, fs, path, KIT_ROOT, requireCapability } from './harness.mjs';
+import { test, describe, assert, makeProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireSymlink } from './harness.mjs';
 import { PATHS, resolve, readText, writeText } from '../lib/core.mjs';
 import {
   LAYOUT, GATE_MARKERS, HOOK_MODE, hookExecutability, scaffoldProject, createEmptyProject,
-  validateProject, renderTemplate, unresolvedPlaceholders, templateFiles, TEMPLATE_DIR, missingKitLines,
+  validateProject, renderTemplate, unresolvedPlaceholders, templateFiles, TEMPLATE_DIR, missingKitLines, kitSpelling,
 } from '../lib/scaffold.mjs';
 import { isGated } from '../lib/gate.mjs';
+import { readCorpus } from '../lib/corpus.mjs';
+import { applyRequest } from '../lib/requests.mjs';
 
 describe('scaffold');
 
@@ -113,6 +115,19 @@ test('a travelling project\'s commands reach node whole, from a home folder with
   }
 });
 
+// Fable's review, 2026-12-24, F-93: the files a new project is made of named the kit by the account's home folder, and are pushed.
+test('a project spells the kit at the standard place by $HOME, unless a shell here has another home or the kit stands elsewhere', () => {
+  const [home, other] = [tempDir('fp-home-'), tempDir('fp-other-home-')];
+  const kit = path.join(home, '.agents', 'fetchproof');
+  const [drive, rest] = [path.parse(home).root.slice(0, 2), (dir) => dir.slice(2)];
+  for (const [env, spelled] of [
+    [{}, TRAVELLING_KIT], [{ HOME: home }, TRAVELLING_KIT], [{ HOMEDRIVE: drive, HOMEPATH: rest(home) }, drive + rest(home) === home ? TRAVELLING_KIT : kit],
+    [{ HOME: other }, kit], [{ HOMEDRIVE: drive, HOMEPATH: rest(other) }, kit], [{ HOME: home, HOMEDRIVE: drive, HOMEPATH: rest(other) }, TRAVELLING_KIT],
+  ]) assert.equal(kitSpelling(kit, { env, home }), spelled, JSON.stringify(env));
+  const elsewhere = path.join(home, 'src', 'fetchproof');
+  assert.equal(kitSpelling(elsewhere, { env: {}, home }), elsewhere);
+});
+
 // U-1 cannot be exercised on a host without Windows PowerShell, so it is held here as text: no
 // document that tells a reader to run the kit may spell it with a bare ~.
 test('no document that runs the kit spells it with a bare ~', () => {
@@ -211,6 +226,19 @@ test('a placeholder in PROSE is a defect; one quoted in a code span is documenta
   assert.deepEqual(unresolvedPlaceholders('`{{KIT}}` is the token, and {{TOPIC}} was never rendered'), ['TOPIC']);
 });
 
+// Fable's review, 2026-12-24, F-92: a topic about templates made a project whose shape failed, and nothing its operator wrote cleared it.
+test('a name in double braces that the topic holds is the topic\'s, and a plan never rendered is still named', () => {
+  for (const topic of ['Mustache {{NAME}} templating', 'What {{TOPIC}} and {{DATE}} mean in a template']) {
+    const dir = scaffoldProject(tempDir(), { topic }).dir;
+    assert.deepEqual(validateProject(dir).findings, [], topic);
+    writeText(resolve(dir, PATHS.sources), '# Sources, by {{KIT}}\n');
+    assert.deepEqual(validateProject(dir).findings.map((f) => [f.rule, f.path]), [['unresolved-placeholder', PATHS.sources]], topic);
+  }
+  const raw = scaffoldProject(tempDir(), { topic: 'Anything' }).dir;
+  corrupt(raw, PATHS.plan, (text) => text.replace('"Anything"', '"{{TOPIC}}"'));
+  assert.deepEqual(validateProject(raw).findings.map((f) => f.path), [PATHS.plan]);
+});
+
 test('THE guarantee: a freshly scaffolded project holds no token anywhere, code spans included', () => {
   const dir = scaffoldProject(tempDir(), { topic: 'Anything', kit: '~/.agents/fetchproof' }).dir;
   for (const rel of templateFiles()) {
@@ -262,21 +290,26 @@ test('a brand-new project repairs nothing; the same folder missing later is a re
 // of the kit's rules, so `git add -A` staged a .env (AGENTS.md Rule 6), and the ledger lost
 // its explicit keep. An existing AGENTS.md was kept silently too, and an agent there never
 // saw the research-first rules. The output said only "kept 1".
-test('scaffolding into a folder with its own .gitignore adds the kit\'s missing rules, once', () => {
-  const dir = path.join(tempDir(), 'p');
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\n');
-  fs.writeFileSync(path.join(dir, '.gitattributes'), '*.png binary\n');
-  const first = scaffoldProject(dir, { topic: 'Merge' });
-  const ignore = readText(path.join(dir, '.gitignore'));
-  assert.match(ignore, /^node_modules\//, 'the operator\'s own lines stay first');
-  assert.match(ignore, /^\.env$/m);
-  assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m);
-  assert.match(readText(path.join(dir, '.gitattributes')), /^research\/raw\/\* text eol=lf$/m);
-  assert.ok(first.merged.includes('.gitignore') && first.merged.includes('.gitattributes'), `merged: ${first.merged}`);
-  scaffoldProject(dir, { topic: 'Merge' });
-  assert.equal(readText(path.join(dir, '.gitignore')), ignore, 'a second run changed the file again');
-  assert.deepEqual(validateProject(dir).findings.filter((f) => f.rule === 'kit-rules-missing'), []);
+//
+// Fable's review, 2026-12-24, F-29: with --force both files were replaced by the kit's, so what the operator's .gitignore had kept out - his
+// secrets.json - was in the next `git add -A`.
+test('scaffolding into a folder with its own .gitignore adds the kit\'s missing rules, once, with --force too', () => {
+  for (const force of [false, true]) {
+    const dir = path.join(tempDir(), 'p');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'node_modules/\nsecrets.json\n');
+    fs.writeFileSync(path.join(dir, '.gitattributes'), '*.png binary\n');
+    const first = scaffoldProject(dir, { topic: 'Merge', force });
+    const ignore = readText(path.join(dir, '.gitignore'));
+    assert.match(ignore, /^node_modules\/\nsecrets\.json\n/, `force=${force}: the operator's own lines stay first`);
+    assert.match(ignore, /^\.env$/m);
+    assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m);
+    assert.match(readText(path.join(dir, '.gitattributes')), /^\*\.png binary\n[^]*^research\/raw\/\* text eol=lf$/m);
+    assert.ok(first.merged.includes('.gitignore') && first.merged.includes('.gitattributes'), `force=${force}, merged: ${first.merged}`);
+    scaffoldProject(dir, { topic: 'Merge', force });
+    assert.equal(readText(path.join(dir, '.gitignore')), ignore, `force=${force}: a second run changed the file again`);
+    assert.deepEqual(validateProject(dir).findings.filter((f) => f.rule === 'kit-rules-missing'), []);
+  }
 });
 
 test('a kept AGENTS.md without the research-first rules is named, not silent', () => {
@@ -320,4 +353,157 @@ test('the agent instructions run decompose on the project\'s own topic', () => {
   for (const file of [path.join(KIT_ROOT, 'skill', 'SKILL.md'), path.join(TEMPLATE_DIR, 'AGENTS.md')]) {
     assert.doesNotMatch(readText(file), /decompose\.mjs"? --topic "<topic>"/, `${file} still asks for the topic again`);
   }
+});
+
+// The three documents that give an agent the research sequence, read as text.
+const LF = String.fromCharCode(10);
+const sequenceDocs = () => ({
+  'AGENTS.md': readText(path.join(KIT_ROOT, '..', 'AGENTS.md'), ''),
+  'template/AGENTS.md': readText(path.join(TEMPLATE_DIR, 'AGENTS.md'), ''),
+  'skill/SKILL.md': readText(path.join(KIT_ROOT, 'skill', 'SKILL.md'), ''),
+});
+const flat = (text) => text.split(LF).map((line) => line.trim()).join(' ');
+
+// Independent audit 2026-11-04, FP-056 (F-9): the root AGENTS.md and the template gave the sequence
+// as "decompose -> contract -> collect -> gate -> brief", while the skill - and the MCP's `collect` -
+// put the prior between the contract and the collection, so an agent reading AGENTS.md alone never
+// heard of the one step that is possible only before the first page (ADR-0039). One line now, in
+// the three, with the prior named as optional.
+test('the root AGENTS.md, the template and the skill state one sequence, the prior named as optional', () => {
+  const lines = Object.entries(sequenceDocs()).map(([file, text]) => {
+    const found = text.match(/^(?:The sequence is )?(decompose -> .*?)[.]?$/m);
+    assert.ok(found, `${file} no longer states the sequence - this test is vacuous there`);
+    return [file, found[1]];
+  });
+  for (const [file, line] of lines) {
+    assert.equal(line, lines[0][1], `${file} gives the sequence as "${line}", ${lines[0][0]} as "${lines[0][1]}"`);
+  }
+  assert.ok(lines[0][1].includes('contract -> prior (optional) -> collect'), `the prior is not named as optional: ${lines[0][1]}`);
+});
+
+// Independent audit 2026-11-04, FP-056 (F-9), its second half: the root AGENTS.md numbered Rule 1's
+// steps 0, 1, 3, 4, 5, 6 - no step 2 - from the day the file was adopted. The prior is step 2 in both
+// copies now, and the sentences that name the review steps by number name those steps.
+test('both AGENTS.md copies number Rule 1\'s steps from 0 with no gap, and name the review steps by those numbers', () => {
+  const docs = sequenceDocs();
+  for (const file of ['AGENTS.md', 'template/AGENTS.md']) {
+    const rule1 = docs[file].split(`${LF}## Rule 1 `)[1]?.split(`${LF}## `)[0] ?? '';
+    const steps = [...rule1.matchAll(/^([0-9]+)[.] (?:[*][*])?([A-Za-z]+)/gm)].map((m) => ({ n: Number(m[1]), word: m[2] }));
+    assert.ok(steps.length >= 6, `${file}: found ${steps.length} steps in Rule 1 - this test is looking in the wrong place`);
+    assert.deepEqual(steps.map((s) => s.n), steps.map((_, i) => i), `${file} numbers Rule 1's steps ${steps.map((s) => s.n).join(', ')}`);
+    const at = (word) => steps.find((s) => s.word === word)?.n;
+    const named = file === 'AGENTS.md'
+      ? `Classifying the map (step ${at('Decompose')}), rewriting the findings (step ${at('Rewrite')})`
+      : `Steps ${at('Decompose')}, ${at('Rewrite')} and ${at('Hand')} are the review`;
+    assert.ok(flat(rule1).includes(named), `${file} does not say "${named}"`);
+  }
+});
+
+// Independent audit 2026-11-04, FP-078 (F-16): the template's standing protocol called its five
+// rules "Documentation, not enforcement: no check judges prose", and three lines on, rule 1
+// "Enforced". The root AGENTS.md says which rule the commit gate enforces; the template now does too.
+test('each AGENTS.md copy says which of its standing rules the commit gate enforces', () => {
+  const docs = sequenceDocs();
+  for (const file of ['AGENTS.md', 'template/AGENTS.md']) {
+    const opening = flat(docs[file].split(`${LF}## The standing protocol`)[1]?.split(`${LF}1. `)[0] ?? '');
+    assert.ok(opening.includes('not enforcement'), `${file}: the protocol's opening was not found - this test is vacuous there`);
+    assert.ok(opening.includes('Rule 1 is enforced by the commit gate'), `${file} says "not enforcement" and never which rule a gate enforces: ${opening}`);
+  }
+});
+
+// The fresh-eyes re-review of ab08129 (2026-11-08), F1: the topic - a flag, a builder's request, a
+// remote agent's `collect` - was written as it stood into the contract's heading and the map's Topic
+// section, and `Styling the <select> element`, a PHP processing instruction or a topic opening with
+// a code fence put the contract's and the map's tables in doubt: in CI the gate's hygiene failed
+// after the paid collection, and a builder's request into the new project was refused (GitHub showed
+// neither table). The Markdown files now take it as one line that shows it; plan.json keeps it as
+// given. On the code before, hygiene named a table-split and applyRequest threw TABLE_HIDDEN.
+test('a topic holding raw HTML or opening with a code fence leaves the contract and the map judged', () => {
+  const fence = String.fromCharCode(96).repeat(3);
+  for (const topic of ['Styling the <select> element on mobile Safari', 'Output comments with <?php if ($a > 1) echo "<!--"; ?> in PHP templates', `${fence}js tricks`]) {
+    const dir = scaffoldProject(tempDir(), { topic, kit: KIT_ROOT }).dir;
+    const corpus = readCorpus(dir);
+    assert.deepEqual(corpus.problems.filter((p) => p.kind === 'table-split'), [], JSON.stringify(topic));
+    assert.equal(corpus.plan.topic, topic, 'plan.json does not keep the topic as given');
+    assert.equal(applyRequest(dir, 'r-0001', { fact: 'The rate limit', blocks: 'The design', urls: ['https://docs.example.com/limits'] }, 1).unknown, 'U-1');
+  }
+});
+
+// Named not covered by ADR-0252 (the sweep of its class, 2026-11-10): the scaffold read the files that decide its
+// writes with a reader that answered the empty text for a reading another program refused for a moment. --force over a
+// collected corpus read the ledger as empty and wrote templates around the corpus, #301's guard passed; a file --force
+// replaced read as empty and no backup was kept; and the merge of the kit's rules read the operator's .gitignore twice -
+// the first reading found rules missing, and the second, refused, was the empty text: the file was written as the
+// kit's lines alone. Each file is now read once, before anything is written, and one that is there and cannot be read
+// is refused, FILE_UNREADABLE, with nothing written at all (ADR-0252, amended). On the code before, each wrote.
+test('a file another program will not let the scaffold read decides no write: --force over a corpus, its backup and the merge refuse it with nothing written', async () => {
+  const { makePassingProject } = await import('./harness.mjs');
+  const treeOf = (dir) => fs.readdirSync(dir, { recursive: true }).sort()
+    .filter((rel) => fs.statSync(path.join(dir, rel)).isFile()).map((rel) => [rel, fs.readFileSync(path.join(dir, rel), 'utf8')]);
+  const refusing = (file, fn, after = 0) => {
+    const real = fs.readFileSync;
+    let seen = 0;
+    fs.readFileSync = function (p, ...rest) {
+      if (typeof p === 'string' && path.resolve(p) === path.resolve(file) && (seen += 1) > after) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${p}'`), { code: 'EBUSY' });
+      }
+      return real.call(this, p, ...rest);
+    };
+    try { fn(); return { refusal: null, seen }; } catch (err) { return { refusal: err, seen }; } finally { fs.readFileSync = real; }
+  };
+  const corpus = makePassingProject();
+  const forcedOverEdit = scaffoldProject(path.join(tempDir(), 'p'), { topic: 'First' }).dir;
+  fs.appendFileSync(path.join(forcedOverEdit, 'AGENTS.md'), '\nThe operator added this rule by hand.\n');
+  const merged = path.join(tempDir(), 'p');
+  fs.mkdirSync(merged, { recursive: true });
+  fs.writeFileSync(path.join(merged, '.gitignore'), '# mine\nnode_modules/\nsecrets/\n');
+  for (const [label, dir, file, options] of [
+    ['--force over a collected corpus, its ledger refused', corpus, resolve(corpus, PATHS.ledger), { topic: 'Another', force: true }],
+    ['--force over an edited AGENTS.md, its reading refused', forcedOverEdit, path.join(forcedOverEdit, 'AGENTS.md'), { topic: 'Second', force: true }],
+    ['the kit\'s rules merged into the operator\'s .gitignore, its reading refused', merged, path.join(merged, '.gitignore'), { topic: 'Merge' }],
+  ]) {
+    const before = treeOf(dir);
+    const { refusal, seen } = refusing(file, () => scaffoldProject(dir, options));
+    assert.ok(seen >= 1, `${label}: the premise: no reading was refused`);
+    assert.deepEqual(treeOf(dir), before, `${label}: the scaffold wrote after a reading another program refused`);
+    assert.equal(refusal?.code, 'FILE_UNREADABLE', `${label}: ${refusal?.message ?? 'scaffolded'}`);
+    assert.match(refusal.message, /cannot be read \(EBUSY\) - another program may be holding it/, label);
+  }
+  // A reading the scaffold took and one after it refused: the merge is written from the one reading, so the operator's
+  // lines stay - written as the kit's lines alone on the code before.
+  const { refusal } = refusing(path.join(merged, '.gitignore'), () => scaffoldProject(merged, { topic: 'Merge' }), 1);
+  assert.equal(refusal, null, refusal?.message);
+  const ignore = readText(path.join(merged, '.gitignore'));
+  assert.match(ignore, /^# mine\nnode_modules\/\nsecrets\/\n/, `the operator's lines were lost:\n${ignore}`);
+  assert.match(ignore, /^!research\/raw\/\.fetches\.jsonl$/m, 'the kit\'s rules were not added');
+});
+
+// The phase-2 review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task. A
+// research/raw that is a link out of the project had its .gitkeep made in the folder the link named, and a clone's
+// .gitignore that is a link to a file outside the project had the kit's rules merged into that file. Each file the
+// scaffold writes is judged by the kit's one rule before it is read and before the first write (`ownPath`, ADR-0270):
+// LINK_OUT, with nothing written, here or there. A junction on Windows (no privilege needed), a symbolic link elsewhere;
+// the file link only where the account may make one.
+test('a file or folder the scaffold would write that links out of the project is refused, LINK_OUT, and nothing is written here or there', () => {
+  const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))
+    .flatMap((e) => (e.isDirectory() && !e.isSymbolicLink() ? files(path.join(dir, e.name)).map((n) => `${e.name}/${n}`) : [e.name]));
+  const contents = (dir) => fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]);
+  const words = (shown, what, fix) => `${shown} ${what}. The kit reads and writes only the project's own files, so nothing was read from it or written to it: ${fix}.`;
+  const refuses = (dir, outside, message) => {
+    const before = { here: files(dir), there: contents(outside) };
+    assert.throws(() => scaffoldProject(dir, { topic: 'Linked' }), (err) => err.code === 'LINK_OUT' && err.message === message,
+      'a file the scaffold writes that links out of the project was not refused');
+    assert.deepEqual({ here: files(dir), there: contents(outside) }, before, 'the scaffold wrote here or there');
+  };
+  const raw = path.join(tempDir(), 'p');
+  const away = tempDir('fp-scaffold-away-');
+  fs.mkdirSync(path.join(raw, 'research'), { recursive: true });
+  fs.symlinkSync(away, path.join(raw, 'research', 'raw'), process.platform === 'win32' ? 'junction' : 'dir');
+  refuses(raw, away, words('research/raw/.gitkeep', 'leads out of the project through the link research/raw', 'make research/raw a folder of the project, then run again'));
+  const merged = path.join(tempDir(), 'p');
+  const theirs = tempDir('fp-scaffold-theirs-');
+  fs.writeFileSync(path.join(theirs, 'ignore'), 'node_modules/\n');
+  fs.mkdirSync(merged, { recursive: true });
+  requireSymlink(path.join(theirs, 'ignore'), path.join(merged, '.gitignore'), 'a .gitignore linked out of the project');
+  refuses(merged, theirs, words('.gitignore', 'is a link that leads out of the project', 'replace the link with what it names, or remove it, then run again'));
 });

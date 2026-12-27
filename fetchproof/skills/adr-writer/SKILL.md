@@ -44,3 +44,6 @@ and one row in its index in the same commit.
 - Existing ADRs are never edited to change their decision. A decision that is wrong is
   superseded by a new ADR that says so, and the old one's status points at it.
 - An external fact in the context cites its evidence row, not memory.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

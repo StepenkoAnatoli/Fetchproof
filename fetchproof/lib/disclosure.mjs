@@ -13,7 +13,7 @@
 // UNAUTHENTICATED BY CONSTRUCTION.
 //
 // Every request here goes out with no Authorization header, because the question is
-// precisely "what can somebody with no relationship to this repository see". A probe that
+// precisely "what can somebody who is not signed in to GitHub see". A probe that
 // quietly used the operator's token would answer a different question and look like this
 // one. There is no token parameter, and `headers()` is the only place headers are built.
 
@@ -38,6 +38,26 @@ function headers() {
   return { Accept: 'application/vnd.github+json', 'User-Agent': 'fetchproof-disclosure' };
 }
 
+/** The run and the two listings the log and the download are found by: a 403 for one is no answer about the run (`summarise`). */
+const LISTINGS = new Set(['run', 'jobs', 'artifacts']);
+
+/**
+ * Whether `body` holds `needle`, letter case aside: as text, and in each string of a JSON body once it is parsed. In
+ * the raw text a quote is written with a backslash before it, so a topic holding one was never found, though it stood in
+ * the run's name, and the run read as disclosing nothing (the review from six points of view, 2026-12-24, F-121).
+ */
+function holds(body, needle) {
+  if (!needle) return false;
+  const wanted = String(needle).toLowerCase();
+  if (body.toLowerCase().includes(wanted)) return true;
+  let found = false;
+  try { JSON.parse(body, (key, value) => { found ||= typeof value === 'string' && value.toLowerCase().includes(wanted); return value; }); } catch { /* a log, or a page */ }
+  return found;
+}
+
+/** Whether GitHub's rate limit answered, and not the thing asked for: 429, or a 403 whose body names it. */
+const limited = (status, body) => status === 429 || (status === 403 && /rate limit/i.test(body));
+
 /**
  * `probeRun({ repository, runId, needle })` -> a structured report.
  *
@@ -53,10 +73,12 @@ export async function probeRun({ repository, runId, needle = null, fetch: doFetc
     const url = `${api}${probe.path(repository, runId)}`;
     let status = 0;
     let body = '';
+    let overLimit = false;
     try {
       const response = await doFetch(url, { headers: headers() });
       status = response.status;
       body = await response.text();
+      overLimit = limited(status, body);
     } catch (error) {
       findings.push({ id: probe.id, label: probe.label, status: 0, readable: false, leaksNeedle: false, note: `unreachable: ${fetchFailure(error)}` });
       continue;
@@ -68,7 +90,8 @@ export async function probeRun({ repository, runId, needle = null, fetch: doFetc
       label: probe.label,
       status,
       readable,
-      leaksNeedle: Boolean(needle) && body.toLowerCase().includes(String(needle).toLowerCase()),
+      limited: overLimit,
+      leaksNeedle: holds(body, needle),
     });
   }
 
@@ -90,13 +113,14 @@ export async function probeRun({ repository, runId, needle = null, fetch: doFetc
     if (!url) { findings.push({ id, label, status: null, readable: false, leaksNeedle: false, note: 'nothing to try' }); continue; }
     try {
       const response = await doFetch(url, { headers: headers(), redirect: 'follow' });
-      const body = response.status < 300 ? await response.text() : '';
+      const body = response.status < 300 || response.status === 403 ? await response.text() : '';
       findings.push({
         id,
         label,
         status: response.status,
         readable: response.status >= 200 && response.status < 300,
-        leaksNeedle: Boolean(needle) && body.toLowerCase().includes(String(needle).toLowerCase()),
+        limited: limited(response.status, body),
+        leaksNeedle: holds(body, needle),
       });
     } catch (error) {
       findings.push({ id, label, status: 0, readable: false, leaksNeedle: false, note: `unreachable: ${fetchFailure(error)}` });
@@ -121,11 +145,14 @@ export function summarise(findings, needle) {
   // not, so "only the shape is public" needs every probe answered. Found 2026-09-27: with no
   // network, every probe was unreachable and the verdict still read as clean, exit 0.
   const unmeasured = findings.filter((f) => f.status === 0).map((f) => f.id);
-  // The run's own metadata refused with 403 or 429 is not an answer about the run either: a
-  // stranger is told 404 for a private repository or a missing run, and 403/429 is what
-  // GitHub's anonymous rate limit (60 requests an hour, five a probe) answers. Counted as
-  // unmeasured, it reads "could not measure", exit 3 - not a clean result (#303 review).
-  const rateLimited = findings.filter((f) => f.id === 'run' && (f.status === 403 || f.status === 429)).map((f) => f.id);
+  // Nor is a probe GitHub's anonymous rate limit answered (60 requests an hour, up to seven a
+  // run): the run, its jobs and its artifacts are refused with 404, for a private repository or a
+  // missing run, so a 403 there is the limit's, and leaves the log or the download untried; the
+  // log is refused with 403 to every stranger, so there, as elsewhere, it is one only where the
+  // answer says so (`limited`). It reads "could not measure", exit 3 - not a clean result (#303 review). Asked of the
+  // run's metadata alone, a limit reached after it left the download and the log untried under
+  // "only the shape is public", exit 0 (the review from six points of view, 2026-12-24, F-121).
+  const rateLimited = findings.filter((f) => f.limited || (LISTINGS.has(f.id) && f.status === 403)).map((f) => f.id);
   return {
     unmeasured,
     rateLimited,
@@ -178,10 +205,10 @@ export function render(report) {
       lines.push(`NOT MEASURED: ${report.unmeasured.length} probe(s) never reached GitHub (${report.unmeasured.join(', ')}).`,
         'Nothing above says what a stranger can see. Run it again where api.github.com is reachable.');
     } else {
-      const run = report.findings.find((f) => f.id === 'run');
-      lines.push(`NOT MEASURED: the run metadata was refused with ${run?.status}, which is what GitHub's anonymous`,
-        'rate limit answers (60 requests an hour), not what it answers about a run - a private',
-        'repository or a missing run is 404. Nothing above says what a stranger can see; run it again later.');
+      const refused = report.findings.filter((f) => report.rateLimited.includes(f.id));
+      lines.push(`NOT MEASURED: ${refused.map((f) => `${f.label} ${f.status}`).join(', ')} is what GitHub's anonymous rate limit`,
+        'answers (60 requests an hour), not what it answers about a run - a private repository or a',
+        'missing run is 404. Nothing above says what a stranger can see; run it again later.');
     }
     return lines.join('\n');
   }
@@ -202,9 +229,15 @@ export function render(report) {
       lines.push(`The run metadata was refused with ${run?.status ?? 'no answer'}; this probe cannot say why.`);
     }
   } else {
-    lines.push('Only the SHAPE of the run is public: names, sizes, timings, step titles.',
+    // This probe asks as a stranger. A signed-in reader sees more (ADR-0035, amended 2026-09-22), and "only the SHAPE is
+    // public", with nothing after it, read as the topic being private (the phase-2 review of the docs, round 3, 2026-12-23,
+    // finding 23's class).
+    lines.push('Only the SHAPE of the run is public to a stranger: names, sizes, timings, step titles.',
       'That is why the collector keeps the topic out of the run name and the artifact name -',
-      'those names are the disclosure surface, and they are the part it controls.');
+      'to a stranger those names are the disclosure surface, and they are the part it controls.',
+      'On a public repository anyone signed in to GitHub can also read the job log, which prints',
+      'what each step was given: the topic of a collection is there. And the summary on the run\'s',
+      'page, which this probe does not read, names the host of each page collected.');
   }
   return lines.join('\n');
 }

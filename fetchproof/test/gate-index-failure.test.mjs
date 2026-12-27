@@ -10,7 +10,9 @@
 // to prevent, reintroduced by an environmental failure rather than by a code path - and
 // an environmental failure is the case nobody is watching for.
 
-import { test, describe, assert, assertEqual, fs, path, makePassingProject, cleanup, tempDir } from './harness.mjs';
+import { spawnSync } from 'node:child_process';
+import { test, describe, assert, assertEqual, fs, path, makePassingProject, cleanup, tempDir, KIT_ROOT, requireGit, fixtureInitArgs, fixtureCommitArgs } from './harness.mjs';
+import { writeText } from '../lib/core.mjs';
 import { evaluate, materializeIndex } from '../lib/gate.mjs';
 
 describe('gate-index-failure');
@@ -93,7 +95,7 @@ test('index materialisation does not put every tracked path in one argv', () => 
     const batches = [];
     const run = (args) => {
       if (args[0] === 'ls-files') return many.join('\0');
-      if (args[0] === 'checkout-index') {
+      if (args.includes('checkout-index')) {
         batches.push(args.filter((a) => a.startsWith('research/')).length);
         return '';
       }
@@ -149,4 +151,104 @@ test('a temp folder the index cannot be read into BLOCKS the commit gate; it is 
     assert(/temp folder/.test(verdict.fix ?? ''),
       `the fix sends the operator to git rather than to the temp folder: ${JSON.stringify(verdict.fix)}`);
   } finally { cleanup(root); cleanup(parent); }
+});
+
+// Independent audit 2026-11-04, FP-001 (A-1), the part #441 left: #441 caught the mkdtemp above,
+// and `evaluate` still called `materialize` with no try around it, so any other throw while the
+// index was read left `evaluate`, bin/gate.mjs exited 2 and the fail-open hook allowed the
+// commit. The reviewer's first test, as the audit wrote it.
+test('a materialize that throws BLOCKS the commit gate as an unread index; it is not an internal error', () => {
+  const root = makePassingProject();
+  try {
+    let verdict;
+    try {
+      verdict = evaluate(root, {
+        gate: 'commit',
+        stagedPaths: ['research/EVIDENCE.md'],
+        record: false,
+        materialize: () => { throw Object.assign(new Error('EPERM: operation not permitted, mkdtemp'), { code: 'EPERM' }); },
+      });
+    } catch (error) {
+      assert(false, `evaluate threw instead of blocking, and the CLI would have exited 2: ${error.message}`);
+    }
+    assertEqual(verdict.verdict, 'block', `a gate that could not read the index returned ${verdict.verdict}`);
+    assertEqual(verdict.allow, false);
+    assertEqual(verdict.judged, 'nothing');
+    assert(/EPERM: operation not permitted/.test(verdict.reason ?? ''),
+      `the error is named nowhere the CLI prints: ${JSON.stringify(verdict.reason)}`);
+    assert(/could not read the index/.test(verdict.indexNote ?? ''), JSON.stringify(verdict.indexNote));
+    assert(/--no-verify/.test(verdict.fix ?? ''), 'blocking without naming the escape hatch leaves an operator stuck');
+  } finally { cleanup(root); }
+});
+
+// Review of #441 (2026-11-06), its A-1 note: both git-failed branches of materializeIndex removed
+// their scratch with a bare fs.rmSync. `force` covers ENOENT only; EPERM or EBUSY - a file in the
+// scratch held open, on Windows - threw out past the block the branch was returning, an internal
+// error the fail-open hook allows. The reviewer could not make one throw, so the call is made to:
+// `rmdir`, by which core.mjs's `removeTree` takes a folder (ADR-0297).
+test('a scratch the git-failed branches cannot remove leaves their answer a block', () => {
+  const root = tempDir('fp-index-rm-root-');
+  const tmp = tempDir('fp-index-rm-tmp-');
+  // isGitRepo reads the filesystem, so give it a .git to find; the injected run is all the git there is.
+  fs.mkdirSync(path.join(root, '.git'), { recursive: true });
+  const realRm = fs.rmdirSync;
+  const held = new Set();
+  fs.rmdirSync = function heldOpen(target, options) {
+    if (path.relative(path.toNamespacedPath(path.resolve(tmp)), path.dirname(String(target))) === '') {
+      held.add(String(target));
+      throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), { code: 'EBUSY' });
+    }
+    return realRm.call(this, target, options);
+  };
+  const results = [];
+  try {
+    // One run per branch: the listing fails; the listing works and the checkout fails.
+    for (const run of [() => null, (args) => (args[0] === 'ls-files' ? 'research/EVIDENCE.md\0' : null)]) {
+      try {
+        results.push(materializeIndex(root, { run, tmp }));
+      } catch (error) {
+        results.push({ threw: error.message });
+      }
+    }
+  } finally {
+    fs.rmdirSync = realRm;
+    cleanup(root);
+  }
+  // The scratch left behind is inside `tmp`, which the run removes at exit.
+  assertEqual(held.size, 2, `the fixture did not make both removals fail, so this proves nothing: ${JSON.stringify(results)}`);
+  for (const [at, result] of results.entries()) {
+    assertEqual(result.ok, false, `branch ${at + 1}: ${JSON.stringify(result)}`);
+    assertEqual(result.reason, 'git-failed', `branch ${at + 1} did not report its git failure: ${JSON.stringify(result)}`);
+  }
+});
+
+// Independent audit 2026-11-04, FP-001 (A-1): the reviewer's second test. The exit code is what the
+// hook reads - 1 blocks, 2 goes to the posture, and the default posture allows - and nothing in the
+// suite checked it for this case; only the audit's own regression test a1 did.
+test('bin/gate.mjs exits 1, not 2, when the temp folder the index is read into is missing', () => {
+  requireGit('the commit CLI over a real index');
+  const root = makePassingProject();
+  try {
+    const git = (args) => {
+      const r = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+      assertEqual(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`);
+    };
+    git(fixtureInitArgs());
+    git(['config', 'user.email', 'fixture@example.invalid']);
+    git(['config', 'user.name', 'Fixture']);
+    git(['add', '-A', '-f']);
+    git(fixtureCommitArgs('the corpus'));
+    writeText(path.join(root, 'src', 'app.js'), 'export const x = 1;\n');
+    git(['add', 'src/app.js']);
+    const missing = path.join(tempDir('fp-no-temp-cli-'), 'does-not-exist');
+    const r = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--gate', 'commit', '--json'], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, TMPDIR: missing, TEMP: missing, TMP: missing, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') },
+    });
+    assertEqual(r.status, 1, `the hook would hand exit ${r.status} to the posture:\n${r.stdout}${r.stderr}`);
+    const verdict = JSON.parse(r.stdout);
+    assertEqual(verdict.verdict, 'block');
+    assertEqual(verdict.allow, false);
+    assert(/scratch-failed/.test(verdict.reason ?? ''), JSON.stringify(verdict.reason));
+  } finally { cleanup(root); }
 });

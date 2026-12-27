@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // researcher-release - read-only R28–R32 artifact validation and schema conformance.
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';

@@ -1,10 +1,13 @@
 # ADR-0142: The suite's budget follows the gate's watchdog
 
 Date: 2026-10-05
-Status: accepted. Amends ADR-0120 in two numbers and one sentence: the suite's budget (was 20
-minutes), the hook's watchdog in the kit's checkout (was 1500 s), and "unless the operator set
-`FETCHPROOF_GATE_TIMEOUT`, which is theirs" - it is still theirs, and now reaches the suite. A
-bug fix under the freeze (ADR-0117): no new command, flag, key or check.
+Status: accepted; amended 2026-12-27 (the budget is 225 minutes and the hook's watchdog 13620 s, by a new slowest run, which the pages and the
+Windows CI leg follow), 2026-12-25 (a watchdog is trusted once it has run a command) and 2026-12-24 (the budget is measured again, and the
+guarding test keeps the measured run's count of tests). Amends ADR-0120 in two
+numbers and one sentence: the suite's budget (was 20 minutes), the hook's watchdog in the
+kit's checkout (was 1500 s), and "unless the operator set `FETCHPROOF_GATE_TIMEOUT`, which is
+theirs" - it is still theirs, and now reaches the suite. A bug fix under the freeze (ADR-0117):
+no new command, flag, key or check.
 
 ## Context
 
@@ -122,3 +125,50 @@ A supported host whose honest run passes half the budget: re-measure, and raise 
 to twice the new slowest run. If a hang inside the suite is ever observed to wait out the
 budget in practice, the remedy is in the runner - its per-test watchdog cannot interrupt a
 test blocked in a synchronous child - not a shorter budget here.
+
+## Amendment, 2026-12-24 - the budget is measured again, and the test that guards it notices when the suite has outgrown the measure
+
+The phase-2 review of the tests and harness, round 9 (2026-12-24), finding 10. A bug fix under ADR-0117.
+
+The trigger above had fired. The suite had grown from about 1600 tests to 3301, and the operator's PC, the host the budget was
+set by, took 2633 to 5470 s for each of its 28 green commit hooks since 2026-11-14: all more than half the budget, and three
+more than all of it. One of those commits had first been blocked at 3900 s, and passed with a longer allowance. The test that
+pins the budget passed throughout: it compares the budget with the run written beside it, and nothing said that the run was of
+half the tests.
+
+1. **The default budget is 185 minutes** (11100 s): twice 5470 s, the hook of 2026-11-26, rounded up to five minutes. The hook's
+   watchdog in the kit's checkout is 11220 s. The times are of the whole hook, from the commit's date to the last line of its
+   log, so the suite's own are a little shorter.
+2. **The test keeps the measured run's count of tests beside its seconds** - 3075, by the kit README of that commit - and is red
+   once the README's count is more than half again that, saying to time a run and what to change.
+
+Rejected:
+
+- **Leave out a run on a loaded machine.** That is how this PC commits: other work runs beside the hook. A budget that is too
+  long only tells of a hang later; one too short blocks a green tree.
+- **Time the suite in the test.** The hook's own run would judge itself, on whatever host it is on.
+
+## Amendment, 2026-12-25 - a watchdog is trusted once it has run a command
+
+Fable's review (2026-12-24), F-40. The hook took any program named `timeout` for the watchdog. Windows has one that waits and runs
+nothing. First on PATH, it refused to start node, the hook said that node could not run here, and on a machine that fails open
+every commit was allowed unjudged. The hook now asks `timeout`, then `gtimeout`, to run one command, and the first that does is the
+watchdog. With neither the gate runs unwatched, as on a Mac without coreutils.
+
+## Amendment, 2026-12-27 - measured again, and the pages and the Windows leg go by the measure
+
+The phase-2 review of the pages, the skills and the tests (2026-12-27), finding 19. A bug fix under ADR-0117.
+
+The trigger had fired again. The green commit hooks of 2026-12-25 to 2026-12-27 took 3757 to 6737 s on the operator's PC, with 3350 to
+3499 tests: all but two took more than half of the 185 minutes. And the suite's time stood in five places that nothing compared. AGENTS.md
+and CONTRIBUTING.md said 45 to 90 minutes, when a commit had taken 112. The workflow, its test and ADR-0033 said "up to 30", when 91 had
+been measured, and the Windows leg's limit rested on that.
+
+1. **The default budget is 225 minutes** (13500 s): twice 6737 s, the hook of 2026-12-25 that ran 3435 tests, rounded up to five
+   minutes. The hook's watchdog in the kit's checkout is 13620 s.
+2. **The measure stands in one place**, beside the test that guards the budget. That test holds AGENTS.md and CONTRIBUTING.md to it, in
+   minutes rounded up to five; the other pages name this record and give no figure.
+3. **The Windows CI leg has what the gate gives the suite** until its own time is known (ADR-0033, amended the same day), held to it by a
+   test.
+
+Rejected: **leave the budget until a run passes it**, since no commit is blocked by it today. The rule measures again at half so that none is.

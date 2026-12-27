@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Offline Git-origin/path-authority snapshot validator.
+import '../lib/require-node.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {

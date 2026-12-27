@@ -1,21 +1,44 @@
 // brief.mjs - the phase-1 -> phase-2 handoff, and the owner of the brief's SHAPE (ADR-0014).
 //
-// Six sections, two of which the corpus cannot fill. The renderer writes its headings
-// FROM this definition and lib/audit.mjs reads the judged sections through it, so the
-// writer and its readers cannot drift.
+// Six sections, two of which the corpus cannot fill. The renderer writes its headings, and
+// the judged sections' prompts, FROM this definition and lib/audit.mjs reads the judged
+// sections through it, so the writer and its readers cannot drift.
 
-import { PATHS, resolve, readText, writeText, today, documentCommand, sha256, foldLineEndings, keepBackup } from './core.mjs';
-import { readCorpus, sectionOf, claimOf, captureOf } from './corpus.mjs';
+import { PATHS, resolve, readDocument, writeText, today, documentCommand, kitCommand, sha256, foldLineEndings, keepBackup, ownPath } from './core.mjs';
+import { readCorpus, sectionOf, sectionHiddenFrom, claimOf, captureOf, escapeAnywhere, escapeAroundCode, escapeLine } from './corpus.mjs';
+import { letters, ownLetters } from './finding.mjs';
 import { readPrior, onDiskOf, unrecordedDetail } from './prior.mjs';
-import { renderGateWarnings } from './render.mjs';
+import { renderGateWarnings, printsInCommand } from './render.mjs';
+import { STILL_TO_DO } from './finding.mjs';
+import { TEMPLATE_DIR, isUneditedTemplate } from './scaffold.mjs';
 
-/** `judged: true` marks a section the corpus cannot fill - it needs the reviewer's call. */
+// What the drafter writes under a judged heading, after the marker: what the reviewer is asked to
+// write there, never an answer. The renderer writes it from here and `judgedSection` takes it back
+// out from here, so the writer and the reader cannot drift (ADR-0208). The Contradictions prompt
+// was drafted in its earlier words from 2026-09-17 to 2026-10-05, and briefs drafted then carry them.
+const CONTRADICTIONS_PROMPT = `review the primary sources above for disagreements (pricing pages vs
+billing docs, docs vs issue trackers, version-dependent behaviour). Record both
+sides and state which you trust and why. State whether independent corroboration
+was obtained; a single source does not establish agreement.`;
+const CONTRADICTIONS_PROMPT_UNTIL_2026_10_05 = `review the primary sources above for disagreements (pricing pages vs
+billing docs, docs vs issue trackers, version-dependent behaviour). Record both
+sides and state which you trust and why. Two independent sources agree unless
+noted here.`;
+const DECISION_PROMPT = `what to build first, and what is explicitly out of scope. State the
+first build step concretely enough that the builder can start from this file
+alone.`;
+
+/**
+ * `judged: true` marks a section the corpus cannot fill - it needs the reviewer's call. A judged
+ * section carries the drafter's `prompt` for it, and the prompts `earlier` drafters wrote there.
+ */
 export const BRIEF_SECTIONS = Object.freeze([
   { key: 'intent', heading: 'Intent', judged: false },
   { key: 'verified', heading: 'What we verified', judged: false },
-  { key: 'contradictions', heading: 'Contradictions and how they were resolved', judged: true },
+  { key: 'contradictions', heading: 'Contradictions and how they were resolved', judged: true,
+    prompt: CONTRADICTIONS_PROMPT, earlier: [CONTRADICTIONS_PROMPT_UNTIL_2026_10_05] },
   { key: 'unknowns', heading: 'Known unknowns', judged: false },
-  { key: 'decision', heading: 'Decision', judged: true },
+  { key: 'decision', heading: 'Decision', judged: true, prompt: DECISION_PROMPT, earlier: [] },
   { key: 'next', heading: 'Next steps', judged: false },
 ]);
 
@@ -29,12 +52,6 @@ export const TODO_MARK = '**TODO**';
  */
 export const BRIEF_FILE_MARKER = '<!-- fetchproof:brief=scaffold -->';
 
-/**
- * `template | legacy | draft | authored`.
- * Only the first two are safe to draft over, and `legacy` - a scaffold written before
- * the marker shipped, which the text cannot tell from a brief someone wrote in -
- * refuses loudly rather than guessing.
- */
 /**
  * Who reviewed this corpus, as its reviewer declared it in the brief (ADR-0074): `agent`
  * or `undeclared`. The review is the agent's (ADR-0107); a line naming a person - valid in
@@ -62,18 +79,25 @@ export function reviewedBy(text) {
   return said.size === 1 && said.has('agent') ? 'agent' : 'undeclared';
 }
 
+/**
+ * `template | legacy | draft | authored`.
+ * A `template`, and a `draft` nobody has edited (`renderBrief`), are drafted over; `legacy` -
+ * a scaffold written before the marker shipped, which the text cannot tell from a brief
+ * someone wrote in - refuses loudly rather than guessing. `authored` is a drafted brief whose judged
+ * sections are all answered (`judgedSection`); a drafted brief with any other is a `draft`.
+ */
 export function briefState(text) {
   const body = String(text ?? '');
   if (!body.trim()) return 'template';
   if (body.includes(BRIEF_FILE_MARKER)) return 'template';
-  const drafted = body.includes('_Auto-drafted');
-  const todos = JUDGED_SECTIONS.filter((key) => {
-    const section = BRIEF_SECTIONS.find((s) => s.key === key);
-    return sectionOf(body, section.heading).includes(TODO_MARK);
-  });
-  if (drafted && todos.length) return 'draft';
-  if (drafted) return 'authored';
-  const hasHeadings = BRIEF_SECTIONS.some((s) => sectionOf(body, s.heading));
+  // Until ADR-0208 a drafted brief was authored as soon as no judged section held the **TODO**
+  // marker, so deleting the two markers made a brief whose judged sections held nothing, or only
+  // the drafter's prompt, `authored` (independent audit 2026-11-04, FP-022 (F-3)).
+  if (body.includes('_Auto-drafted')) {
+    return JUDGED_SECTIONS.every((key) => judgedSection(body, key).answered) ? 'authored' : 'draft';
+  }
+  // Hidden or not: what this answers is whether a draft may go over the text.
+  const hasHeadings = BRIEF_SECTIONS.some((s) => sectionOf(body, s.heading, { shown: false }));
   return hasHeadings ? 'legacy' : 'template';
 }
 
@@ -121,16 +145,70 @@ export function draftStamp(text) {
   return { edited: shortHash(rest) !== m[1], inputs: m[2], gate: m[3] ?? 'unknown' };
 }
 
+/** Whether the brief was answered over the corpus as it stands: what an approval asks of a brief (`deriveState`). */
+export function reviewedAsItStands(corpus) {
+  const text = corpus.brief?.text ?? '';
+  const stamp = draftStamp(text);
+  return briefState(text) === 'authored' && (!stamp || stamp.inputs === briefInputsHash(corpus));
+}
+
+/** What redrafts a brief, and what becomes of the words in it; `stamp` is its `draftStamp`, null where it has none. */
+export function redraftCommand(stamp) {
+  if (stamp?.edited === false) return kitCommand('brief.mjs');
+  return `${kitCommand('brief.mjs', '--force')} (the ${stamp ? 'edited ' : ''}brief is kept as a backup) and carry your judgements over`;
+}
+
+/**
+ * For a brief whose stamp the kit wrote under its old name, up to 0.9.5: what it is, and the one word to change; '' for any
+ * other. No stamp is read by the old word (ADR-0186), and a redraft, which every report named, puts the review in it aside
+ * (Fable's review, 2026-12-24, F-74).
+ */
+export function oldNameRemedy(text) {
+  return draftStamp(text) || !String(text ?? '').includes('<!-- research-kit:brief-draft ') ? ''
+    : `${PATHS.brief} was drafted by this kit under its old name, so its draft stamp is not read, and whether it is current cannot be checked - `
+      + 'write fetchproof:brief in it wherever it says research-kit:brief, and nothing else in it has to change';
+}
+
 export function briefSection(text, key) {
   const section = BRIEF_SECTIONS.find((s) => s.key === key);
   if (!section) return '';
   return sectionOf(text, section.heading);
 }
 
+/**
+ * A judged section and how it reads, `status` (ADR-0208): `todo` while the **TODO** marker stands
+ * in it, or while it opens with a bare `TODO` or `TBD` - in upper case, so a decision that begins
+ * with the word "Todo" is read as written (ADR-0014); `empty` when it holds nothing the reviewer
+ * wrote - no text, or only the drafter's prompt, whatever was done to its spacing, punctuation and
+ * line breaks; `hidden` when it is in the text and GitHub shows none of it, as below a code block an
+ * earlier answer left open, `hiddenFrom` the line that opens what hides it - it was `empty`, its
+ * reviewer told to write what stood there (the phase-2 review of the collection, 2026-12-26, F11);
+ * else `answered`, the one the approval reads. The bar is a word of the reviewer's
+ * own, not a length: "None." answers a Contradictions section. Whether an answer is any good is
+ * not a question a string can settle, and this does not ask it.
+ */
 export function judgedSection(text, key) {
   if (!JUDGED_SECTIONS.includes(key)) return null;
+  const { heading, prompt, earlier } = BRIEF_SECTIONS.find((s) => s.key === key);
   const body = briefSection(text, key);
-  return { key, body, answered: Boolean(body) && !body.includes(TODO_MARK) };
+  const hiddenFrom = sectionHiddenFrom(text, heading);
+  const status = hiddenFrom ? 'hidden' : body.includes(TODO_MARK) || STILL_TO_DO.test(body) ? 'todo'
+    : ownLetters(body, [prompt, ...earlier]) ? 'answered' : 'empty';
+  return { key, body, answered: status === 'answered', status, hiddenFrom };
+}
+
+/**
+ * Whether `text` is still `drafted`, text the kit drafted: the same letters, marks and digits in
+ * the same order (ADR-0208). Not compared: spacing and line breaks, punctuation and symbols, letter
+ * case, Unicode compatibility forms, emphasis and backslash escapes, a Markdown link's or image's
+ * target, a quote marker's `[quote:` opener, nor the `(quote:` the extractor writes for one a page
+ * prints (finding.mjs), so a row drafted before it wrote that still compares as drafted. So the extractor's sentence with a
+ * full stop appended, or wrapped in bold or in a quote marker, is still that sentence; a word or a figure changed is
+ * not. A pure function of the two texts. Negative evidence only: a text that differs was changed,
+ * which says nothing about whether it was reviewed, or reviewed well (ADR-0032).
+ */
+export function sameAsDrafted(text, drafted) {
+  return letters(text) === letters(drafted);
 }
 
 // ---------------------------------------------------------------- the renderer
@@ -202,8 +280,14 @@ function knownUnknowns(corpus) {
     const at = text.search(LABEL);
     if (at < 0) return [`Day-one verification: ${text || '_not stated_'}`];
     // The author may have written the cell as the brief prints it: its own label is not doubled.
-    const known = text.slice(0, at).trim().replace(/^known so far\s*[:-]\s*/i, '');
-    const stepText = text.slice(at).replace(LABEL, '').trim();
+    // The two parts of the cell are each a list item of their own, read by GitHub apart from the
+    // brackets and backticks of the cell, so they are escaped as text read anywhere (a part of a cell
+    // moved out of its brackets, as the re-review of c0bdbbf, C36b-F1, found a gate warning moving a
+    // quote), but for the code spans each part pairs itself, which its label leaves as GitHub pairs
+    // them: a day-one command in one is shown as written, its `<token>` and its URL with no backslash,
+    // and copies so (`escapeAroundCode`; the re-review of e5d445e, C36c-F2).
+    const known = escapeAroundCode(text.slice(0, at).trim().replace(/^known so far\s*[:-]\s*/i, ''));
+    const stepText = escapeAroundCode(text.slice(at).replace(LABEL, '').trim());
     return [...(known ? [`Known so far: ${known}`] : []), `Day-one verification: ${stepText || '_not stated_'}`];
   };
   return rows.map((u) => `- **${u.id}** - ${u.text}\n${lines(u.evidence).map((l) => `  - ${l}`).join('\n')}`).join('\n');
@@ -230,7 +314,17 @@ function knownUnknowns(corpus) {
 function priorBlock(root, snapshot) {
   const prior = readPrior(root, { entries: snapshot.ledger?.entries ?? [], onDisk: onDiskOf(snapshot) });
   if (!prior.present || !prior.text.trim()) return '';
-  const quoted = `> ${prior.text.trim().split('\n').join('\n> ')}`;
+  // Shown as registered, with no raw HTML: a prior is text from outside - a remote agent's `collect`
+  // registers one - and raw HTML in it that leaves the browser in a comment, `<?x > <!-- ?>`, hid the
+  // rest of the brief on GitHub, its judged sections with it, while the kit read them answered (the
+  // class of the fresh-eyes re-review of ab08129, F1-F3). research/PRIOR.md is evidence and keeps its bytes.
+  // GitHub reads each paragraph, list item and quote of the prior on its own, so it is escaped as text
+  // read in any of them (`escapeAnywhere`): read as one run, a `[` left open or a backtick in one
+  // paragraph hid a bare URL of the next glued to raw HTML, which GitHub linked (the re-review of
+  // c0bdbbf, C36b-F2). Each line, a carriage return's too, is quoted: a line after a lone one left the quote.
+  // One registered from a file saved as UTF-16, before that was refused, has a NUL beside every letter: left out here, as the brief
+  // is a document the gate reads, and failed on them for good (the phase-2 review of the reader, 2026-12-26, F2).
+  const quoted = `> ${foldLineEndings(escapeAnywhere(prior.text.replaceAll('\u0000', '').trim())).split('\n').join('\n> ')}`;
   // The heading and its italic line claim the order, so a prior the gate fails for its order
   // gets neither - a lost ledger's prior read "registered before anything was collected"
   // until 2026-10-18 (review of #353), as a late one still did under its own warning.
@@ -259,24 +353,34 @@ ${quoted}
 
 export function renderBrief(root, { force = false, date = today(), corpus = null, verdict = null } = {}) {
   const snapshot = corpus ?? readCorpus(root);
-  const file = resolve(root, PATHS.brief);
-  const existing = readText(file, '');
+  // The brief is the project's own file, or nothing is read or written (`ownPath`, ADR-0270): drafted through a clone's
+  // link, it was written to the file the link named (the phase-2 review of the locks, round 7, 2026-11-13, F1's class).
+  const file = ownPath(root, resolve(root, PATHS.brief));
+  // The brief this would replace, read once: one that is there and cannot be read is refused, FILE_UNREADABLE, with
+  // nothing written (`readDocument`, ADR-0252). Read as the empty text, a reading another program refused for a
+  // moment was a `template`, and an authored brief was drafted over without --force, its answers gone and no backup
+  // kept (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
+  const existing = readDocument(file, '');
   const state = briefState(existing);
 
   // An untouched draft is the drafter's own output: nothing in it is anybody's judgement.
   const untouched = state === 'draft' && draftStamp(existing)?.edited === false;
   if (!force && !untouched && (state === 'draft' || state === 'authored')) {
-    return { written: false, state, reason: `${PATHS.brief} is ${state} - re-run with --force to overwrite the judgements in it` };
+    return { written: false, state, reason: oldNameRemedy(existing)
+      || `${PATHS.brief} is ${state} - re-run with --force to redraft it: the brief is kept as a backup, and the judgements in it are yours to carry over` };
   }
   if (!force && state === 'legacy') {
     return {
       written: false,
       state,
-      reason: `${PATHS.brief} is a LEGACY brief: it holds the shape but not the marker, so the text cannot tell a pre-marker scaffold from a brief somebody wrote in. Read it, then re-run with --force if it is safe to replace.`,
+      reason: `${PATHS.brief} is a LEGACY brief: it holds the shape but not the marker, so the text cannot tell a pre-marker scaffold from a brief somebody wrote in. Read it, then re-run with --force to redraft it: it is kept as a backup, and what somebody wrote in it is yours to carry over.`,
     };
   }
 
-  const topic = snapshot.map.topic || snapshot.plan?.topic || 'this project';
+  // As one line of Markdown that shows it (`escapeLine`): the map's Topic is written so, plan.json's
+  // is not, and written as it stood a topic holding raw HTML hid the brief (the fresh-eyes re-review of
+  // ab08129, F1). The map's, written again, is unchanged.
+  const topic = escapeLine(snapshot.map.topic || snapshot.plan?.topic || 'this project');
   // The drafted brief must not ANNOUNCE a completion it cannot see. It knows two things:
   // whether the gate passes, and whether the sections only a person can fill are filled.
   // Asserting "phase 1 is complete" over unanswered TODOs is the corpus claiming a
@@ -289,7 +393,7 @@ export function renderBrief(root, { force = false, date = today(), corpus = null
 and gate warnings still apply; PASS does not establish that every claim is correct.`
       : `**Gate: FAIL (${verdict.counts.fail} blocking finding${verdict.counts.fail === 1 ? '' : 's'}).** This brief is a
 draft of an incomplete research pass: phase 2 does not start until \`${PATHS.discovery}\`
-passes. Run \`${documentCommand('preflight.mjs', '', { root })}\` to see what is unproven.`);
+passes. Run \`${documentCommand('preflight.mjs', '', { root, printsInCommand })}\` to see what is unproven.`);
 
   const closureQualification = gatePasses === true ? ''
     : `**These are declared CLOSED claims; verification has ${gatePasses === null
@@ -327,10 +431,7 @@ ${closureQualification}${verifiedTable(snapshot)}
 
 ## ${BRIEF_SECTIONS[2].heading}
 
-${TODO_MARK} - review the primary sources above for disagreements (pricing pages vs
-billing docs, docs vs issue trackers, version-dependent behaviour). Record both
-sides and state which you trust and why. State whether independent corroboration
-was obtained; a single source does not establish agreement.
+${TODO_MARK} - ${BRIEF_SECTIONS[2].prompt}
 
 ## ${BRIEF_SECTIONS[3].heading}
 
@@ -338,22 +439,25 @@ ${knownUnknowns(snapshot)}
 
 ## ${BRIEF_SECTIONS[4].heading}
 
-${TODO_MARK} - what to build first, and what is explicitly out of scope. State the
-first build step concretely enough that the builder can start from this file
-alone.
+${TODO_MARK} - ${BRIEF_SECTIONS[4].prompt}
 
 ## ${BRIEF_SECTIONS[5].heading}
 
 1. Review the ${TODO_MARK} sections above (${BRIEF_SECTIONS.filter((s) => s.judged).map((s) => s.heading.split(' ')[0]).join(', ')}) before handing off.
-2. Hand this file to the builder (phase 2). Re-running \`${documentCommand('brief.mjs', '', { root })}\`
+2. Hand this file to the builder (phase 2). Re-running \`${documentCommand('brief.mjs', '', { root, printsInCommand })}\`
    redrafts this file while it is unedited; after any edit it refuses without \`--force\`,
    so your judgements are preserved.
 `;
 
-  // --force over a brief that holds anybody's judgement keeps it beside the new draft.
-  // It restored the TODOs and kept nothing of the answers it replaced (found 2026-09-27).
+  // A redraft over a brief that holds anybody's words keeps it beside the new draft: --force had
+  // restored the TODOs and kept nothing of the answers it replaced (found 2026-09-27). Whose words they are is asked of the whole
+  // text, against the scaffold's: asked of the kit's own headings alone, a brief written under others, in bold or in a paragraph
+  // above them was drafted over without a word (the phase-2 review of the reader, 2026-12-26, F1). An older kit's scaffold had the
+  // old name in its marker, and its command without quotes.
   let backup;
-  if (!untouched && ['draft', 'authored', 'legacy'].includes(state)) backup = keepBackup(root, PATHS.brief, existing, date);
+  const plain = (text) => text.replace('research-kit:', 'fetchproof:').replaceAll('"', '');
+  const scaffolded = isUneditedTemplate(plain(readDocument(resolve(TEMPLATE_DIR, PATHS.brief), '')), plain(existing));
+  if (existing.trim() && !untouched && !scaffolded) backup = keepBackup(root, PATHS.brief, existing, date);
   const gate = gatePasses === null ? 'unknown' : (gatePasses ? 'pass' : 'fail');
   const stamped = `${body}\n<!-- fetchproof:brief-draft body=${shortHash(body)} inputs=${briefInputsHash(snapshot)} gate=${gate} -->\n`;
   writeText(file, stamped);

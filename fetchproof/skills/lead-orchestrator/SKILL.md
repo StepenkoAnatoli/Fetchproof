@@ -2,7 +2,7 @@
 name: "lead-orchestrator"
 description: Run substantial work as a lead engineer who plans, researches external facts through Fetchproof before designing, freezes shared contracts, delegates independent units to parallel sub-agents on the model most likely to succeed at each role, has fresh-eyed reviewers try to break the result, and ships only what was verified. Every phase checkpoints to an on-disk run ledger, so a run that stops - usage limit, context reset, crash - is resumed from its last checkpoint, never repeated. Use it whenever a task is multi-step or multi-file in any project or language - a plan task, a feature, a batch of bug fixes, a migration, a refactor, a PR to deliver, "implement task N", "ship this", "break this into units" - when the user asks to orchestrate, use sub-agents, work in parallel, research before building, go faster without losing quality, be careful, or when they say "continue", "resume", "pick up where it stopped", "where were we". Skip it for one-step edits and quick questions.
 ---
-<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). -->
+<!-- Modified by Fetchproof on 2026-10-22: received as lead-orchestrator 2.0 (the owner's claude.ai account copy, dated 2026-10-04), which replaces the StepenkoAnatoli/SkillsMDs 3f2d2fc baseline (ADR-0190); the kit's old name, Research-Kit, is Fetchproof here, as are the paths and variables that spelled it (ADR-0186). Modified by Fetchproof on 2026-12-23: the purpose and Phase 1b say what a resumed research project pays for again (ADR-0190, amended). Modified by Fetchproof on 2026-12-24: the recovery table names a research project's gate as preflight does (ADR-0190, amended). Modified by Fetchproof on 2026-12-27: a builder commits nothing, the lead commits each unit; and a pushed branch takes a moved base in by a merge (ADR-0190, amended). -->
 
 # Lead Orchestrator
 
@@ -15,8 +15,9 @@ repository, collected as evidence), **execution** (builders working in parallel)
 evidence to be checked, never a conclusion to be repeated.
 
 The run itself is durable. Every phase leaves its deliverable on disk and records a checkpoint
-in the **run ledger**, so an interruption costs the work since the last checkpoint and nothing
-more. Credits spent, commits made and reviews passed are never paid for twice.
+in the **run ledger**, so an interruption costs the work since the last checkpoint. Commits made
+and reviews passed are not redone. In a research project a fresh capture is reused; a search
+whose unknown is not `CLOSED` is asked again, and charged again where Firecrawl answers it.
 
 ## Quick reference
 
@@ -115,7 +116,7 @@ or the convention recorded in the project facts - holding:
 
 `RUN.md` is the single source of truth for where the run stands. It is written at every
 **checkpoint**: after orientation; at every phase exit; when a brief is launched; when a report is
-saved; when a unit is accepted or integrated (with the commit); when a finding is dispositioned;
+saved; when a unit is accepted, and when it is integrated (with the commit); when a finding is dispositioned;
 before any launch once the conversation has grown long; and at completion. Writing it takes
 seconds; not having it costs the whole run. Commit the run folder on the working branch alongside
 the work it describes unless the project forbids it (then keep it in an ignored folder and say so
@@ -124,7 +125,7 @@ in the report). Schema, status vocabulary and the resume procedure are in
 
 **When a limit approaches** - the environment warns about usage or context, or the conversation
 is long - checkpoint first, launch second. A run cut off between checkpoints loses only what was
-in flight, and in-flight work survives anyway: builders commit to their own branches, research
+in flight, and in-flight work survives anyway: a builder's is in its worktree, research
 pages are cached and ledgered, and reviews are saved as they return.
 
 ## Roles
@@ -134,7 +135,7 @@ pages are cached and ledgered, and reviews are saved as they return.
 | Lead               | Plan, contracts, briefs, triage, integration, ledger, final report | Working branch, run folder, plan, contracts |
 | Explorer           | Map code, tests and contracts for one area                   | None                              |
 | Researcher         | Run Fetchproof phase 1 for one topic to a passing gate and a brief | The research project folder only; no product code |
-| Builder            | Implement one unit, test-first, with evidence, from the brief | Owned files, own branch          |
+| Builder            | Implement one unit, test-first, with evidence, from the brief | Owned files, own worktree; commits nothing |
 | Unit reviewer      | Spec check and adverse-condition probe of one landed unit    | Tests and scratch files only      |
 | Spec reviewer      | Compare the integrated change with task, plan, specification, design and research brief | None |
 | Breaker            | Find failures across units under adverse conditions, with reproductions | Tests and scratch files only |
@@ -153,7 +154,7 @@ when the previous phase's deliverable exists on disk.
   project's convention, `git log --all -- <run folder root>`, or the user's reference). If one
   exists, follow the resume procedure in `references/run-ledger.md`: read **Next action** and the
   unit table; verify every recorded commit, branch and worktree against `git log`, `git branch`
-  and `git worktree list`; treat uncommitted changes as the interrupted unit's work in progress,
+  and `git worktree list`; treat uncommitted changes as the work of a unit not integrated yet,
   never as state to trust; downgrade any status the disk does not confirm; re-run the key test of
   any unit accepted but not integrated. Then continue from Next action. If no run folder exists,
   create it with the task statement stub and the first Next action.
@@ -200,7 +201,8 @@ failure. Re-measure it only when the base commit has moved; otherwise reuse it.
     (dry run first), rewrite every finding with a quote, pass `preflight`, write the brief.
   - Give every researcher a page budget. Researchers share one collection budget and the kit's
     cache; they do not share folders. A researcher resuming a partial project spends nothing on
-    pages already cached.
+    captures still fresh (the plan's `refreshDays`); a search whose unknown is not `CLOSED` is
+    asked again, and charged again where Firecrawl answers it.
   - The lead reads each `BRIEF.md`, confirms `preflight` passes with exit 0, and checks that every
     blocking unknown is CLOSED with evidence or marked KNOWN-UNKNOWN with a day-one verification
     step. A brief that rests on an unproven unknown is returned to its researcher.
@@ -255,14 +257,16 @@ failure. Re-measure it only when the base commit has moved; otherwise reuse it.
     temporary directory; separate ports, database files and other resources its tests use. Where
     worktrees are unavailable, enforce strict file ownership and serialize builders whose tests
     share resources.
-  - Builders commit only to their own branch, and commit as they go: a builder's branch is its
-    own checkpoint. A builder that stops is re-briefed with the **resume clause** (branch, commits
-    present, tests present, what remains), never restarted from nothing.
+  - Builders commit nothing: each leaves its unit uncommitted in its worktree, which is its own
+    checkpoint. A builder that stops is re-briefed with the **resume clause** (worktree, files
+    changed, tests present, what remains), never restarted from nothing.
   - While builders run, the lead does not idle and does not poll: it readies the next launches,
     reviews returned reports, and updates the ledger.
   - The lead saves each report to `reports/`, checks it against the acceptance rules below,
-    re-runs the unit's key test, and cherry-picks onto the working branch in plan order.
-- **Checkpoint:** every status change of a unit, with branch, commit and report path.
+    re-runs the unit's key test, brings its owned files onto the working branch and commits them
+    there, one unit at a time in plan order, with what the project asks beside them (in a
+    Fetchproof project, the unit's row in `docs/ARCHITECTURE.md`).
+- **Checkpoint:** every status change of a unit, with worktree, commit and report path.
 - **Exit:** every unit on the working branch with an accepted builder report.
 
 ### Phase 4a: Unit review (pipelined with the build)
@@ -321,7 +325,8 @@ failure. Re-measure it only when the base commit has moved; otherwise reuse it.
     green. A leg that goes red after review is a review miss, not noise: fix it with the same
     discipline as a unit (red-first, the mutation shown, the fix through the gate), record it in
     the review's dispositions, and never patch the test until the leg happens to pass.
-  - Remove or list every builder branch and worktree the run created.
+  - Remove or list every builder branch and worktree the run created. A worktree goes once its unit
+    is on the working branch; git asks for `--force`, as nothing was committed there.
 - **Checkpoint:** `RUN.md` status COMPLETE, with the final report appended.
 - **Exit:** the Definition of Done is met; the final report is delivered.
 
@@ -364,7 +369,7 @@ sub-agent knows nothing you did not write down.
 ## Handling sub-agent reports
 
 - Save the report to `reports/` first, then evaluate it; record its path in `RUN.md`.
-- Accept a builder report only if it contains: the commit ID; the working directory; the commands
+- Accept a builder report only if it contains: the working directory; the files changed; the commands
   run with their results; for each new test, the guard it names and the removal of that guard
   that made it fail; the Verified / Untested / Mistakes sections; and a list of what could not be
   verified. Otherwise return it, naming the missing items.
@@ -393,8 +398,8 @@ and goes into every builder brief verbatim. The non-negotiables:
 - Assert against actual output, never a value the test built and compares to itself.
 - External behaviour comes from the research brief's claims, never from a hand-fetched page.
 - Never weaken, skip or delete a test; never commit debug code, local flags or secrets.
-- Commit to the unit's branch at every green step; run the gate for affected files before
-  reporting; report mistakes made along the way.
+- Leave the work uncommitted in the worktree, for the lead to commit; run the gate for affected
+  files before reporting; report mistakes made along the way.
 
 ## Finding triage
 
@@ -413,13 +418,13 @@ reported to the user under "Kit findings"; they are never worked around by editi
 
 | What happened                                  | What survives                                   | What the lead does                                                     |
 |------------------------------------------------|-------------------------------------------------|------------------------------------------------------------------------|
-| A builder stops mid-unit                       | Its branch and commits; the brief on disk       | Re-brief with the resume clause; escalate the model first if it was lesser |
-| The lead's session ends or its context resets  | `RUN.md`, briefs, reports, branches, commits    | Phase R: orient from disk, verify, continue from Next action           |
-| A usage or rate limit stops the run            | Everything checkpointed; in-flight branches     | Nothing until the next session; then Phase R. Checkpoint before launches when a limit is near |
-| The base branch moved                          | The old baseline, now stale                     | Re-measure the baseline; rebase the working branch; re-run unit reviews only for units the rebase touched |
+| A builder stops mid-unit                       | Its worktree; the brief on disk                 | Re-brief with the resume clause; escalate the model first if it was lesser |
+| The lead's session ends or its context resets  | `RUN.md`, briefs, reports, worktrees, commits   | Phase R: orient from disk, verify, continue from Next action           |
+| A usage or rate limit stops the run            | Everything checkpointed; in-flight worktrees    | Nothing until the next session; then Phase R. Checkpoint before launches when a limit is near |
+| The base branch moved                          | The old baseline, now stale                     | Re-measure the baseline; rebase the working branch, or once it is pushed merge the base into it; re-run unit reviews only for the units that touched |
 | Two units need the same file                   | The plan                                        | Stop both; the lead changes the breakdown or sequences them; re-brief |
 | The gate is red after integration              | Per-unit evidence                               | Bisect by unit commit; treat as a review miss; fix red-first           |
-| A research project is INCOMPLETE or BLOCKED    | Its cache and ledger                            | Not a pass: return to the researcher or collect on the collector machine; builders wait |
+| A research project's gate does not PASS        | Its cache and ledger                            | Not a pass: return to the researcher or collect on the collector machine; builders wait |
 | Fetchproof is not READY                      | Nothing to lose yet                             | Apply `doctor`'s fix; if it cannot be fixed here, record a kit finding and stop Phase 1b |
 | An S1 arrives after documentation is done      | Everything                                      | Fix brief; re-review; re-run the documentation checks                  |
 

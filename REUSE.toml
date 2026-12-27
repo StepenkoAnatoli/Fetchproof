@@ -6,20 +6,20 @@
 version = 1
 
 [[annotations]]
-path = ["research/raw/**", "docs/decisions/*/research/raw/**"]
+path = [
+  "research/raw/**",
+  "docs/decisions/*/research/raw/**",
+  "fetchproof/test/fixtures/firecrawl-*.json",
+  "fetchproof/test/fixtures/serpapi-*.json",
+]
 precedence = "override"
 SPDX-FileCopyrightText = "the owner of each captured page - see NOTICE"
 SPDX-License-Identifier = "LicenseRef-Captured-Page"
 
-# The vendored skills (ADR-0146): received from StepenkoAnatoli/SkillsMDs under Apache-2.0
-# and shipped with recorded file renames and six marked auto-build adaptations (the
-# original five plus stage-handoffs; dated adaptations in ADR-0146 and ADR-0150), and with the kit's
-# rename (ADR-0186) marked in each file it changed. Receipt hashes are
-# retained as historical provenance. break-test also carries one lesson from the owner's
-# claude.ai account copy, and auto-build's ledger pointer names lead-orchestrator's
-# references/run-ledger.md again (ADR-0190), each marked. The kit's own notes beside
-# lead-orchestrator and auto-build (references/fetchproof.md) are the kit's work; break-test's
-# references/fetchproof.md was received.
+# The vendored skills (ADR-0146): received from StepenkoAnatoli/SkillsMDs under Apache-2.0.
+# Each file the kit changed says so at its top, and NOTICE lists the changes. The kit's own
+# notes beside lead-orchestrator and auto-build (references/fetchproof.md) are the kit's work;
+# break-test's references/fetchproof.md was received.
 [[annotations]]
 path = [
   "fetchproof/skills/architecture-pass/**",
@@ -30,17 +30,28 @@ path = [
   "fetchproof/skills/auto-build/references/requirements-and-traceability.md",
   "fetchproof/skills/auto-build/references/stage-handoffs.md",
   "fetchproof/skills/auto-build/scripts/**",
-  "fetchproof/skills/brainstorming/**",
   "fetchproof/skills/break-test/**",
   "fetchproof/skills/careful-coding/**",
   "fetchproof/skills/four-dimension-audit/**",
   "fetchproof/skills/gap-audit/**",
-  "fetchproof/skills/improve-codebase-architecture/**",
   "fetchproof/skills/subproject-discovery/**",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "Anatoli Stepenko - StepenkoAnatoli/SkillsMDs"
 SPDX-License-Identifier = "Apache-2.0"
+
+# Two of the set follow MIT-licensed skills of the same name (NOTICE).
+[[annotations]]
+path = ["fetchproof/skills/brainstorming/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Anatoli Stepenko - StepenkoAnatoli/SkillsMDs", "2025 Jesse Vincent - obra/superpowers"]
+SPDX-License-Identifier = "Apache-2.0 AND MIT"
+
+[[annotations]]
+path = ["fetchproof/skills/improve-codebase-architecture/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Anatoli Stepenko - StepenkoAnatoli/SkillsMDs", "2026 Matt Pocock - mattpocock/skills"]
+SPDX-License-Identifier = "Apache-2.0 AND MIT"
 
 # lead-orchestrator 2.0 (ADR-0190): the same author's later text of the skill the set received
 # as 1.x, from the owner's claude.ai account copy (2026-10-04), received on 2026-10-22 under

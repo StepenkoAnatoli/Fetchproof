@@ -17,7 +17,10 @@
 import { sleepSync } from './core.mjs';
 import * as firecrawl from './firecrawl.mjs';
 import { canSearch } from './transport.mjs';
-import { fallbackCost } from './runtime.mjs';
+import { ranDry } from './credits.mjs';
+import { heldKeys } from './machine.mjs';
+import { fallbackCost, FREE_SEARCH_PROVIDERS, keyIn } from './runtime.mjs';
+import { printableLine } from './render.mjs';
 
 /**
  * Interleave several providers' results by RANK, not by concatenation.
@@ -128,7 +131,7 @@ export function searchPatiently(provider, text, { limit, maxRateLimitRetries = 2
     if (r?.ok) { limited?.delete(provider.name); return r; }
     // The provider's own `retryAfterMs` first - the keyless route reads Retry-After (#313) -
     // then the vendor's text; a server that asked past the cap is asked once more, not again.
-    const wait = firecrawl.retryWaitMs(r);
+    const wait = firecrawl.retryWaitMs({ transport: provider.name, ...r });
     if (attempt >= maxRateLimitRetries || lastTry) {
       if (waits && wait !== null) limited?.add(provider.name);
       return r;
@@ -151,9 +154,16 @@ export function searchPatiently(provider, text, { limit, maxRateLimitRetries = 2
  * was not an array ended research's `noteOutcome` on `.some` (found 2026-10-03, probing).
  * Whether a row's URL is usable stays the coordinator's question (`isWebUrl`,
  * `selectCandidates`); this only keeps the shape every reader of a row assumes.
+ *
+ * And a URL on one line: one holding white space or another character `printableLine` would not print as it stands is taken
+ * as the URL parser writes it, the same page. A line break in one wrote a line of its own into MAP.md, and into the run's
+ * log (Fable's review, 2026-12-24, F-67).
  */
 export function resultRows(results) {
-  return Array.isArray(results) ? results.filter((row) => row !== null && typeof row === 'object') : [];
+  return Array.isArray(results) ? results.filter((row) => row !== null && typeof row === 'object').map((row) => {
+    if (typeof row.url !== 'string' || (!/\s/.test(row.url) && printableLine(row.url) === row.url)) return row;
+    try { return { ...row, url: new URL(row.url).href }; } catch { return row; }
+  }) : [];
 }
 
 /**
@@ -176,7 +186,8 @@ export function searchSession({
   // The SEARCH side (ADR-0027). Absent means "the fetch adapter", which is what every
   // caller did before the split - so an un-updated caller behaves exactly as before.
   searchAdapter = null,
-  // Several providers: asked in parallel and interleaved by rank. One stays one.
+  // Several providers: asked one after another, in the order given, and interleaved by rank
+  // (`askAll`; a search adapter is synchronous). One stays one.
   searchAdapters = null,
   // The search provider was named by the operator (`selectSearch`'s `explicit`): a failure on
   // it is a failed search, never degraded to the fetch provider's own (#317, ADR-0033).
@@ -188,6 +199,8 @@ export function searchSession({
   record = () => {},
   credits = null,
   askOne = null,
+  // The keys this machine holds: a text that holds one is put to nobody (`withheld`).
+  held = heldKeys(),
 } = {}) {
   const providers = (searchAdapters ?? []).filter(Boolean);
   const searcher = searchAdapter ?? providers[0] ?? adapter;
@@ -201,7 +214,19 @@ export function searchSession({
   const patient = askOne ?? ((provider, text) => searchPatiently(provider, text, { limit, maxRateLimitRetries, sleep, log, limited }));
   // With a credits policy, the policy decides which provider serves the call and switches
   // once on exhaustion (`askLive`); without one, the provider asked is the provider named.
-  const askProvider = (provider, text) => (credits ? credits.askLive(provider, text) : { r: patient(provider, text), provider });
+  // One that said it ran dry is not asked again in this run: its answer is known (ADR-0129).
+  const dry = new Map();
+  const askProvider = (provider, text) => {
+    if (dry.has(provider)) return { r: { ok: false, query: text, results: [], error: dry.get(provider) }, provider };
+    const asked = credits ? credits.askLive(provider, text) : { r: patient(provider, text), provider };
+    if (!asked.r?.ok && ranDry(asked.provider, asked.r?.error)) dry.set(asked.provider, asked.r.error);
+    return asked;
+  };
+  // A question no provider asked for it answered: where one of them ran dry, what a run does then is the policy's.
+  const unanswered = (text, asked) => {
+    const empty = asked.find((provider) => dry.has(provider));
+    if (empty) credits?.onUnanswered?.(empty, dry.get(empty), text);
+  };
   const liveAdapter = () => (credits ? credits.live(adapter) : adapter);
 
   // The search side keeps its OWN counters, because it is a separate meter and a summary
@@ -212,6 +237,14 @@ export function searchSession({
   // Firecrawl read as two SerpAPI searches, charged to its free-plan meter (found
   // 2026-09-28, end-to-end run).
   const searchesOn = {};
+  // The searches each provider ANSWERED, whether or not it reports a meter: the keyless route and SearXNG report none, and
+  // the summary said "0 on searxng" of a run whose searches it had answered (the phase-2 review of the docs, round 4,
+  // 2026-12-24, finding 10's class). For the summary alone; the usage row keeps the meters.
+  const searchesAnswered = {};
+  // The asks a provider may charge for, whatever came back: one that ran out of time may have been charged and reports nothing
+  // used. Not one refused for its own text, which was not sent, nor one refused for want of credits, as such a page is not counted
+  // either (ADR-0300).
+  let searchesAsked = 0;
   let searchCreditsEstimate = 0;
   let searchFailures = 0;
   // The same failures, by provider. `searchFailures` mixes providers, so it cannot say
@@ -222,7 +255,10 @@ export function searchSession({
   // ONE accounting rule (ADR-0135): what the adapter reports is counted on that provider's
   // meter for every ask, succeeded or failed - the vendor charged for it either way - and
   // every failed ask is one failure, on its provider.
-  const count = (provider, r) => {
+  const count = (from, r) => {
+    const provider = from?.name ?? 'this transport';
+    if (r?.ok) searchesAnswered[provider] = (searchesAnswered[provider] ?? 0) + 1;
+    if (!FREE_SEARCH_PROVIDERS.includes(provider) && !r?.textRefused && (r?.ok || !ranDry(from, r?.error))) searchesAsked += 1;
     const used = r?.searchesUsed;
     if (Number.isFinite(used)) {
       searchesUsed += used;
@@ -237,6 +273,12 @@ export function searchSession({
     record(row);
     return row;
   };
+
+  // A text every provider asked refused for what it is (`textRefused`) is refused again as written: the coordinator is told so,
+  // with the text as an adapter shows it - one that holds a key is withheld. Where one of them failed otherwise it may still be
+  // answered (the phase-2 review of the docs, round 5, 2026-12-24, finding 1).
+  const refusedText = (text, answers) => (answers.every((r) => r?.textRefused)
+    ? { refusedText: answers.map((r) => r.query).find((shown) => shown !== text) ?? text } : {});
 
   /**
    * A search provider that cannot run refuses here, before anything is spent. The selection
@@ -261,9 +303,11 @@ export function searchSession({
   function askAll(text) {
     const lists = [];
     const misses = [];
+    const answers = [];
     for (const planned of providers) {
       const { r, provider } = askProvider(planned, text);
-      count(provider.name, r);
+      answers.push(r);
+      count(provider, r);
       if (!r?.ok) {
         log(`  search failed on ${provider.name}: ${r?.error}`);
         misses.push(fail(provider.name, text, r?.error));
@@ -276,8 +320,9 @@ export function searchSession({
     if (lists.length) for (const miss of misses) miss.covered = true;
     const names = providers.map((one) => one.name);
     if (!lists.length) {
+      unanswered(text, providers);
       log(`  search failed on every provider: ${text}`);
-      return { ok: false, query: text, results: [], provider: names.join('+'), providers: names, error: misses.map((m) => `${m.provider}: ${m.error}`).join('; ') };
+      return { ok: false, query: text, results: [], provider: names.join('+'), providers: names, error: misses.map((m) => `${m.provider}: ${m.error}`).join('; '), ...refusedText(text, answers) };
     }
     const results = mergeByRank(lists);
     log(`  searched   ${lists.map((l) => `${l.provider} ${l.results.length}`).join(', ')} -> ${results.length} distinct`);
@@ -288,11 +333,12 @@ export function searchSession({
   function askSingle(text) {
     const first = askProvider(searcher, text);
     let found = first.r;
+    const answers = [found];
     // A session built with no provider at all has nothing to ask: `searchPatiently` already
     // names the failure, and the name it uses is the one charged here, so a library caller
     // reads a failed search rather than a TypeError (found 2026-10-03, probing).
     let ranker = first.provider?.name ?? 'this transport';
-    count(ranker, found);
+    count(first.provider, found);
     let fellBack = false;
 
     // A second meter is a second thing that can be down. One bounded fallback to the fetch
@@ -316,8 +362,9 @@ export function searchSession({
       const next = askProvider(adapter, text);
       log(`  degrading to ${next.provider.name} for this query - ${fallbackCost(next.provider.name)}`);
       found = next.r;
+      answers.push(found);
       ranker = next.provider.name;
-      count(ranker, found);
+      count(next.provider, found);
       if (found?.ok) degraded += 1;
       fellBack = true;
     }
@@ -325,9 +372,10 @@ export function searchSession({
     if (!found?.ok) {
       // A failed search is kept, not just printed: a map or a run written after every
       // search failed looks exactly like one on a quiet topic.
+      unanswered(text, fellBack ? [searcher, target] : [searcher]);
       fail(ranker, text, found?.error);
       log(`  search failed: ${text} - ${found?.error}`);
-      return { ok: false, query: text, results: [], provider: ranker, providers: [ranker], error: found?.error };
+      return { ok: false, query: text, results: [], provider: ranker, providers: [ranker], error: found?.error, ...refusedText(text, answers) };
     }
     // Said per query: a run whose searches all came back empty printed only "collected 0,
     // failed 0", with nothing to say a search had run (found 2026-09-27). What an empty
@@ -337,14 +385,28 @@ export function searchSession({
     return { ok: true, query: text, results, provider: ranker, providers: [ranker], merged: false, searchId: found.searchId ?? null, degraded: fellBack };
   }
 
+  // Decided here, before any provider is asked: a text that holds a key goes to none of them - one would keep it as a search term, or
+  // show it on a command line - and is logged, recorded and handed back with the value withheld (`keyIn`; ADR-0306). It is one to
+  // reword, as a text every provider refuses is.
+  function withheld({ name: key, shown }) {
+    const error = `the text holds the value of ${key}, which a provider would keep as a search term, so nothing was sent: take it out, and revoke that key where it was issued if the text was committed or shared`;
+    fail(name, shown, error);
+    log(`  search refused: ${shown} - ${error}`);
+    return { ok: false, query: shown, results: [], provider: name, providers: [name], error, refusedText: shown };
+  }
+
   return {
     name,
     meter,
     providers,
     assertReady,
-    ask: (text) => (providers.length > 1 ? askAll(text) : askSingle(text)),
+    ask: (text) => {
+      const key = keyIn(text, held);
+      if (key) return withheld(key);
+      return providers.length > 1 ? askAll(text) : askSingle(text);
+    },
     meters: () => ({
-      searchesUsed, searchesOn: { ...searchesOn }, searchCreditsEstimate,
+      searchesUsed, searchesOn: { ...searchesOn }, searchesAnswered: { ...searchesAnswered }, searchesAsked, searchCreditsEstimate,
       searchFailures, searchFailuresOn: { ...searchFailuresOn }, degraded,
     }),
   };

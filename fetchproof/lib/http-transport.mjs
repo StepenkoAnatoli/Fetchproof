@@ -11,11 +11,12 @@
 // and grades its own completeness honestly: `full` only at >= 1500 characters of
 // markdown, otherwise `partial` with the reason named.
 
-import { spawnSync } from 'node:child_process';
+import { spawnSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import dns from 'node:dns';
-import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailure, internalRedirectsSetting } from './runtime.mjs';
+import { holdsWithin } from './core.mjs';
+import { fetchEnv, CHILD_OUTPUT_LIMIT, boundedBody, outputOverflow, fetchFailureWithin, noAnswerWithin, internalRedirectsSetting, withoutSecrets, childEnded, partialContentReason } from './runtime.mjs';
 import { MAX_RATE_LIMIT_WAIT_MS } from './firecrawl.mjs';
 
 export const name = 'http-keyless';
@@ -26,14 +27,21 @@ const USER_AGENT = 'fetchproof/1.0 (+keyless transport; https://example.invalid/
 
 const SELF = fileURLToPath(import.meta.url);
 
+/**
+ * How long the child's fetch may take, first byte asked to last byte read; a job's `timeout`
+ * overrides it. It is shorter than the parent's wait (`runJob`), so the child, not a killed
+ * process, says what happened - in the same words (`noAnswerWithin`, runtime.mjs).
+ */
+const FETCH_BUDGET_MS = 45_000;
+
 // The child's fetch uses a configured proxy only when told to: fetchEnv (runtime.mjs).
-function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.execPath, env = process.env, allowInternalRedirects } = {}) {
+function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.execPath, env = process.env, allowInternalRedirects, allowMadeUpAddresses = false } = {}) {
   // ADR-0110: undefined lets the child decide from the URL asked for; the operator's opt-out,
   // or a caller's explicit choice, overrides it.
   // An unreadable value is a refusal, never the default (#290, internalRedirectsSetting).
   const allow = allowInternalRedirects ?? internalRedirectsSetting(env).value;
   const result = spawn(nodePath, [SELF], {
-    input: JSON.stringify(allow === undefined ? job : { ...job, allowInternalRedirects: allow }),
+    input: JSON.stringify({ ...job, ...(allow === undefined ? {} : { allowInternalRedirects: allow }), ...(allowMadeUpAddresses ? { allowMadeUpAddresses } : {}) }),
     encoding: 'utf8',
     timeout,
     windowsHide: true,
@@ -41,17 +49,22 @@ function runJob(job, { timeout = 60_000, spawn = spawnSync, nodePath = process.e
     maxBuffer: CHILD_OUTPUT_LIMIT,
   });
   // The page did not answer in time; say that, not "spawnSync ETIMEDOUT" (found 2026-09-27).
-  if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: `no answer within ${timeout / 1000}s - the request was abandoned; a retry may succeed` };
+  if (result.error?.code === 'ETIMEDOUT') return { ok: false, error: noAnswerWithin(timeout) };
   const overflow = outputOverflow(result, 'the keyless fetch');
   if (overflow) return { ok: false, error: overflow };
-  if (result.error) return { ok: false, error: result.error.message };
+  // What the child or Node said is another program's words, and is recorded without the environment's secrets
+  // (`withoutSecrets`); a child that printed nothing is one line of its stderr (`childEnded`), not the stack whole
+  // (the phase-2 review of the transports, round 2, 2026-11-14, F1). The page's own bytes are never rewritten.
+  if (result.error) return { ok: false, error: withoutSecrets(result.error.message, env) };
   const text = String(result.stdout ?? '').trim();
-  if (!text) return { ok: false, error: String(result.stderr || 'keyless transport produced no output').trim() };
+  if (!text) return { ok: false, error: childEnded(result, 'the keyless fetch child', env) };
+  let answer;
   try {
-    return JSON.parse(text);
+    answer = JSON.parse(text);
   } catch (err) {
-    return { ok: false, error: `keyless transport emitted unparseable output: ${err.message}` };
+    return { ok: false, error: withoutSecrets(`keyless transport emitted unparseable output: ${err.message}`, env) };
   }
+  return typeof answer?.error === 'string' && answer.error ? { ...answer, error: withoutSecrets(answer.error, env) } : answer;
 }
 
 // ---------------------------------------------------------------- tag pairs, in linear time
@@ -156,7 +169,7 @@ function tagPairs(text, { open, tag = 'attributes', close }) {
     const c = nextClose(close(m), bodyStart);
     if (c.at === -1) { pos = at + 1; continue; }   // as the regex does: fail here, try the next position
     const end = c.at + c.len;
-    pairs.push({ index: at, end, open: m, tag: tagMatch, body: text.slice(bodyStart, c.at), whole: text.slice(at, end) });
+    pairs.push({ index: at, end, from: bodyStart, to: c.at, open: m, tag: tagMatch, body: text.slice(bodyStart, c.at), whole: text.slice(at, end) });
     pos = end;
   }
   return pairs;
@@ -470,7 +483,7 @@ const SEMANTIC_MIN_WORDS = 100;
 
 /**
  * The block the page itself declares as its content: the largest <main> or <article> with
- * at least SEMANTIC_MIN_WORDS words, or null.
+ * at least SEMANTIC_MIN_WORDS words, as `tagPairs` gives it, or null.
  *
  * Searched on its own, not among the div blocks. That search is lazy and non-overlapping,
  * so when <main> sits inside wrapper divs - as it does on GitHub Docs - the outer div's
@@ -479,11 +492,46 @@ const SEMANTIC_MIN_WORDS = 100;
  * 17,385-character <main> around it; Firecrawl captured the same page whole.
  */
 function declaredContent(html) {
+  // Counted once each: with the best one's words counted again for every candidate, a page of one long <main> and many short ones took
+  // time that grew with the square of it (Fable's review, 2026-12-24, F-63).
   const candidates = tagPairs(html, named('main|article'))
-    .map((p) => p.body)
-    .filter((inner) => wordsOf(inner) >= SEMANTIC_MIN_WORDS);
+    .map((pair) => ({ pair, words: wordsOf(pair.body) }))
+    .filter(({ words }) => words >= SEMANTIC_MIN_WORDS);
   if (!candidates.length) return null;
-  return candidates.reduce((best, inner) => (wordsOf(inner) > wordsOf(best) ? inner : best));
+  return candidates.reduce((best, one) => (one.words > best.words ? one : best)).pair;
+}
+
+/** How many times over a page's length may be read, in all, in search of blocks whose every word the kept part holds (`leftOut`). */
+const SEARCHES_AT_MOST = 64;
+
+/**
+ * The `blocks` (`tagPairs`) of five words or more that the kept part `best` does not hold, as `{ words, text }`; `places` are its spans
+ * in the page, in order.
+ *
+ * A block whose text stands in the kept part all the same is not lost - a copy for small screens, a notice said twice - so each
+ * was searched for in it from its start, and a page of many small blocks took time that grew with its square: 11.6 s for 760 KB
+ * of short <div>s, about 1.5 hours at the size a page may have, in the collecting process, which has no deadline (Fable's review,
+ * 2026-12-24, F-63). A block's place answers first now, then its words: one that the kept part does not hold - so with every
+ * block left out on the pages this repository keeps - answers with no search. The rest are searched for, up to
+ * SEARCHES_AT_MOST lengths of the page in all (`holdsWithin`); past that a block counts as left out, as what cannot be shown to be
+ * kept does. So is the kept part in the blocks that may wrap it, for as much again.
+ */
+function leftOut(blocks, best, places, pageLength) {
+  const pieces = (text) => text.split(/[\s<>]+/);
+  const held = new Set(pieces(best));
+  const [purse, wrapping] = [1, 2].map(() => ({ left: SEARCHES_AT_MOST * pageLength }));
+  let at = 0;
+  const inPlace = ({ from, to }) => {
+    while (at + 1 < places.length && places[at + 1].index <= from) at += 1;
+    return places[at].index <= from && to <= places[at].end;
+  };
+  const inWords = (text) => {
+    // The first and last piece may be cut short in the block, so those between them are compared.
+    return pieces(text).slice(1, -1).every((piece) => held.has(piece)) && holdsWithin(purse, best, text);
+  };
+  return blocks.filter((block) => !inPlace(block))
+    .map(({ body }) => ({ words: wordsOf(body), text: body }))
+    .filter(({ words, text }) => words >= 5 && !inWords(text) && !holdsWithin(wrapping, text, best));
 }
 
 export function mainContent(html) {
@@ -495,7 +543,8 @@ export function mainContent(html) {
   // honest about what the capture left out.
   const declared = declaredContent(cleaned);
   if (declared) {
-    const outside = cleaned.replace(declared, ' ');
+    // Cut out where it stands: looked for by its text, a block that repeats itself took the square of the page's length (F6).
+    const outside = `${cleaned.slice(0, declared.from)} ${cleaned.slice(declared.to)}`;
     // Outside the declared content, a block that is mostly link text is navigation -
     // breadcrumbs, sidebars, "skip to content" - not content the capture lost. Counting it
     // graded every keyless docs capture `partial` (20 such blocks on the Docs page above).
@@ -503,20 +552,22 @@ export function mainContent(html) {
     const dropped = tagPairs(outside, BLOCKS)
       .map((p) => ({ words: wordsOf(p.body), text: p.body }))
       .filter((entry) => entry.words >= 5 && linkShare(entry.text) < 0.5);
-    return { html: declared, dropped, chosenWords: wordsOf(declared), totalWords: wordsOf(cleaned), basis: 'declared' };
+    return { html: declared.body, dropped, chosenWords: wordsOf(declared.body), totalWords: wordsOf(cleaned), basis: 'declared' };
   }
 
-  const blocks = tagPairs(cleaned, BLOCKS).map((p) => p.body);
+  const blocks = tagPairs(cleaned, BLOCKS);
 
   // Selection considers only substantial blocks; the DROP analysis considers them all.
   // Filtering short blocks out of both is how a 60-character caveat box - exactly the
   // shape a quota exception takes - disappeared without ever being counted as missing.
   let best = cleaned;
   let bestScore = density(cleaned);
+  // Where the kept part lies in the page: all of it, one block, or its sections.
+  let places = [{ index: 0, end: cleaned.length }];
   for (const block of blocks) {
-    if (block.length <= 200) continue;
-    const value = density(block);
-    if (value > bestScore) { best = block; bestScore = value; }
+    if (block.body.length <= 200) continue;
+    const value = density(block.body);
+    if (value > bestScore) { best = block.body; bestScore = value; places = [block]; }
   }
 
   // A run of sections is the content, not a set of rivals for it (found 2026-09-28):
@@ -525,20 +576,18 @@ export function mainContent(html) {
   // chosen block holds under a quarter of the page's words and the page's sections hold at
   // least half, the sections are taken together, in order.
   const totalWords = wordsOf(cleaned);
-  const sections = tagPairs(cleaned, named('section')).map((p) => p.whole);
-  const sectionWords = sections.reduce((sum, s) => sum + wordsOf(s), 0);
+  const sections = tagPairs(cleaned, named('section'));
+  const sectionWords = sections.reduce((sum, s) => sum + wordsOf(s.whole), 0);
   let basis = 'densest';
   if (sections.length >= 3 && wordsOf(best) < totalWords / 4 && sectionWords >= totalWords / 2) {
-    best = sections.join('\n');
+    best = sections.map((s) => s.whole).join('\n');
     basis = 'sections';
+    places = sections;
   }
 
-  const dropped = blocks
-    .filter((block) => !best.includes(block) && !block.includes(best))
-    .map((block) => ({ words: wordsOf(block), text: block }))
-    // Around a run of sections, as around a declared <main>, a block that is mostly links is
-    // navigation, not content the capture lost.
-    .filter((entry) => entry.words >= 5 && (basis !== 'sections' || linkShare(entry.text) < 0.5));
+  // Around a run of sections, as around a declared <main>, a block that is mostly links is
+  // navigation, not content the capture lost.
+  const dropped = leftOut(blocks, best, places, cleaned.length).filter((entry) => basis !== 'sections' || linkShare(entry.text) < 0.5);
 
   return { html: best, dropped, chosenWords: wordsOf(best), totalWords, basis };
 }
@@ -608,11 +657,19 @@ function inline(html, { decode = true } = {}) {
   return finish(stripTags(text, ' ').text).replace(/[ \t]{2,}/g, ' ').trim();
 }
 
+/**
+ * A page's name: its `<title>`, else its first `<h1>`, on one line. The `<h1>` fallback is
+ * collapsed as the title is since 2026-11-08: it kept a line break the page wrote or encoded
+ * (`A&#13;B` came back "A", CR, "B") and a tab. The cell and front-matter writers write a line
+ * break as a space, but the error an error-status page is recorded with carried the title as it
+ * was, and a tab reached the front matter (a residual of the re-review of 88fe19a, 2026-11-07,
+ * F1). The browser route names a page here too.
+ */
 export function titleOf(html) {
   const [tag] = tagPairs(String(html), named('title'));
   if (tag) return decodeEntities(tag.body).replace(/\s+/g, ' ').trim();
   const [h1] = tagPairs(String(html), named('h1'));
-  return h1 ? inline(h1.body) : '';
+  return h1 ? inline(h1.body).replace(/\s+/g, ' ').trim() : '';
 }
 
 /**
@@ -652,6 +709,64 @@ function withDecodeFallback(grade, job) {
   return { completeness: 'partial', omitted: [grade.omitted, job.decodeFallback].filter(Boolean).join('; ') };
 }
 
+/**
+ * Why a page the server sent compressed is not known to be whole, or '' when it came as the
+ * scrape asks for it, uncompressed (independent audit 2026-11-04, FP-015 (E-1); ADR-0216).
+ *
+ * Node's fetch decodes gzip, deflate and br with a flush that reads a stream cut short to its
+ * end without an error. A server that sent the first half of a gzip page as a whole HTTP
+ * message, its Content-Length matching, had the half read as the page, HTTP 200, graded `full`:
+ * only the stream's own trailer, which fetch does not check, said it was cut. No option of
+ * fetch's turns the decoding off, so the scrape asks for `Accept-Encoding: identity`, and a
+ * coding the server sends anyway - any but `identity`, decoded or not - is named here.
+ */
+function compressedReason(job) {
+  const codings = String(job.contentEncoding ?? '').split(',').map((c) => c.trim().toLowerCase()).filter((c) => c && c !== 'identity');
+  if (!codings.length) return '';
+  return `the server sent the page compressed (Content-Encoding: ${codings.join(', ')}) although none was asked for, `
+    + 'and a compressed body cut short reads without an error - it is not known to be the whole page';
+}
+
+/**
+ * Why a body the server ended by closing its connection is not known to be whole, or '' when its length was declared -
+ * a Content-Length, or a chunked Transfer-Encoding (`framed` true) - or the route did not see (undefined). RFC 9112 (6.3,
+ * rule 8) reads such a body as "the number of octets received prior to the server closing the connection", so a server
+ * that crashed or a proxy that timed out mid-body gave half a page with no error, graded full (the phase-2 review of
+ * the transports, round 2, 2026-11-14, F8). ADR-0216's "a cut in transit is refused" holds for the two framings that
+ * declare a length. The keyless child reports `framed`; on the browser route the guard does, for a plain-http page.
+ */
+export function unframedReason(framed) {
+  return framed === false
+    ? 'the server declared no length and ended the body by closing the connection, as a cut does - it is not known to be the whole page'
+    : '';
+}
+
+/**
+ * Why the body is not known to be the page, from how it travelled: sent compressed, a 206 not shown to be every byte,
+ * ended by a closed connection. The verbatim and the page grades both add these; the rule, said once for every route,
+ * is that a capture is graded full only when the kit can show its body is the whole page asked for (ADR-0246, amended
+ * 2026-11-14).
+ */
+function transitReasons(job) {
+  // The child counts the bytes after fetch decoded them, and a range counts the coded ones (RFC 9110, 14.4 and 8.4): a body
+  // sent with a content coding has no count to hold its range to, and the decoded one had been quoted as what arrived (the
+  // phase-2 review of the transports, round 3, 2026-11-15, F4).
+  const coded = compressedReason(job);
+  const bodyBytes = Number.isFinite(job.bodyBytes) && !coded ? job.bodyBytes : null;
+  return [coded, partialContentReason(job.statusCode, job.contentRange, bodyBytes), unframedReason(job.framed)].filter(Boolean);
+}
+
+/**
+ * A body that holds a NUL byte, as the child read it - not UTF-16, whose code units carry one for every ASCII
+ * character and which the decoder reads away - is no text, whatever its Content-Type says: git's test, and the kit's
+ * own for a file (`looksBinary`, ADR-0128, the first 8000 bytes). A single-byte decoder takes every byte, so a PDF or
+ * random bytes served as `text/plain; charset=ISO-8859-1` - an old Apache default for a file of unknown type - were
+ * kept, graded full (the phase-2 review of the transports, round 2, 2026-11-14, F15). Refused in ADR-0105's words, so
+ * the refusal is the standing one (`fetch-failure.mjs`).
+ */
+export const BINARY_PROBE = 8000;
+const holdsNul = (text) => String(text ?? '').slice(0, BINARY_PROBE).includes(String.fromCharCode(0));
+
 // ---------------------------------------------------------------- the adapter
 
 export function command(argv) {
@@ -685,6 +800,7 @@ function verbatim(url, job, argv) {
   const reasons = [];
   if (!body.length) reasons.push('the response body was empty');
   if (job.decodeFallback) reasons.push(job.decodeFallback);
+  reasons.push(...transitReasons(job));
   return {
     ok: true,
     url: job.url ?? url,
@@ -725,9 +841,12 @@ export function serverReason({ contentType = '', body = '' } = {}) {
   return reason.length > REASON_MAX ? `${reason.slice(0, REASON_MAX)}...` : reason;
 }
 
-/** The job's failure, with the server's own reason beside the status when it gave one. */
-function refusal(job) {
-  const said = serverReason(job);
+/**
+ * The job's failure, with the server's own reason beside the status when it gave one - another program's words, so
+ * without the secrets of `env`, the environment the child fetched with (`withoutSecrets`).
+ */
+function refusal(job, env = process.env) {
+  const said = withoutSecrets(serverReason(job), env);
   return said ? `${job.error} - the server said: "${said}"` : job.error;
 }
 
@@ -769,7 +888,7 @@ export function httpDate(value, now = Date.now()) {
 /**
  * How long a server that refused for load asks to be left alone, or null (#313): `{ ms, capped }`.
  *
- * A 429 is an instruction to wait, and a 503 is one when it carries `Retry-After`. The header
+ * A 429 is an instruction to wait, and a 503 or a 403 is one when it carries `Retry-After`. The header
  * is delta-seconds or an HTTP-date (RFC 9110, 10.2.3); a 429 without a usable one waits the
  * minute the Firecrawl parser falls back to (`rateLimitWaitMs`). The number is the server's,
  * so it is capped as the vendor's is, at MAX_RATE_LIMIT_WAIT_MS, and `capped` says the server
@@ -779,7 +898,7 @@ export function httpDate(value, now = Date.now()) {
  */
 export function retryAfter(statusCode, header, { now = Date.now() } = {}) {
   const status = Number(statusCode);
-  if (status !== 429 && status !== 503) return null;
+  if (![403, 429, 503].includes(status)) return null;
   const value = String(header ?? '').trim();
   let asked = null;
   if (/^\d+$/.test(value)) asked = Number(value) * 1000;
@@ -792,10 +911,27 @@ export function retryAfter(statusCode, header, { now = Date.now() } = {}) {
   return { ms, capped: asked > ms, said: `${Math.ceil(asked / 1000)}s` };
 }
 
+/**
+ * What a refusal asks of the wait, as both free routes say it: `{ words, wait }` - the words after the status, and the wait as the
+ * adapter's answer carries it - or null when it asks for none.
+ *
+ * A 403 is a rate limit when the server's headers say so, a Retry-After or `x-ratelimit-remaining: 0`, as GitHub documents its own
+ * (docs/decisions/2026-10-02-github-plain-fetch-refusal, E-02). Until 2026-12-25 it was one for the page's words alone.
+ */
+export function asksToWait(statusCode, { header, remaining }) {
+  const status = Number(statusCode);
+  const spent = status === 403 && String(remaining ?? '').trim() === '0';
+  const retry = retryAfter(status, header) ?? (spent ? { ms: MAX_RATE_LIMIT_WAIT_MS, capped: false, said: '' } : null);
+  if (!retry) return null;
+  const when = retry.said ? `the server asks for a retry after ${retry.said}` : spent ? 'x-ratelimit-remaining is 0' : 'the server named no retry time';
+  return { words: status === 503 ? ` - ${when}` : ` - rate limited, ${when}`,
+    wait: { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } };
+}
+
 /** A failed job as the adapter answers it: the error, and the wait the server asked for. */
-function failedJob(job) {
+function failedJob(job, env) {
   return {
-    error: refusal(job),
+    error: refusal(job, env),
     ...(Number.isFinite(job.retryAfterMs) ? { retryAfterMs: job.retryAfterMs } : {}),
     ...(job.retryAfterCapped ? { retryAfterCapped: true } : {}),
   };
@@ -803,22 +939,30 @@ function failedJob(job) {
 
 export function scrape(url, opts = {}) {
   const argv = ['scrape', String(url)];
-  const job = runJob({ kind: 'fetch', url: String(url) }, opts);
-  if (!job.ok) return { ok: false, url, ...failedJob(job), cmd: command(argv), transport: name };
+  // A capture asks for its page uncompressed, so that only the HTTP framing - which refuses a
+  // body cut short by its length or its chunks - stands between the page and what is kept, not
+  // a decoder that reads a compressed stream cut short to its end (ADR-0216); a page sent
+  // compressed anyway is graded partial below. `search` and `map` keep no capture and ask as
+  // fetch does.
+  const job = runJob({ kind: 'fetch', url: String(url), uncompressed: true }, opts);
+  if (!job.ok) return { ok: false, url, ...failedJob(job, opts.env), cmd: command(argv), transport: name };
   const kind = bodyKind(job.contentType);
   // A binary body is refused, not kept (ADR-0105). Read as text it loses every byte UTF-8
-  // cannot hold, so the capture could neither be reopened as the file nor hold a quote.
-  if (kind === 'binary') {
-    const type = String(job.contentType ?? '').split(';')[0].trim();
+  // cannot hold, so the capture could neither be reopened as the file nor hold a quote. A body
+  // holding a NUL byte is binary whatever its label says (`holdsNul`).
+  const type = String(job.contentType ?? '').split(';')[0].trim();
+  if (kind === 'binary' || holdsNul(job.body)) {
     return { ok: false, url, cmd: command(argv), transport: name,
-      error: `the response is ${type}, which is not text - the keyless transport cannot keep a faithful copy of it. `
+      error: `the response is ${kind === 'binary' ? type : `${type ? `labelled ${type}` : 'unlabelled'} and holds NUL bytes`}, which is not text - the keyless transport cannot keep a faithful copy of it. `
         + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' };
   }
   if (kind !== 'html') return verbatim(url, job, argv);
   const html = job.body ?? '';
   const extraction = mainContent(html);
   const markdown = htmlToMarkdown(extraction.html);
-  const grade = withDecodeFallback(gradeCompleteness(markdown, extraction), job);
+  let grade = withDecodeFallback(gradeCompleteness(markdown, extraction), job);
+  const transit = transitReasons(job);
+  if (transit.length) grade = { completeness: 'partial', omitted: [grade.omitted, ...transit].filter(Boolean).join('; ') };
   return {
     ok: true,
     url: job.url ?? url,
@@ -837,7 +981,7 @@ export function search(query, { limit = 8, ...opts } = {}) {
   const argv = ['search', String(query)];
   const endpoint = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
   const job = runJob({ kind: 'fetch', url: endpoint }, opts);
-  if (!job.ok) return { ok: false, query, ...failedJob(job), cmd: command(argv), results: [] };
+  if (!job.ok) return { ok: false, query, ...failedJob(job, opts.env), cmd: command(argv), results: [] };
   // DuckDuckGo answers an automated-looking request with a bot check, not an error: HTTP 200,
   // an anomaly modal, no result links. Parsed as a page, that was "no results" and ok: true,
   // so a refused search looked like a quiet topic (found 2026-09-27). It is a failed search,
@@ -891,7 +1035,7 @@ function unwrapRedirect(href) {
 export function map(url, { limit = 50, ...opts } = {}) {
   const argv = ['map', String(url)];
   const job = runJob({ kind: 'fetch', url: String(url) }, opts);
-  if (!job.ok) return { ok: false, url, error: refusal(job), cmd: command(argv), links: [] };
+  if (!job.ok) return { ok: false, url, error: refusal(job, opts.env), cmd: command(argv), links: [] };
   let origin;
   try { origin = new URL(job.url ?? url); } catch { return { ok: false, url, error: 'unparseable url', cmd: command(argv), links: [] }; }
   const links = new Set();
@@ -928,7 +1072,10 @@ export default { name, scrape, search, map, command, status, runScrape };
 /**
  * Where a page on the web may not send the collector (ADR-0110): loopback, the private ranges,
  * link-local (the cloud metadata endpoint, 169.254.169.254), carrier-grade NAT, unspecified,
- * multicast and reserved space, their IPv6 counterparts, and IPv4 written as IPv6.
+ * multicast and reserved space, their IPv6 counterparts, and IPv4 written as IPv6 - which
+ * `isInternal` judges as the IPv4 it carries (`embeddedIPv4`, ADR-0211). Of IPv6, site-local
+ * fec0::/10 too: deprecated, given to nobody else, and still used by the networks that have it
+ * (RFC 3879, section 4), QEMU's own for a virtual machine among them.
  */
 const INTERNAL = (() => {
   const list = new net.BlockList();
@@ -936,37 +1083,109 @@ const INTERNAL = (() => {
     ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4]]) {
     list.addSubnet(address, prefix, 'ipv4');
   }
-  for (const [address, prefix] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) {
+  for (const [address, prefix] of [['::', 127], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) {
     list.addSubnet(address, prefix, 'ipv6');
   }
   return list;
 })();
 
-export const isInternal = (address) => {
-  // IPv4 written as IPv6 (`::ffff:127.0.0.1`, which the URL parser spells `::ffff:7f00:1`) is
-  // judged as the IPv4 it is. A ::ffff:0:0/96 rule would not do: BlockList applies it to every
-  // IPv4 address, which made 8.8.8.8 internal.
-  const mapped = /^::ffff:(?:(\d+\.\d+\.\d+\.\d+)|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/i.exec(address);
-  if (mapped) {
-    const v4 = mapped[1] ?? [parseInt(mapped[2], 16) >> 8, parseInt(mapped[2], 16) & 255, parseInt(mapped[3], 16) >> 8, parseInt(mapped[3], 16) & 255].join('.');
-    return INTERNAL.check(v4, 'ipv4');
+/**
+ * The eight 16-bit words of an IPv6 address `net.isIP` accepts, however it is spelled: `::`
+ * compressed or not, any case, a dotted IPv4 tail (`::ffff:127.0.0.1`, as `dns.lookup` may
+ * answer), a zone id (`%eth0`, which names an interface, not an address).
+ */
+function ipv6Words(address) {
+  let text = String(address).replace(/%.*$/, '').toLowerCase();
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
   }
+  const words = (part) => (part ? part.split(':').map((word) => parseInt(word, 16)) : []);
+  const [head, tail] = text.split('::');
+  if (tail === undefined) return words(head);
+  const left = words(head);
+  const right = words(tail);
+  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
+}
+
+/**
+ * The IPv4 address an IPv6 address carries, in the forms that carry one, or null (ADR-0211):
+ * IPv4-mapped `::ffff:0:0/96` and IPv4-compatible `::/96` (RFC 4291, 2.5.5), the NAT64
+ * well-known prefix `64:ff9b::/96` (RFC 6052), all in the last 32 bits; the local-use NAT64
+ * prefix `64:ff9b:1::/48` (RFC 8215), read in its /96 form, the last 32 bits too; and 6to4's
+ * `2002::/16` (RFC 3056), bits 16-47. The low 32 bits of any other prefix are not an IPv4
+ * address, and are not read as one.
+ */
+function embeddedIPv4(words) {
+  const zero = (from, to) => words.slice(from, to).every((word) => word === 0);
+  const v4 = (high, low) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
+  if (zero(0, 5) && (words[5] === 0 || words[5] === 0xffff)) return v4(words[6], words[7]);
+  if (words[0] === 0x64 && words[1] === 0xff9b && (zero(2, 6) || words[2] === 1)) return v4(words[6], words[7]);
+  if (words[0] === 0x2002) return v4(words[1], words[2]);
+  return null;
+}
+
+export const isInternal = (address) => {
   const family = net.isIP(address);
-  return family !== 0 && INTERNAL.check(address, family === 6 ? 'ipv6' : 'ipv4');
+  if (family === 0) return false;
+  if (family === 4) return INTERNAL.check(address, 'ipv4');
+  // IPv4 written as IPv6 is judged as the IPv4 it carries, so a public address inside one stays
+  // public: on an IPv6-only network DNS64 answers every IPv4-only site with 64:ff9b::<its IPv4>.
+  // A rule for the prefix would not do: BlockList applied a ::ffff:0:0/96 rule to every IPv4
+  // address, which made 8.8.8.8 internal, and a 64:ff9b::/96 rule would refuse every DNS64
+  // answer. Only `::ffff:` was decoded until 2026-11-08, so 64:ff9b::7f00:1 (NAT64),
+  // 2002:7f00:1::1 (6to4) and ::7f00:1 (IPv4-compatible) were the public web, and a redirect to
+  // [64:ff9b::7f00:1] was attempted (independent audit 2026-11-04, FP-070 (D-6)).
+  const v4 = embeddedIPv4(ipv6Words(address));
+  return (v4 !== null && INTERNAL.check(v4, 'ipv4')) || INTERNAL.check(address, 'ipv6');
 };
 
 /**
+ * The addresses a proxy tool that keeps name resolution to itself makes up, one for each name it is asked: 198.18.0.0/15 and
+ * fc00::/18. A connection to one goes to the tool, which knows the name.
+ */
+const MADE_UP = (() => {
+  const list = new net.BlockList();
+  list.addSubnet('198.18.0.0', 15, 'ipv4');
+  list.addSubnet('fc00::', 18, 'ipv6');
+  return list;
+})();
+
+/**
+ * What the addresses a NAME resolved to are judged by, before a fetch and as it connects alike: `isInternal`, but for the
+ * made-up ones where `allowMadeUpAddresses` lets them through, as it does for a page a search found (ADR-0299). An address
+ * written out is never judged by it.
+ */
+export const internalAnswer = (allowMadeUpAddresses = false) => (allowMadeUpAddresses
+  ? (address) => isInternal(address) && !MADE_UP.check(address, net.isIPv6(address) ? 'ipv6' : 'ipv4') : isInternal);
+
+/** A host as the rules below compare one: no brackets, no root dot, lower case. */
+export const bareHost = (hostname) => String(hostname ?? '').replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+
+/**
+ * Why `hostname` is this machine's network by its spelling alone, or '': the one rule for a page a request names, one a
+ * search found, a redirect, and where a render ended. No name is resolved here.
+ */
+export function internalBySpelling(hostname) {
+  const host = bareHost(hostname);
+  if (host === 'localhost' || host.endsWith('.localhost')) return 'is this machine';
+  return net.isIP(host) && isInternal(host) ? 'is an internal address' : '';
+}
+
+/**
  * Why `hostname` is internal, or null. A name is resolved, and is internal if any address it
- * resolves to is. A name this machine cannot resolve is not judged: through a proxy the proxy
+ * resolves to is (`internalAnswer`). A name this machine cannot resolve is not judged: through a proxy the proxy
  * resolves it, and a name nothing here can reach is not this machine's network.
  */
-export async function internalTarget(hostname) {
-  const host = String(hostname ?? '').replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost')) return `${host} is this machine`;
-  if (net.isIP(host)) return isInternal(host) ? `${host} is an internal address` : null;
+export async function internalTarget(hostname, { allowMadeUpAddresses = false } = {}) {
+  const host = bareHost(hostname);
+  const spelled = internalBySpelling(host);
+  if (spelled || net.isIP(host)) return spelled ? `${host} ${spelled}` : null;
   let addresses;
   try { addresses = await dns.promises.lookup(host, { all: true, verbatim: true }); } catch { return null; }
-  const inside = addresses.find((a) => isInternal(a.address));
+  const internal = internalAnswer(allowMadeUpAddresses);
+  const inside = addresses.find((a) => internal(a.address));
   return inside ? `${host} resolves to ${inside.address}, an internal address` : null;
 }
 
@@ -979,16 +1198,18 @@ export async function internalTarget(hostname) {
  *
  * `allowInternal()` is read at each lookup: an internal URL the operator asked for is theirs.
  * `exempt` names the proxy hosts: behind a proxy the connection goes to the proxy, which may well
- * sit on an internal network, and the proxy resolves the target.
+ * sit on an internal network, and the proxy resolves the target. `allowMadeUpAddresses` is the early judgment's own
+ * (`internalAnswer`), so that a second answer is held to what the first was.
  */
-export function guardedLookup(lookup, { allowInternal = () => false, exempt = [] } = {}) {
+export function guardedLookup(lookup, { allowInternal = () => false, exempt = [], allowMadeUpAddresses = false } = {}) {
+  const internal = internalAnswer(allowMadeUpAddresses);
   const skip = new Set(exempt.map((h) => String(h).toLowerCase()));
   return function lookupGuarded(hostname, options, callback) {
     const cb = typeof options === 'function' ? options : callback;
     const opts = typeof options === 'function' ? {} : options;
     lookup(hostname, opts, (err, address, family) => {
       if (err || allowInternal() || skip.has(String(hostname).toLowerCase())) return cb(err, address, family);
-      const found = (Array.isArray(address) ? address : [{ address }]).find((a) => isInternal(a.address));
+      const found = (Array.isArray(address) ? address : [{ address }]).find((a) => internal(a.address));
       if (!found) return cb(null, address, family);
       return cb(Object.assign(new Error(`${hostname} resolved to ${found.address}, an internal address, when it was fetched - `
         + 'a page on the web may not send the collector into this machine\'s network'), { code: 'EINTERNAL', hostname }));
@@ -1023,7 +1244,17 @@ async function child() {
     process.stdout.write(JSON.stringify({ ok: false, error: `unknown job kind "${job.kind}"` }));
     return;
   }
+  const budget = job.timeout ?? FETCH_BUDGET_MS;
+  let signal = null;
   try {
+    // The URL asked for is held to the rule its redirects are: http and https, nothing else
+    // (ADR-0211). Only a redirect's scheme was judged, so a `data:` job came back `ok: true`,
+    // HTTP 200, with the body the job itself carried - a capture nobody fetched, stamped
+    // http-keyless - and `file:` was refused only because undici does not implement it
+    // (independent audit 2026-11-04, FP-045 (D-5)). Every shipped caller filters ^https?://
+    // first; this is the one process that fetches, and it reads its job off a pipe.
+    const first = new URL(job.url);
+    if (!/^https?:$/.test(first.protocol)) throw new Error(`a ${first.protocol} URL is not fetched - the keyless transport fetches only http and https pages`);
     // Redirects are followed here, one hop at a time, so each hop's destination can be judged
     // (ADR-0110): a page on the web redirecting to 127.0.0.1 or 169.254.169.254 was captured,
     // with whatever that internal page held (found 2026-09-30, break-test). An internal URL
@@ -1035,9 +1266,10 @@ async function child() {
     // literal address the caller spelled out is the caller's, as it is at the guard. The name
     // is judged again at connection time, where its addresses are the ones used (ADR-0114);
     // this earlier judgment names the refusal plainly and opens no connection.
+    const { allowMadeUpAddresses } = job;
     if (job.allowInternalRedirects === false) {
       const asked = new URL(job.url);
-      const why = net.isIP(asked.hostname.replace(/^\[|\]$/g, '')) ? null : await internalTarget(asked.hostname);
+      const why = net.isIP(asked.hostname.replace(/^\[|\]$/g, '')) ? null : await internalTarget(asked.hostname, { allowMadeUpAddresses });
       if (why) {
         process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: `refused to fetch ${asked.host} - ${why}. `
           + 'This fetch was asked to stay out of this machine\'s network; if you meant that address, fetch it as your own '
@@ -1047,11 +1279,19 @@ async function child() {
     }
     // Every connection fetch makes is judged where it is made: a second resolution of a name
     // cannot answer differently from the one judged (ADR-0114).
-    dns.lookup = guardedLookup(dns.lookup, { allowInternal: () => allowInternal, exempt: proxyHosts(process.env) });
+    dns.lookup = guardedLookup(dns.lookup, { allowInternal: () => allowInternal, exempt: proxyHosts(process.env), allowMadeUpAddresses });
+    signal = AbortSignal.timeout(budget);
     const init = {
       redirect: 'manual',
-      headers: { 'user-agent': USER_AGENT, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8' },
-      signal: AbortSignal.timeout(job.timeout ?? 45_000),
+      headers: {
+        'user-agent': USER_AGENT,
+        accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8',
+        // Fetch asks for gzip and deflate (and br over https) unless told otherwise, and reads
+        // a compressed stream cut short to its end without an error (ADR-0216): the scrape
+        // asks for the page as it is.
+        ...(job.uncompressed === true ? { 'accept-encoding': 'identity' } : {}),
+      },
+      signal,
     };
     let url = job.url;
     let response = await fetch(url, init);
@@ -1060,7 +1300,7 @@ async function child() {
       const next = new URL(response.headers.get('location'), url);
       await response.body?.cancel();
       if (!/^https?:$/.test(next.protocol)) throw new Error(`a redirect to a ${next.protocol} URL is not followed`);
-      const why = allowInternal ? null : await internalTarget(next.hostname);
+      const why = allowInternal ? null : await internalTarget(next.hostname, { allowMadeUpAddresses });
       if (why) {
         process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: `refused to follow a redirect from ${new URL(url).host} to ${next.host} - ${why}. `
           + 'A page on the web may not send the collector into this machine\'s network. If you meant that address, fetch it directly, '
@@ -1072,24 +1312,35 @@ async function child() {
     }
     // Read in the charset the server declared, and a charset the decoder did not know is
     // named on the answer, so the parent can grade the capture by it (G7, 2026-10-03).
-    const { text: body, fallback: decodeFallback } = await boundedBody(response, 'the page');
-    // A 429, or a 503 with Retry-After, carries the server's wait to the parent's loop (#313).
-    const retry = response.ok ? null : retryAfter(response.status, response.headers.get('retry-after'));
-    const asks = !retry ? ''
-      : response.status === 429 ? ` - rate limited, ${retry.said ? `the server asks for a retry after ${retry.said}` : 'the server named no retry time'}`
-        : ` - the server asks for a retry after ${retry.said}`;
+    const { text: body, fallback: decodeFallback, bytes: bodyBytes } = await boundedBody(response, 'the page');
+    // How the body's end was known (ADR-0246, amended 2026-11-14): a declared length or a chunked coding, or neither -
+    // a connection's close, which a cut reads as too; a 204 or a 304 has no body to end. And how many bytes arrived,
+    // which a 206's range is held to.
+    const framed = response.status === 204 || response.status === 304 || response.headers.get('content-length') !== null
+      || /\bchunked\b/i.test(response.headers.get('transfer-encoding') ?? '');
+    // A refusal that asks to wait carries the server's wait to the parent's loop (#313).
+    const asks = response.ok ? null : asksToWait(response.status, { header: response.headers.get('retry-after'), remaining: response.headers.get('x-ratelimit-remaining') });
     process.stdout.write(JSON.stringify({
       ok: response.ok,
       url,
       statusCode: response.status,
       contentType: response.headers.get('content-type') ?? '',
+      // Fetch has decoded what it knows how to; the header still says what the server sent.
+      contentEncoding: response.headers.get('content-encoding') ?? '',
+      // Which part of the page a 206 holds (ADR-0246): `ok` is true for it, as for any 2xx.
+      contentRange: response.headers.get('content-range') ?? '',
       body,
+      bodyBytes,
+      framed,
       decodeFallback,
-      error: response.ok ? '' : `HTTP ${response.status}${asks}`,
-      ...(retry ? { retryAfterMs: retry.ms, ...(retry.capped ? { retryAfterCapped: true } : {}) } : {}),
+      error: response.ok ? '' : `HTTP ${response.status}${asks?.words ?? ''}`,
+      ...asks?.wait,
     }));
   } catch (err) {
-    process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: fetchFailure(err) }));
+    // The budget running out, before an answer or while its body was still arriving, is said
+    // with the budget, as the parent says its own (independent audit 2026-11-04, FP-053 (E-10)):
+    // fetch threw the timeout signal's own words, "The operation was aborted due to timeout".
+    process.stdout.write(JSON.stringify({ ok: false, url: job.url, error: fetchFailureWithin(err, { signal, budget }) }));
   }
 }
 

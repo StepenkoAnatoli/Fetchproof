@@ -27,7 +27,7 @@ reproduction. Use disposable fixtures and remove credentials from the report.
 
 ## Set up a checkout
 
-Use Node **22.22.1+ or 24+**, Git, and Python **3.11+** for the cross-language
+Use Node **22.22.1+ or 24.13.1+**, Git, and Python **3.11+** for the cross-language
 conformance tests. See [requirements](README.md#requirements) and
 [supported platforms](README.md#supported-platforms) for the maintained scope.
 The kit uses plain Node with no package install step.
@@ -68,7 +68,7 @@ git diff --check
 The offline suite needs no vendor key or paid collection. Tests that exercise a
 local browser need Chromium or Chrome; the suite reports unavailable capabilities
 as `UNSUP`, with their reason. Include unsupported results when reporting a run.
-The full suite can take around 25–30 minutes on a Windows PC. The normal commit
+The full suite can take 45 to 115 minutes on a Windows PC. The normal commit
 gate runs it when a commit touches `fetchproof/`; let that gate finish.
 
 A red suite stops work. Record the failing test and working directory, then fix
@@ -122,11 +122,13 @@ required results.
 [action-pins](https://github.com/StepenkoAnatoli/Fetchproof/actions/workflows/action-pins.yml)
 checks pinned third-party actions weekly and on relevant workflow changes.
 The collector and live-collection workflows have separate purposes and may spend
-credits; they are documented in the [collector guide](README.md#run-the-collector-on-github).
+credits; they are documented in the [collector guide](README.md#run-the-collector-on-github)
+and the [kit reference](fetchproof/README.md#collecting-from-github-actions).
 
 ## License and evidence
 
 Repository code, tests and documentation use the
-[PolyForm Shield License 1.0.0](LICENSE). Cached third-party pages have separate
-rights and attribution described in [NOTICE](NOTICE). Preserve the required
-notices and the evidence provenance when contributing.
+[PolyForm Shield License 1.0.0](LICENSE). Cached third-party pages, and the ten
+skills received from elsewhere, have separate rights and attribution described in
+[NOTICE](NOTICE). Preserve the required notices and the evidence provenance when
+contributing.

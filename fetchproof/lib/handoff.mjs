@@ -15,12 +15,21 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays } from './core.mjs';
-import { readCorpus, captureOf, traceOf } from './corpus.mjs';
+import { spawnSync } from './programs.mjs';
+import { PATHS, HEADERS, resolve, exists, readText, kitCommand, ageInDays, askingGit } from './core.mjs';
+import { readCorpus, captureOf, traceOf, misspelledCitation, misspellingFix, spellingKey, rawPath, TWO_SPELLINGS } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { briefState, judgedSection, JUDGED_SECTIONS } from './brief.mjs';
-import { freshnessDay, supersededRows } from './checks.mjs';
+import { freshnessDay, supersededRows, hiddenTable } from './checks.mjs';
+import { printable, printableLine } from './render.mjs';
+import { PRIOR_PATH } from './prior.mjs';
+
+// The remedies are texts whose line feeds are the kit's, printed through `printableLines`, which keeps each line feed
+// as a line end: a value one quotes that the kit did not write - a capture's name, a ledger entry's seq, a Raw cell,
+// git's words - is quoted as one line of `printableLine` where it is embedded, its own line feed escaped with the rest,
+// so it cannot begin a line of its own, indented like the commands below it (the phase-2 review of the CLI output,
+// 2026-11-10, F1; ADR-0218, amended). The report's values stay as they are: `misspelled`, `altered`, `lineEndings` and
+// the findings carry them, and `--json` prints them so.
 
 /**
  * How the corpus goes into git, as the kit prints it: everything under research/ the ignore
@@ -40,12 +49,44 @@ export const HANDOFF_REMEDY = [
   'Something did not travel. The remedy lives on the COLLECTOR machine:',
   '',
   ...CORPUS_ADD.map((line) => `    ${line}`),
-  '    git commit && git push',
+  '    git commit',
+  '    git push',
   '',
   'then pull or re-clone here. research/raw/.fetches.jsonl is the hash-chained ledger,',
   'and it is evidence, not a byproduct - zip tools, sync tools, and some git filters',
   'drop dotfiles.',
 ].join('\n');
+
+/**
+ * The evidence table travelled, and a block left open above its header, or a header GitHub makes no table of, hides
+ * it from GitHub and from every check (`handoff-evidence-unparsed` with `kind: 'hidden'`). The push remedy was printed
+ * for it, which sends the same file again; the fix is the one the finding names, made where the corpus is kept, as
+ * for a capture named in two spellings (`misspelledRemedy`).
+ */
+export const HIDDEN_EVIDENCE_REMEDY = [
+  `${PATHS.evidence} travelled with its table, and what handoff-evidence-unparsed names keeps GitHub and every`,
+  'check from reading it, so the same file pushed again, or collected again, is hidden again. Make that fix where the',
+  'corpus is kept (the collector machine), commit and push it, then pull here.',
+].join('\n');
+
+/**
+ * The evidence table travelled with no row in it, beside captures the ledger records (`handoff-evidence-empty`): a merge that took the
+ * scaffold's table, or a tool that cut the rows. The same file pushed again is as empty, and no page is lost.
+ */
+export function emptyEvidenceRemedy() {
+  return [
+    `The captures travelled, and the rows of ${PATHS.evidence} that cite them are gone. Pushing sends the same`,
+    'table. Where the corpus is kept (the collector machine), this lists the commits that changed it:',
+    '',
+    `    git log --oneline -- ${PATHS.evidence}`,
+    '',
+    'Restore the table from the last one that held the rows, commit and push it, then pull here. Only if none',
+    'did, run the plan again there: a page of it whose capture is fresh is not fetched again, and gets a row',
+    'from that capture, under a new ID and with a Finding to rewrite:',
+    '',
+    `    ${kitCommand('research.mjs', '--plan research/plan.json')}`,
+  ].join('\n');
+}
 
 /**
  * The ledger is here, but captures on disk have no entry in it - it is empty, or short:
@@ -86,13 +127,22 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
   const more = files.length > named.length ? `, +${files.length - named.length} more` : '';
   // Classified over EVERY affected file, never over the five the text names: an unsafe sixth
   // file got no note and "handle the remaining files the same way" (third review, 2026-10-04).
-  const { safe, shown, rest, unsafe } = classify(files);
+  const { shown, rest, unsafe, outside, prior } = classify(files);
+  // The head says a capture changed where only captures did, and a file the ledger records where the registered prior or
+  // a file the kit did not write is among them: it said "a capture" above a note that said "it is no capture" (the
+  // phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 4).
   const head = [
-    'Everything travelled, and a capture was changed AFTER its fetch: its bytes no longer',
-    'match the hash the ledger recorded, and not by line endings. An edited capture is not',
-    'evidence, and the ledger is never edited to agree with one.',
+    ...(prior || outside.length ? [
+      'Everything travelled, and a file the ledger records was changed AFTER it was recorded:',
+      'its bytes no longer match the hash the ledger holds, and not by line endings. An edited',
+      'file is not evidence of what was recorded, and the ledger is never edited to agree with one.',
+    ] : [
+      'Everything travelled, and a capture was changed AFTER its fetch: its bytes no longer',
+      'match the hash the ledger recorded, and not by line endings. An edited capture is not',
+      'evidence, and the ledger is never edited to agree with one.',
+    ]),
     '',
-    `Affected: ${named.join(', ')}${more}`,
+    `Affected: ${named.map(printableLine).join(', ')}${more}`,
     '',
   ];
 
@@ -100,7 +150,7 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
     return [
       ...head,
       ...(refused ? [
-        `BUT git refused to read this folder's repository: ${refused}`,
+        `BUT git refused to read this folder's repository: ${printableLine(refused)}`,
         'No command below would run until that is fixed - git\'s own message says how - so none is',
         'printed; fix it, then run handoff again.',
       ] : [
@@ -120,7 +170,9 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
   // capture (`.r2.md`) beside this one, or refuses to overwrite a differing source sibling,
   // and verifyLedger still checks the entry that names this file.
   // The paragraphs that print one command per file are left out when no name is printable:
-  // a heading over an empty block reads as a command that went missing.
+  // a heading over an empty block reads as a command that went missing. And the restore from
+  // a commit is a file's the kit wrote alone: a ledger entry naming any other file named a project
+  // file, whose work a checkout discards (`writtenByKit`, ADR-0273).
   return [
     ...head,
     ...(shown.length ? [
@@ -136,17 +188,26 @@ export function alteredRemedy(files = [], { isRepo = true, refused = null } = {}
       ...(rest ? ['', `and the remaining ${rest} safe-named files handoff lists above the same way, each by name.`] : []),
     ] : []),
     ...unsafeNote(unsafe, [`git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}`]),
-    '',
-    'If handoff still fails on it, or the status printed nothing, the altered bytes were',
-    'committed. Find the last commit that held the fetched bytes - the one before the change:',
-    '',
-    ...(shown.length ? shown.map((file) => `    git log --oneline -- ${file}`) : ['    git log --oneline -- research/raw/']),
-    '',
-    'and restore the file from it with `git checkout <that commit> -- <file>`, here or on the',
-    'collector, where the ledger was written. If no commit holds them, the capture is unproven',
-    'and stays so: the ledger is never edited to agree with it, and re-collecting does not',
-    'clear it - a new fetch writes a new capture beside this one, and the ledger still names',
-    'this one. Pushing from the collector sends the same bytes.',
+    ...outsideNote(outside, 'altered'),
+    ...(shown.length || unsafe.length ? [
+      '',
+      'If handoff still fails on it, or the status printed nothing, the altered bytes were',
+      'committed. Find the last commit that held the recorded bytes - the one before the change:',
+      '',
+      ...(shown.length ? shown.map((file) => `    git log --oneline -- ${file}`) : ['    git log --oneline -- research/raw/']),
+      '',
+      // Literal, and from the names file for a name no command can name, as the note for a file of the project has it
+      // (`outsideNote`): typed into `git checkout <that commit> -- <file>`, such a name's `[1]` matched a neighbour, which
+      // was restored from that commit too (the phase-2 review of the CLI output and escaping, round 5, finding 1).
+      'and restore the file from it with `git --literal-pathspecs checkout <that commit> -- <file>`, here or on the',
+      ...(unsafe.length ? [
+        `collector, where the ledger was written - a name listed above as one no command can name from ${NAMES_FILE}, with`,
+        `--pathspec-from-file=${NAMES_FILE} in place of -- <file>. If no commit holds them, the file is unproven`,
+      ] : ['collector, where the ledger was written. If no commit holds them, the file is unproven']),
+      'and stays so: the ledger is never edited to agree with it, and re-collecting does not',
+      'clear it - a new fetch writes a new capture beside this one, and the ledger still names',
+      'this one. Pushing from the collector sends the same bytes.',
+    ] : []),
   ].join('\n');
 }
 
@@ -169,13 +230,122 @@ export function safePathspec(file) {
 }
 
 /**
- * The affected files split for printing: `safe` (printable as commands), `shown` (the first
- * five of them, one command each), `rest` (how many safe ones are left for "the same way"),
- * `unsafe` (every file that is only named). All of `files`, never the five the text names.
+ * Whether a name a ledger entry records is a capture's own - `research/raw/` and one name that does not begin with a
+ * dot, as the collector writes a capture and its source (`captureName`, `sourcePathFor`) and the corpus reads one
+ * (`readCaptures`), joined as the joins read it (`rawPath`) - so that a command restoring it touches a capture alone.
+ * `verifyLedger` reads any regular file inside the project (ADR-0109), and a ledger naming `src/app.js` had the builder
+ * who edited it told to `git checkout HEAD -- src/app.js`, which discarded the edit (the phase-2 review of the CLI output
+ * and escaping, round 3, 2026-11-14, finding 2; ADR-0273). Any other name is no capture: the ledger, the machine-local
+ * logs and the lock are dot files, the registered prior is research/PRIOR.md, which `writtenByKit` takes with the
+ * captures, and any other file outside the folder is the project's.
+ */
+export function capturePath(file) {
+  const rel = rawPath(file);
+  const name = rel.startsWith(`${PATHS.raw}/`) ? rel.slice(PATHS.raw.length + 1) : '';
+  return name !== '' && !name.includes('/') && !name.startsWith('.');
+}
+
+/**
+ * Whether a name a ledger entry records is a file the kit wrote and hashed itself, which a command may restore from the
+ * commit: a capture or its source (`capturePath`), or the registered prior, research/PRIOR.md, which prior.mjs writes and
+ * chains into the ledger (`PRIOR_PATH`), joined as the joins read it (`rawPath`). The prior was named as a file of the
+ * project's, with no command and a step to the collector machine, where nothing restores a local edit, and the commit
+ * gate's fix said to leave it (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, finding 2).
+ */
+export function writtenByKit(file) {
+  return capturePath(file) || rawPath(file) === PRIOR_PATH;
+}
+
+/**
+ * The affected files split for printing: `safe` (the files the kit wrote, `writtenByKit`, printable as commands - the
+ * registered prior first, so the five named hold it, as the folder-wide step for the rest reaches research/raw/ alone),
+ * `shown` (the first five of them, one command each), `rest` (how many safe ones are left for "the same way"), `unsafe`
+ * (every such file that is only named), `outside` (every name that is no file the kit wrote, which no command restores),
+ * and whether the registered prior (`prior`) and a capture (`captures`) are among them. All of `files`, never the five
+ * the text names.
  */
 function classify(files) {
-  const safe = files.filter(safePathspec);
-  return { safe, shown: safe.slice(0, 5), rest: Math.max(0, safe.length - 5), unsafe: files.filter((file) => !safePathspec(file)) };
+  const isPrior = (file) => rawPath(file) === PRIOR_PATH;
+  const kits = [...files.filter(isPrior), ...files.filter(capturePath)];
+  const safe = kits.filter(safePathspec);
+  return { safe, shown: safe.slice(0, 5), rest: Math.max(0, safe.length - 5), unsafe: kits.filter((file) => !safePathspec(file)),
+    outside: files.filter((file) => !writtenByKit(file)), prior: files.some(isPrior), captures: files.some(capturePath) };
+}
+
+/**
+ * The note for the names a ledger entry records that are no file the kit wrote (`writtenByKit`): named, with no command
+ * that names them, and with what clears each - for an edit, which a checkout of a project's file would discard, the
+ * recorded bytes from a commit once that work is kept elsewhere; for line endings, which leave the text as the ledger
+ * recorded it, a pin and a checkout of the file again. It sent such a file to the collector machine, where nothing
+ * restores a local edit or this checkout's line endings, and in the line-ending remedy beside "Going to the collector
+ * fixes nothing here" (the phase-2 review of the CLI output and escaping, round 4, 2026-11-15, findings 2 and 4). `key`
+ * is the report's list that holds them (`altered`, `lineEndings`).
+ *
+ * The steps take each name as git reads a path, never as a pattern: `--literal-pathspecs`, and a name `safePathspec`
+ * refuses given to git from the names file, as `unsafeNote` gives one, since no spelling of it is read as written by every
+ * shell (a bare `[1]` is a glob to Git Bash itself); each name's .gitattributes line is `pinLine`'s. The steps named
+ * `src/a[1].js` as a pattern, which matched `src/a1.js` beside it, so `git rm --cached` and the checkout after it
+ * discarded the uncommitted work there in Git Bash, cmd.exe and PowerShell 5.1, bare or quoted, and handoff said OK; and
+ * the .gitattributes line they asked for pinned src/a1.js, not the file, while `src/my file.js text eol=lf` is the
+ * pattern `src/my` (the phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 1; ADR-0273, amended
+ * 2026-11-27).
+ */
+function outsideNote(files, key) {
+  if (!files.length) return [];
+  const one = files.length === 1;
+  const [it, its] = one ? ['it', 'its'] : ['them', 'their'];
+  const unsafe = files.filter((file) => !safePathspec(file));
+  const fromFile = !unsafe.length ? [] : [
+    `${unsafe.map(printableLine).join(', ')}: ${unsafe.length === 1 ? 'its name holds' : 'their names hold'} what a shell or git reads as something else.`,
+    `${key === 'lineEndings' ? 'So put' : 'In the checkout, put'} ${unsafe.length === 1 ? 'it' : 'each'} on a line of its own, exactly as listed, in a file named ${NAMES_FILE}`,
+    `at the project root, write --pathspec-from-file=${NAMES_FILE} in place of -- <file>, and delete the file after.`,
+    ...(key === 'lineEndings' ? [] : ['The names file is for the checkout: git log reads none, and only lists.']),
+  ];
+  return [
+    '',
+    `Not restored, and no command is printed for ${it}: ${files.map(printableLine).join(', ')} - a ledger`,
+    `entry names ${one ? 'it, and it is' : 'them, and they are'} no file the kit wrote (the collector writes each capture as one file`,
+    `directly in ${PATHS.raw}/, its name not beginning with a dot, and the registered prior is ${PRIOR_PATH})${key === 'lineEndings' ? '.' : ','}`,
+    ...(key === 'lineEndings' ? [
+      `${one ? 'Its' : 'Their'} text is the one the ledger recorded, and this checkout changed only ${its} line endings, so`,
+      `the collector holds nothing that fixes ${it}: the .gitattributes ${one ? 'line that pins it' : 'lines that pin them'} to LF`,
+      `(${files.map((file) => printableLine(pinLine(file))).join('; ')}), then git --literal-pathspecs rm --cached --quiet -- <file>`,
+      'and git --literal-pathspecs checkout HEAD -- <file> give back the recorded bytes.',
+    ] : [
+      'so a checkout would discard uncommitted work there. The ledger is evidence and is not edited:',
+      'once that work is kept elsewhere, the recorded bytes come back from the last commit that holds',
+      'them - git --literal-pathspecs log --oneline -- <file> lists the commits, and',
+      'then git --literal-pathspecs checkout <that commit> -- <file> restores the file from one.',
+    ]),
+    ...fromFile,
+    `handoff --json lists ${it} in ${key}.`,
+  ];
+}
+
+/**
+ * The .gitattributes line that pins `file`, a path of the project, to LF, and no other file. A pattern is read as
+ * .gitignore reads one, so `[ ] * ? \` are escaped for git's wildmatch, and a name holding no `/` gets one before it,
+ * which anchors it at the project root - alone, the pattern names that file in every folder. A pattern beginning `!` or
+ * `#` gets a backslash before it, which git reads as that character. And git ends a pattern at white space unless the
+ * pattern begins with a double quote, which it reads in C's style: a pattern holding white space, a quote or any
+ * character outside printable ASCII is quoted so, `\` and `"` escaped with a backslash, any other byte outside printable
+ * ASCII in octal - text every shell and editor shows as it is.
+ */
+export function pinLine(file) {
+  const B = String.fromCharCode(92);
+  let pattern = String(file).replace(/[\\[\]*?]/g, (c) => `${B}${c}`);
+  if (!pattern.includes('/')) pattern = `/${pattern}`;
+  else if (/^[!#]/.test(pattern)) pattern = `${B}${pattern}`;
+  if (/[^!-~]|"/.test(pattern)) {
+    let quoted = '';
+    for (const byte of Buffer.from(pattern, 'utf8')) {
+      if (byte === 0x22 || byte === 0x5c) quoted += `${B}${String.fromCharCode(byte)}`;
+      else if (byte >= 0x20 && byte <= 0x7e) quoted += String.fromCharCode(byte);
+      else quoted += `${B}${byte.toString(8).padStart(3, '0')}`;
+    }
+    pattern = `"${quoted}"`;
+  }
+  return `${pattern} text eol=lf`;
 }
 
 /** The file an operator lists unsafe names in, for `--pathspec-from-file` (NAMES_FILE). */
@@ -193,7 +363,7 @@ export const NAMES_FILE = 'handoff-names.txt';
 function unsafeNote(files, commands) {
   return files.length ? [
     '',
-    `Not printed as a command, because a shell or git would read part of the name: ${files.join(', ')}.`,
+    `Not printed as a command, because a shell or git would read part of the name: ${files.map(printableLine).join(', ')}.`,
     'No quoting is safe for these in every shell (cmd expands %NAME% even inside quotes,',
     'PowerShell expands $name), so let git read the names from a file instead: put each one',
     `on a line of its own, exactly as listed, in a file named ${NAMES_FILE} at the project`,
@@ -209,6 +379,9 @@ function unsafeNote(files, commands) {
 /** The .gitattributes lines that pin the corpus to LF (ADR-0020). */
 export const PIN_LINES = Object.freeze(['research/raw/* text eol=lf', '*.jsonl text eol=lf']);
 
+/** And the line that pins the registered prior, research/PRIOR.md, as the scaffold's .gitattributes does. */
+export const PRIOR_PIN = 'research/*.md text eol=lf';
+
 /**
  * The remedy is scoped to the files that are actually affected, and it never reaches for
  * a recursive delete.
@@ -222,12 +395,18 @@ export const PIN_LINES = Object.freeze(['research/raw/* text eol=lf', '*.jsonl t
  * will not rewrite a working file it believes is unchanged - so the capture handoff reads
  * stayed CRLF. Each affected file is dropped from the index only (`git rm --cached`: the
  * file stays on disk) and checked out from HEAD through the pin, which writes LF bytes.
- * The pin is printed only when `.gitattributes` does not already carry it.
+ * The pin is printed only when `.gitattributes` does not already carry it: `pinned` for the captures' line, `priorPinned`
+ * for the registered prior's (`PRIOR_PIN`), each printed only where such a file is affected.
+ *
+ * With no file the kit wrote affected (`writtenByKit`), nothing here is the kit's to rewrite: the head and the note for
+ * those files alone. It printed the pin, "fix it here", a closing paragraph about a checkout it did not print and
+ * "Going to the collector fixes nothing here" around a note that sent the entry to the collector (the phase-2 review of
+ * the CLI output and escaping, round 4, 2026-11-15, finding 4).
  */
-export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, refused = null } = {}) {
+export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, priorPinned = false, refused = null } = {}) {
   const named = files.slice(0, 5);
   const more = files.length > named.length ? `, +${files.length - named.length} more` : '';
-  const { shown, rest, unsafe } = classify(files);
+  const { safe, shown, unsafe, outside, prior, captures } = classify(files);
 
   if (!isRepo) {
     return [
@@ -235,10 +414,10 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
       'the default on Windows, smudges every text file leaving the object store, and the',
       'body hashes were taken over LF bytes.',
       '',
-      `Affected: ${named.join(', ')}${more}`,
+      `Affected: ${named.map(printableLine).join(', ')}${more}`,
       '',
       ...(refused ? [
-        `BUT git refused to read this folder's repository: ${refused}`,
+        `BUT git refused to read this folder's repository: ${printableLine(refused)}`,
         'No command below would run until that is fixed - git\'s own message says how - so none is',
         'printed; fix it, then run handoff again. Do not delete anything first.',
       ] : [
@@ -249,12 +428,21 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
     ].join('\n');
   }
 
-  return [
+  const head = [
     'Everything travelled, and THIS machine rewrote it on checkout. core.autocrlf=true -',
     'the default on Windows - smudges every text file leaving the object store, and the',
+  ];
+  if (!safe.length && !unsafe.length) {
+    return [...head, 'body hashes were taken over LF bytes.', '', `Affected: ${named.map(printableLine).join(', ')}${more}`,
+      ...outsideNote(outside, 'lineEndings')].join('\n');
+  }
+  const pins = [...(captures && !pinned ? PIN_LINES : []), ...(prior && !priorPinned ? [PRIOR_PIN] : [])];
+  const whole = safe.length + unsafe.length > 5;
+  return [
+    ...head,
     'body hashes were taken over LF bytes. The corpus is whole; fix it here.',
     '',
-    `Affected: ${named.join(', ')}${more}`,
+    `Affected: ${named.map(printableLine).join(', ')}${more}`,
     '',
     // Every indented line is a plain git command: it runs as written in cmd, PowerShell and
     // a POSIX shell alike. `printf` exists in none of the first two, and a trailing `# ...`
@@ -265,11 +453,11 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
     '',
     '    git status --porcelain research/',
     '',
-    ...(pinned ? ['.gitattributes already pins the line endings.'] : [
-      'Then pin the line endings: add these two lines to .gitattributes (create the file',
+    ...(!pins.length ? ['.gitattributes already pins the line endings.'] : [
+      `Then pin the line endings: add ${pins.length === 1 ? 'this line' : `these ${pins.length === 2 ? 'two' : 'three'} lines`} to .gitattributes (create the file`,
       'if it is not there), in any editor:',
       '',
-      ...PIN_LINES.map((line) => `      ${line}`),
+      ...pins.map((line) => `      ${line}`),
       '',
       'and stage it:',
       '',
@@ -289,17 +477,22 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
       `git --literal-pathspecs rm --cached --quiet --pathspec-from-file=${NAMES_FILE}`,
       `git --literal-pathspecs checkout HEAD --pathspec-from-file=${NAMES_FILE}`,
     ]),
-    ...(files.length > named.length ? [
+    ...outsideNote(outside, 'lineEndings'),
+    // The rest of the captures past the five named - a safe-named prior is among the five (`classify`), an unsafe-named
+    // one in the names file; a name that is no file the kit wrote (`writtenByKit`) is not counted. The step checks out
+    // every file git tracks in research/raw/.
+    ...(whole ? [
       '',
-      'and the rest of the captures the same way:',
+      'and the rest of the captures the same way - this checks out every file git tracks in',
+      'research/raw/:',
       '',
       '    git rm -r --cached --quiet -- research/raw/',
       '    git checkout HEAD -- research/raw/',
     ] : []),
     '',
-    'No file is deleted and nothing outside the affected captures is checked out. The',
-    'checkout rewrites each capture from the committed copy as LF - git would not rewrite',
-    'a file it believes unchanged, which is why the index entry goes first.',
+    'No file is deleted, and nothing but what the commands above name is checked out. The',
+    'checkout rewrites each file the kit wrote from the committed copy as LF - git would not',
+    'rewrite a file it believes unchanged, which is why the index entry goes first.',
     '',
     'Going to the collector fixes nothing here, and re-collecting spends paid credits to',
     'reproduce a corpus that is already on disk.',
@@ -310,20 +503,28 @@ export function lineEndingRemedy(files = [], { isRepo = true, pinned = false, re
  * `verifyHandoff(root, { corpus })` -> the report.
  *
  * Findings are named: handoff-ledger-missing, handoff-ledger-empty, handoff-evidence-missing,
- * handoff-evidence-unparsed, handoff-capture-missing, handoff-capture-unledgered, handoff-chain-broken,
- * plus one handoff-remedy.
+ * handoff-evidence-unparsed, handoff-evidence-empty, handoff-capture-missing, handoff-capture-unledgered,
+ * handoff-capture-misspelled, handoff-chain-broken, plus one handoff-remedy.
  *
  * It checks integrity, not currency (ADR-0187): a corpus that arrived whole is OK however old
  * its captures are, because the machine that asks cannot fetch to learn whether a page has
  * changed since. `fetched` says how old the snapshot is instead, and never changes `ok`.
  * `now` is for tests.
+ *
+ * Without a snapshot it reads one without sketches: a sketch serves the gate's corroboration
+ * check alone, and this read sketched every capture of the corpus, the cost ADR-0220 took out of
+ * verifyLedger's own read and left here (its Consequences).
+ *
+ * `packaged` is a corpus in a package, whose state says of one with no row that its collection failed
+ * (`COLLECTION_FAILED`): `handoff-evidence-empty` is not asked of it.
  */
-export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
-  const snapshot = corpus ?? readCorpus(root);
+export function verifyHandoff(root, { corpus = null, now = new Date(), packaged = false } = {}) {
+  const snapshot = corpus ?? readCorpus(root, { sketches: false });
   const chain = snapshot.chain ?? verifyLedger(root, { corpus: snapshot });
   const findings = [];
   const missingCaptures = [];
   const unledgered = [];
+  const misspelled = [];
   const lineEndings = chain.lineEndings ?? [];
   const ledgerUnparsed = chain.problems.filter((p) => p.rule === 'ledger-unparsed');
   const parseConsequences = new Set();
@@ -332,7 +533,10 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     findings.push({
       name: 'handoff-ledger-missing',
       severity: 'fail',
-      detail: `${PATHS.ledger} is not in this checkout - the corpus arrived without its ledger`,
+      // A ledger that leads out of the project is not read (`readLedger`, ADR-0270): it travelled, as a link.
+      detail: snapshot.ledger.outside
+        ? `${PATHS.ledger} ${snapshot.ledger.outside.what} - not read; ${snapshot.ledger.outside.fix}`
+        : `${PATHS.ledger} is not in this checkout - the corpus arrived without its ledger`,
     });
   } else if (!snapshot.ledger.entries.length && !ledgerUnparsed.length) {
     findings.push({
@@ -347,26 +551,71 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   // cited capture on disk" held vacuously: handoff said OK over a corpus whose EVIDENCE.md a
   // sync tool had dropped or a filter rewritten (found 2026-10-02, break-test).
   if (!snapshot.evidenceFile.present) {
+    // One not read because it leads out of the project through a link is in the checkout, as the link: named so, with the
+    // step that ends it (`file-outside`, ADR-0270; the phase-2 review of the locks, round 8, 2026-11-15, F10's class). One
+    // that is not UTF-8 text is there and holds no table the kit can read (ADR-0302).
+    const outside = snapshot.evidenceFile.outside;
     findings.push({
-      name: 'handoff-evidence-missing',
+      name: outside?.encoding ? 'handoff-evidence-unparsed' : 'handoff-evidence-missing',
       severity: 'fail',
-      detail: `${PATHS.evidence} is not in this checkout - the table whose rows name the captures did not travel`,
+      detail: outside
+        ? `${PATHS.evidence} ${outside.what}, so it was not read - the table whose rows name the captures cannot be checked; ${outside.fix}`
+        : `${PATHS.evidence} is not in this checkout - the table whose rows name the captures did not travel`,
     });
   } else if (!snapshot.evidenceFile.found) {
+    // A table the reader names as there and hidden - a block left open above its header, a header GitHub makes no table
+    // of - travelled as it stands, and "rewritten or damaged in transit", with the push remedy, sent the builder to the
+    // collector for the same file: the reader's remedy is named, as the checks name it (`hiddenTable`, ADR-0199, amended).
+    const hidden = hiddenTable(snapshot, PATHS.evidence);
     findings.push({
       name: 'handoff-evidence-unparsed',
       severity: 'fail',
-      detail: `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}) - rewritten or damaged in transit; nothing can be checked against it`,
+      detail: `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}) - `
+        + `${hidden ?? 'rewritten or damaged in transit'}; nothing can be checked against it`,
+      ...(hidden ? { kind: 'hidden' } : {}),
     });
+  } else if (!packaged && !snapshot.evidence.length) {
+    // The table with no row in it checks nothing the same way: a builder's EVIDENCE.md that a merge had resolved to the scaffold's was
+    // "handoff OK - 3 ledger entries, 0 evidence rows, every capture they cite on disk" (Fable's review, 2026-12-24, F-91). A project
+    // with nothing collected has no capture in its ledger, and rows somebody moved to a table of rejected pages still name theirs.
+    const captured = snapshot.ledger.entries.filter((entry) => entry.op === 'scrape' && entry.raw);
+    const text = readText(resolve(root, PATHS.evidence), '');
+    if (captured.length && !captured.some((entry) => text.includes(path.posix.basename(entry.raw)) || (entry.url && text.includes(entry.url)))) {
+      findings.push({
+        name: 'handoff-evidence-empty',
+        severity: 'fail',
+        detail: `${PATHS.evidence} holds its table and no row, and ${PATHS.ledger} records ${captured.length} capture(s) it does not name - the rows are gone, and nothing can be checked against them`,
+      });
+    }
   }
 
+  // A capture the ledger names in another spelling is the chain's `raw-spelling` (ADR-0248).
+  const respelled = chain.problems.filter((p) => p.rule === 'raw-spelling');
+  const respelledKeys = new Set(respelled.map((p) => spellingKey(p.file)));
   for (const row of snapshot.evidence) {
     const capture = captureOf(snapshot, row);
+    // A Raw cell naming its capture in another spelling: the file is on disk where letter case
+    // folds and is not where it does not, and handoff said "on disk but no ledger entry records
+    // it", with the remedy for a lost ledger, on the one and "not on disk", a capture that did not
+    // travel, on the other (independent audit 2026-11-04, FP-049 (E-6)). One finding on both, and
+    // what to rename (ADR-0248).
+    const spelled = capture ? null : misspelledCitation(snapshot, row);
+    if (spelled) {
+      const fix = misspellingFix(spelled);
+      misspelled.push({ row: row.id, cited: spelled.cited, file: spelled.file, named: spelled.named, fix });
+      findings.push({
+        name: 'handoff-capture-misspelled',
+        severity: 'fail',
+        detail: `${row.id} cites ${spelled.cited}, which is the capture ${spelled.file} spelled another way: ${fix}`,
+      });
+      continue;
+    }
     const file = row.raw || capture?.file || '';
     if (file && exists(resolve(root, file))) {
       // On disk, and the ledger holds entries, but none records this capture: preflight
-      // fails it (fetch-entry-exists). An empty ledger is named once, above.
-      if (snapshot.ledger.entries.length && !traceOf(snapshot, row).fetch) {
+      // fails it (fetch-entry-exists). An empty ledger is named once, above, and an entry naming
+      // the capture in another spelling by the chain, below.
+      if (snapshot.ledger.entries.length && !traceOf(snapshot, row).fetch && !respelledKeys.has(spellingKey(file))) {
         unledgered.push({ row: row.id, file });
         findings.push({
           name: 'handoff-capture-unledgered',
@@ -385,6 +634,7 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
   }
 
   const structural = chain.problems.filter((p) => p.rule !== 'ledger-missing');
+  const spellings = new Set();
   for (const problem of structural) {
     const finding = {
       name: 'handoff-chain-broken',
@@ -393,11 +643,20 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
       // paragraph per capture buries the capture names.
       detail: `${problem.rule}${problem.kind ? `/${problem.kind}` : ''}: ${problem.detail}`,
       kind: problem.kind,
+      // The chain check's rule, a constant of its own: the validator lists each rule's problems as a kind of their own
+      // (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F8; ADR-0263, amended again).
+      rule: problem.rule,
     };
     findings.push(finding);
     // Missing sequence links cannot establish travel or loss while entries are unreadable.
     // Restore parsing first; missing captures and altered bodies still have their own cause.
     if (ledgerUnparsed.length && ['ledger-unparsed', 'seq', 'prev', 'entry-hash'].includes(problem.rule)) parseConsequences.add(finding);
+    // A capture on disk only in another spelling than its entry's travelled; it is misnamed.
+    if (problem.rule === 'raw-spelling') {
+      spellings.add(finding);
+      misspelled.push({ seq: problem.seq, file: problem.onDisk, named: rawPath(problem.file),
+        fix: misspellingFix({ cited: rawPath(problem.file), file: problem.onDisk, named: rawPath(problem.file) }) });
+    }
   }
 
   // Present, empty, and captures on disk: lost here, not left behind.
@@ -412,6 +671,10 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     .map((p) => ({ file: p.file, line: p.line }));
   const travelled = findings.filter((f) => (f.name !== 'handoff-chain-broken' || (f.kind !== 'line-endings' && f.kind !== 'modified'))
     && f.name !== 'handoff-capture-unledgered'
+    && f.name !== 'handoff-capture-misspelled'
+    && f.name !== 'handoff-evidence-empty'
+    && !(f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')
+    && !spellings.has(f)
     && !parseConsequences.has(f)
     && !(ledgerLost && f.name === 'handoff-ledger-empty'));
   const report = {
@@ -420,10 +683,13 @@ export function verifyHandoff(root, { corpus = null, now = new Date() } = {}) {
     findings,
     missingCaptures,
     unledgered,
+    // A capture named in two spellings, by a Raw cell or by its ledger entry (ADR-0248).
+    misspelled,
     lineEndings,
     altered,
     // "Something did not travel" is anything that is not a line-ending rewrite, a capture
-    // changed after its fetch, or a ledger that lost entries here.
+    // changed after its fetch, a capture named in two spellings, an evidence table a block hides or without a row, or a ledger that lost
+    // entries here.
     didNotTravel: travelled.length > 0,
     ledgerLost,
     ledgerUnparsed: ledgerUnparsed.map((p) => ({
@@ -495,11 +761,14 @@ export function insideRepository(root, options) {
  * `fatal: detected dubious ownership in repository at ...` is a refusal to READ metadata that
  * is there, and the remedy that then said "no git metadata, copy the corpus from the machine
  * that has the repository" sent the operator to fix the wrong thing (third external review,
- * 2026-10-04). No command is printed either way; the explanation differs.
+ * 2026-10-04). No command is printed either way; the explanation differs. Asked in the C locale, for
+ * its words are read: a German git's "Kein Git-Repository" was taken for such a refusal, and the
+ * operator was sent to repair a repository that is not there (the phase-2 review of the tests and
+ * harness, round 8, 2026-12-24, finding 8).
  */
 export function repositoryState(root, { run = spawnSync } = {}) {
   const dir = path.resolve(root);
-  const answer = run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { encoding: 'utf8', windowsHide: true });
+  const answer = run('git', ['-C', dir, 'rev-parse', '--is-inside-work-tree'], { env: { ...askingGit(), LC_ALL: 'C' }, encoding: 'utf8', windowsHide: true });
   if (answer?.error?.code === 'ENOENT') return { inside: gitEntryAbove(dir), refused: null };
   const inside = answer?.status === 0 && String(answer.stdout ?? '').trim() === 'true';
   if (inside) return { inside, refused: null };
@@ -532,31 +801,85 @@ function gitEntryAbove(dir) {
   }
 }
 
+/**
+ * A capture named in two spellings one fold of the key apart - letter case, Unicode form, a compatibility form or a
+ * default-ignorable code point - by a Raw cell, or by its ledger entry and the file on disk (ADR-0248). Nothing failed to
+ * travel and no entry was lost, so neither of those remedies applies, and each sent the operator to the wrong machine or
+ * to restore a ledger that was whole. The file and every Raw cell take the name the ledger records. One line per change,
+ * naming the rows and entries it settles.
+ *
+ * The filesystems that fold each pair are `TWO_SPELLINGS`'s, the words every finding about two spellings shares: this
+ * paragraph named case, Unicode form and default-ignorable code points alone, and Windows and macOS for a pair one
+ * compatibility form apart, which they keep as two files (the phase-2 review of the remote route, round 4, 2026-11-13,
+ * R4-F11). Each line is `misspellingFix`'s, asked again with `repository` (git's answer, which `handoffRemedy` asks):
+ * outside a repository it names no git command, as the remedies beside it print none there (R4-F12). An entry that
+ * carries no names keeps the words it carries.
+ *
+ * Each line prints through `printable`, a joiner escaped with every other character a terminal draws as
+ * nothing: through `printableLine`, which keeps the joiners as typed, two names one zero-width
+ * non-joiner apart - the case this remedy exists for - printed as "rename X to X" (the phase-2 review of
+ * the CLI output and escaping, round 2, 2026-11-13, finding 7; ADR-0218, amended 2026-11-13). The lines
+ * then say the names are shown escaped, that the escape is not the name, and where `--json` holds them as
+ * they are; `git mv` reads no names from a file, so no names file can carry the rename.
+ */
+export function misspelledRemedy(misspelled = [], { repository = null } = {}) {
+  const byFix = new Map();
+  for (const m of misspelled) {
+    const fix = m.file === undefined || m.named === undefined ? m.fix
+      : misspellingFix({ cited: m.cited ?? m.named, file: m.file, named: m.named }, { repository });
+    byFix.set(fix, [...(byFix.get(fix) ?? []), m.row ?? `seq ${m.seq}`]);
+  }
+  const changes = [...byFix].map(([fix, who]) => `${who.join(', ')}: ${fix}`);
+  const hidden = changes.some((change) => printable(change) !== change);
+  return [
+    'A capture is named in two spellings that differ only in letter case, Unicode form, a compatibility form or a',
+    'default-ignorable code point. Nothing failed to travel and no ledger entry is lost:',
+    `${TWO_SPELLINGS}, so this corpus means one thing on one machine and another on the next.`,
+    'The name the ledger records is the capture\'s - the ledger is evidence and is not rewritten - so',
+    'the file and every Raw cell take it:',
+    ...(hidden ? [
+      '(each character a terminal would not show as itself - a zero-width joiner or non-joiner too - is',
+      'shown as its escape below, so the two spellings read apart; type the name as the ledger spells it,',
+      'not the escape: handoff --json lists both names as they are, in misspelled)',
+    ] : []),
+    '',
+    ...changes.map((change) => `    ${printable(change)}`),
+    '',
+    'Make the change where the corpus is kept (the collector machine), commit and push it, then',
+    'pull here.',
+  ].join('\n');
+}
+
 /** The remedy is picked from the CAUSE, never printed as a constant. */
 export function handoffRemedy(report) {
   const parts = [];
+  // Whether this is inside a repository at all decides which remedies are even runnable.
+  const { inside: isRepo, refused } = repositoryState(report.root ?? '.');
   if (report.didNotTravel) parts.push(HANDOFF_REMEDY);
   if (report.ledgerLost) parts.push(ledgerLostRemedy());
+  if (report.misspelled?.length) parts.push(misspelledRemedy(report.misspelled, { repository: isRepo }));
+  if (report.findings?.some((f) => f.name === 'handoff-evidence-unparsed' && f.kind === 'hidden')) parts.push(HIDDEN_EVIDENCE_REMEDY);
+  if (report.findings?.some((f) => f.name === 'handoff-evidence-empty')) parts.push(emptyEvidenceRemedy());
   for (const problem of report.ledgerUnparsed ?? []) {
     parts.push(problem.tail
       ? `${PATHS.ledger} line ${problem.line}: the last line is torn (an interrupted append): ${kitCommand('doctor.mjs', '--fix-arity')} drops it. Run handoff again after repair.`
       : `${PATHS.ledger} line ${problem.line}: a broken line inside the chain cannot be repaired here: restore research/raw/.fetches.jsonl from git, then run handoff again.`);
   }
-  // Whether this is inside a repository at all decides which remedies are even runnable.
-  const { inside: isRepo, refused } = repositoryState(report.root ?? '.');
   if (report.altered?.length) parts.push(alteredRemedy(report.altered.map((e) => e.file), { isRepo, refused }));
   if (report.lineEndings?.length) {
     const attributes = readText(path.join(report.root ?? '.', '.gitattributes')) ?? '';
     const pinned = /^research\/raw\/\*\s+text\s+eol=lf\s*$/m.test(attributes);
-    parts.push(lineEndingRemedy(report.lineEndings.map((e) => e.file), { isRepo, pinned, refused }));
+    // The registered prior is pinned by the scaffold's research/*.md line, or by a line of its own.
+    const priorPinned = /^research\/(?:\*\.md|PRIOR\.md)\s+text\s+eol=lf\s*$/m.test(attributes);
+    parts.push(lineEndingRemedy(report.lineEndings.map((e) => e.file), { isRepo, pinned, priorPinned, refused }));
   }
   return parts.join('\n\n');
 }
 
-/** `{ state, todo }`: the brief's state and the judged sections still carrying a TODO. */
+/** `{ state, todo, hidden }`: the brief's state, its judged sections with no answer, and of those the ones GitHub does not show, each with the line that hides it. */
 export function briefReview(snapshot) {
   const text = snapshot.brief?.present ? snapshot.brief.text : '';
   const state = briefState(text);
-  const todo = state === 'draft' ? JUDGED_SECTIONS.filter((key) => !judgedSection(text, key).answered) : [];
-  return { state, todo };
+  const open = state === 'draft' ? JUDGED_SECTIONS.map((key) => judgedSection(text, key)).filter((section) => !section.answered) : [];
+  return { state, todo: open.map(({ key }) => key), hidden: Object.fromEntries(open.filter((s) => s.hiddenFrom).map((s) => [s.key, s.hiddenFrom])) };
 }

@@ -1,6 +1,6 @@
 # ADR-0193 — A superseded citation whose quoted words survived the refresh passes
 
-- **Date:** 2026-10-25
+- **Date:** 2026-10-25 (amended 2026-12-24 and 2026-12-26, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/checks.mjs` (`evidence-supersession`: the new pass
   `quote-survived-refresh`, the recheck, and the reason and drift attribution in
@@ -256,3 +256,40 @@ The attribution is unmeasured: no real refresh has yet lost a quote.
 - A real refresh reopens at attribution case 6 with the same transport and different source
   hashes, where the cause cannot be told (plan §13: converter identity in the ledger).
 - The owner's 1.0 decision on the freeze (ADR-0117), or the ADR-0145 comparison reports.
+
+## Amendment, 2026-12-24 - a refresh whose row is gone is named
+
+Decision 8 left one case to hygiene's `uncited-capture` warning: a later scrape that landed on the row's own URL and whose
+capture no row names. A refresh of a changed page writes a capture, a ledger entry and a row, and the check read the rows
+alone. With that one row deleted the old row was current again, and a claim the kit's own ledger shows replaced passed
+(Fable's review, 2026-12-24, F-17).
+
+Now a citation fails as `cites-superseded-row` where the cited page has not moved, its last scrape since the row's own
+capture kept other text, and no evidence row names what it kept. The finding names the capture and its day. The step is to
+put the row back, from git or by hand, and then to read it: `research.mjs` writes no row for a capture it already holds.
+*(Since 2026-12-25 it does, while the capture is fresh and its plan names the page, and the finding names that way too:
+ADR-0240, amended.)*
+
+Not named: a refresh that kept the same text, a capture a Raw cell names in another spelling (`raw-spelling` reports it),
+and a capture of a page no unknown cites, which stays hygiene's warning. No citation of the 45 corpora moves.
+
+The freeze (ADR-0117) is lifted for it by the owner's decision of 2026-12-24: everything the review found is fixed
+(`fetchproof-audit-rest-owner-decisions.md`).
+
+Rejected:
+
+- **Fail every capture that no row names.** A page may be collected and not used.
+- **Recheck the old row's quote in the new capture and pass.** Nobody can see which row stands for the page now.
+
+## Amendment, 2026-12-26 - a refresh that found the same text fails nothing once its row is deleted
+
+The amendment above says that "a refresh that kept the same text" is not named, but the check compared the hashes of the two
+files. A capture holds the day it was fetched, so a refresh on another day never matched: once the row it had added was deleted,
+the citation failed over a page that had not changed (the phase-2 review of the reader, 2026-12-26, finding 7).
+
+The text below the front matter is compared now, as quotes are compared (`sameText`). Such a row may be deleted, and no run
+writes it again (ADR-0240, amended). While it stands, the older row is superseded and its quotes are rechecked, as before.
+
+A refresh that found the text of the row that replaced the cited one is not named either: that row's capture is what the quotes are
+rechecked against. No run writes a row for such a refresh, and the message had named a run as a way to put it back (the last review before the push,
+2026-12-27, finding 9).

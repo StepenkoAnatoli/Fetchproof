@@ -4,12 +4,13 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, requireGit, fixtureCommitArgs, fixtureInitArgs, KIT_ROOT, Unsupported } from './harness.mjs';
 import { evaluate } from '../lib/gate.mjs';
-import { TEMPLATE_DIR } from '../lib/scaffold.mjs';
-import { PATHS, resolve, writeText, today } from '../lib/core.mjs';
-import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
-import { readCorpus } from '../lib/corpus.mjs';
+import { TEMPLATE_DIR, scaffoldProject } from '../lib/scaffold.mjs';
+import { PATHS, HEADERS, resolve, writeText, today } from '../lib/core.mjs';
+import { verifyHandoff, handoffRemedy, HANDOFF_REMEDY, lineEndingRemedy, alteredRemedy, misspelledRemedy, safePathspec, insideRepository, repositoryState, NAMES_FILE, PIN_LINES } from '../lib/handoff.mjs';
+import { readCorpus, TWO_SPELLINGS, misspellingFix } from '../lib/corpus.mjs';
 import { runDoctor } from '../lib/doctor.mjs';
 import { appendFetch } from '../lib/provenance.mjs';
+import { registerPrior } from '../lib/prior.mjs';
 import { writeRaw, collectOne } from '../lib/collect.mjs';
 import { runCheck } from '../lib/checks.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
@@ -20,7 +21,8 @@ const names = (report) => report.findings.map((f) => f.name);
 
 // Run `fn` with git's repository discovery stopped at the fixture's parent: a scratch folder
 // has no .git of its own, but the question is now git's, and a developer's temp folder may sit
-// under a repository (a dotfiles home). GIT_CEILING_DIRECTORIES is git's own way to say "look
+// under a repository (a dotfiles home) - one git names is refused by the runner since 2026-12-24
+// (ADR-0123). GIT_CEILING_DIRECTORIES is git's own way to say "look
 // no further", and the walk the kit falls back on without git honours it too.
 function outsideAnyRepository(dir, fn) {
   const saved = process.env.GIT_CEILING_DIRECTORIES;
@@ -108,11 +110,18 @@ test('an EVIDENCE.md that did not travel is named: absent, or holding no evidenc
   assert.equal(report.didNotTravel, true);
   assert.match(report.remedy, /Something did not travel/);
 
-  const garbled = makePassingProject();
-  writeText(resolve(garbled, PATHS.evidence), '\u0000\u0001\u0002 not a table\n');
-  report = verifyHandoff(garbled);
-  assert.ok(names(report).includes('handoff-evidence-unparsed'), names(report).join(', '));
-  assert.match(report.remedy, /Something did not travel/);
+  // A NUL is named as what it is, bytes that are not UTF-8 by the encoding: each with the step that ends it (the phase-2 review of the reader, 2026-12-26, F4).
+  for (const [bytes, said, step] of [
+    [Buffer.from('\u0000\u0001\u0002 not a table\n'), 'holds a NUL character at line 1, which no text has, so it was not read', '; remove every NUL from it'],
+    [Buffer.from([0xff, 0x80, 0x20, 0x6e, 0x6f, 0x0a]), 'is not UTF-8 text at line 1, and the kit reads UTF-8, so it was not read', '; save it as UTF-8'],
+  ]) {
+    const garbled = makePassingProject();
+    fs.writeFileSync(resolve(garbled, PATHS.evidence), bytes);
+    report = verifyHandoff(garbled);
+    assert.ok(names(report).includes('handoff-evidence-unparsed'), names(report).join(', '));
+    assert.ok(report.findings.some((f) => f.detail.startsWith(`${PATHS.evidence} ${said}`) && f.detail.endsWith(step)), JSON.stringify(report.findings));
+    assert.match(report.remedy, /Something did not travel/);
+  }
 
   const header = makePassingProject();
   const text = fs.readFileSync(resolve(header, PATHS.evidence), 'utf8');
@@ -120,6 +129,36 @@ test('an EVIDENCE.md that did not travel is named: absent, or holding no evidenc
   report = verifyHandoff(header);
   assert.ok(names(report).includes('handoff-evidence-unparsed'), 'a header that no longer names the columns is no table');
   assert.equal(verifyHandoff(makePassingProject()).rows > 0, true, 'the report counts the rows it checked');
+});
+
+// Fable's review, 2026-12-24, F-91: with every row gone, as a merge that takes the scaffold's table leaves it, handoff said OK of a table
+// that cites nothing, on the machine that cannot tell. Before the first collection there is no row either, nor where each was rejected.
+test('a table with no row is handoff-evidence-empty where the ledger records captures it does not name, and nowhere else', () => {
+  const rowless = (text) => text.split('\n').filter((line) => !line.startsWith('| E-')).join('\n');
+  const rejected = (cell) => (text) => `${rowless(text)}\n## Rejected\n\n| Page | Why |\n|---|---|\n| ${text.split('\n').find((line) => line.startsWith('| E-')).split('|')[cell].trim()} | off topic |\n`;
+  const after = (change, options) => {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.evidence, change);
+    const report = verifyHandoff(dir, options);
+    return { ...report, said: names(report).filter((name) => name !== 'handoff-remedy') };
+  };
+  const urlCell = HEADERS.evidence.indexOf('URL') + 1;
+  const rawCell = HEADERS.evidence.indexOf('Raw') + 1;
+  assert.ok(urlCell && rawCell, `${HEADERS.evidence}`);
+  for (const change of [rowless, () => fs.readFileSync(path.join(TEMPLATE_DIR, 'research', 'EVIDENCE.md'), 'utf8')]) {
+    const report = after(change);
+    assert.deepEqual([report.ok, report.said, report.didNotTravel], [false, ['handoff-evidence-empty'], false]);
+    assert.match(report.remedy, /^ {4}git log --oneline -- research\/EVIDENCE\.md$/m);
+    assert.doesNotMatch(report.remedy, /git add -f/, 'the remedy sends the same table again');
+  }
+  // A package says of such a corpus that its collection failed.
+  for (const [change, options] of [[rejected(rawCell)], [rejected(urlCell)], [rowless, { packaged: true }]]) assert.deepEqual(after(change, options).said, []);
+  // Nothing is collected here: a prior is registered, and the one page asked for was not fetched.
+  const fresh = scaffoldProject(tempDir(), { topic: 'nothing collected yet' }).dir;
+  registerPrior(fresh, 'A prediction long enough to register: the answer is whatever the primary sources say it is, nothing less.');
+  assert.deepEqual(names(verifyHandoff(fresh)), []);
+  appendFetch(fresh, { op: 'fail', url: 'https://example.invalid/gone', transport: 'http-keyless' });
+  assert.deepEqual(names(verifyHandoff(fresh)), []);
 });
 
 test('an empty ledger is named handoff-ledger-empty - present is not the same as whole', () => {
@@ -169,6 +208,82 @@ test('a cited capture no ledger entry records is named, with the restore remedy'
   assert.equal(report.ledgerLost, true);
   assert.equal(report.didNotTravel, false);
   assert.match(report.remedy, /git checkout HEAD -- research\/raw\/\.fetches\.jsonl/);
+});
+
+// Independent audit 2026-11-04, FP-049 (E-6), its reviewer's test: a Raw cell naming its capture in
+// another letter case was "on disk but no ledger entry records it" where letter case folds, with
+// `ledgerLost: true` and the remedy to check the ledger out of git, which cannot help a ledger that
+// is whole - and "not on disk", a capture that did not travel, where it does not fold. It is one
+// finding of its own now, the same on every machine, and the ledger is not lost. A capture renamed
+// to another case than its ledger entry passed here where case folds, while preflight failed it;
+// it is named the same way (ADR-0248).
+test('a Raw cell naming its capture in another letter case is one finding, and the ledger is not lost', () => {
+  const dir = makePassingProject();
+  const file = readCorpus(dir).captures.entries[0].file;
+  const cited = `Research/Raw/${path.posix.basename(file, '.md').toUpperCase()}.md`;
+  corrupt(dir, PATHS.evidence, (text) => text.replace(file, cited));
+  let report = verifyHandoff(dir);
+  assert.deepEqual(names(report).filter((name) => name !== 'handoff-remedy'), ['handoff-capture-misspelled'], JSON.stringify(report.findings));
+  assert.equal(report.ledgerLost, false);
+  assert.equal(report.didNotTravel, false);
+  assert.deepEqual(report.misspelled.map((m) => [m.row, m.cited, m.file]), [['E-01', cited, file]]);
+  assert.ok(report.remedy.includes(`E-01: write the Raw cell as ${file}`), report.remedy);
+  // Its words name each fold the key makes, with the filesystems that make it (found 2026-11-10 by the writer of the fix
+  // for the phase-2 review of the remote route, F1: they named letter case and Unicode form alone, which the key's
+  // dropping the code points Mac OS Extended ignores made too narrow).
+  // And every default-ignorable code point, which the key drops since and a Linux folder that folds case drops too
+  // (the phase-2 review of the remote route, round 2, 2026-11-13, R2-F1; ADR-0215, amended 2026-11-13).
+  // And compatibility forms, which a ZFS dataset that normalizes by NFKC folds and Windows and macOS keep apart: the
+  // paragraph takes the words every finding about two spellings shares (round 4, 2026-11-13, R4-F11; ADR-0215, amended).
+  const flat = report.remedy.split(String.fromCharCode(10)).join(' ');
+  assert.ok(flat.includes('differ only in letter case, Unicode form, a compatibility form or a default-ignorable code point.'), report.remedy);
+  assert.ok(flat.includes(TWO_SPELLINGS), report.remedy);
+  assert.ok(!report.remedy.includes('git checkout HEAD -- research/raw/.fetches.jsonl'), report.remedy);
+  assert.ok(!report.remedy.includes('Something did not travel'), report.remedy);
+
+  const renamed = makePassingProject();
+  const capture = readCorpus(renamed).captures.entries[0].file;
+  const upper = `${PATHS.raw}/${path.posix.basename(capture, '.md').toUpperCase()}.md`;
+  // Two steps, as a rename that only changes case is done where the filesystem folds it.
+  fs.renameSync(resolve(renamed, capture), resolve(renamed, `${capture}.tmp`));
+  fs.renameSync(resolve(renamed, `${capture}.tmp`), resolve(renamed, upper));
+  report = verifyHandoff(renamed);
+  assert.equal(report.ok, false, 'handoff passed a capture preflight fails');
+  assert.deepEqual(names(report).filter((name) => name !== 'handoff-remedy'), ['handoff-capture-misspelled', 'handoff-chain-broken'], JSON.stringify(report.findings));
+  assert.equal(report.ledgerLost, false);
+  assert.equal(report.didNotTravel, false);
+  assert.ok(report.remedy.includes(`E-01, seq 1: rename ${upper} to ${capture}, the name the ledger records`), report.remedy);
+});
+
+// Found 2026-11-08 making ledger verification look at each file once (ADR-0220, its Consequences):
+// handoff read its own snapshot through readCorpus, which sketched every capture - each shingle
+// hashed 128 times - for the corroboration check the handoff never runs. It reads without sketches
+// now. Counted, never timed: the sketch's hash is the one Math.imul a corpus read calls, so a
+// sketched read calls it and an unsketched one does not.
+test('handoff reads its corpus without sketching a capture', () => {
+  const dir = makePassingProject();
+  const page = writeRaw(dir, {
+    url: 'https://example.invalid/long', title: 'Long', statusCode: 200, transport: 'stub', completeness: 'full', cmd: 'stub',
+    markdown: Array.from({ length: 300 }, (_, i) => `word${i} sentence${i % 7} about${i % 13}`).join(' '),
+  });
+  const bodySha256 = crypto.createHash('sha256').update(fs.readFileSync(resolve(dir, page.file))).digest('hex');
+  appendFetch(dir, { op: 'scrape', url: page.url, raw: page.file, bodySha256, transport: 'stub' });
+  const imul = Math.imul;
+  let calls = 0;
+  let sketched = 0;
+  let handed = 0;
+  Math.imul = (a, b) => { calls += 1; return imul(a, b); };
+  try {
+    readCorpus(dir);
+    sketched = calls;
+    calls = 0;
+    assert.equal(verifyHandoff(dir).ok, true);
+    handed = calls;
+  } finally {
+    Math.imul = imul;
+  }
+  assert.ok(sketched > 0, 'a sketched read hashes nothing, so this count measures nothing');
+  assert.equal(handed, 0, `handoff's own read hashed ${handed} times`);
 });
 
 test('an empty ledger with a cited capture also missing gets both remedies', () => {
@@ -535,6 +650,311 @@ test('a git refusal is explained as a refusal, not as absent metadata', () => {
   assert.match(repositoryState('/any/where', { run: eacces }).refused, /EACCES/);
 });
 
+// The phase-2 review of the tests and harness, round 8, 2026-12-24, finding 8: the words above are git's English ones, and
+// this git was asked in the user's language, so outside any repository a German one's were taken for a refusal to read one:
+// the operator was told to fix that, where the corpus had to be copied again. git says it in English in the C locale.
+test('a git that speaks another language is asked in English, so no repository is not read as a refusal', () => {
+  const german = (program, args, { env }) => ({ status: 128, stdout: '', stderr: env.LC_ALL === 'C'
+    ? 'fatal: not a git repository (or any of the parent directories): .git\n' : 'Schwerwiegend: Kein Git-Repository (oder irgendeines der Elternverzeichnisse): .git\n' });
+  assert.deepEqual(repositoryState('/any/where', { run: german }), { inside: false, refused: null });
+});
+
+// The phase-2 review of the CLI output (2026-11-10), F1: the remedies quote the captures' names, a ledger entry's seq and
+// git's words in a text bin/handoff.mjs and doctor print through `printableLines`, which keeps each line feed as a line
+// end, so a name holding a line feed began a line of its own, beside the kit's commands and indented like them - in
+// `Affected:`, in the list of names no command is printed for, in the line of a name spelled two ways. NTFS refuses
+// such a name, a POSIX checkout allows it, so the names are given here rather than made on disk. Each is one line of its
+// remedy now, its line feed escaped (ADR-0218, amended).
+test("a name, a seq or git's words a remedy quotes is one line of the remedy, its line feed escaped", () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const forged = '    git checkout HEAD -- research/raw/.fetches.jsonl';
+  const name = `research/raw/a.md${LF}${forged}`;
+  const shown = `research/raw/a.md${B}x0a${forged}`;
+  const refused = `fatal: detected dubious ownership in repository at 'C:/corpus'${LF}${forged}`;
+  const remedies = {
+    altered: alteredRemedy([name], { isRepo: true }),
+    'altered, git refusing': alteredRemedy([name], { isRepo: false, refused }),
+    'line endings': lineEndingRemedy([name], { isRepo: true }),
+    'line endings, git refusing': lineEndingRemedy([name], { isRepo: false, refused }),
+    misspelled: misspelledRemedy([
+      { seq: `1${LF}${forged}`, fix: `rename research/raw/A.md to ${name}` },
+      { row: 'E-01', fix: `write the Raw cell as ${name}` },
+    ]),
+  };
+  for (const [label, remedy] of Object.entries(remedies)) {
+    const lines = remedy.split(LF);
+    assert.ok(!lines.some((line) => line.trim() === forged.trim()), `${label}: a quoted value wrote a line of its own:${LF}${remedy}`);
+    assert.ok(remedy.includes(shown), `${label}: ${remedy}`);
+  }
+  // Where each is quoted: `Affected:`, the names no command is printed for, git's words, the misspelled entry's line.
+  assert.ok(remedies.altered.includes(`Affected: ${shown}${LF}`), remedies.altered);
+  // The forged line holds a `/`, so the name is in a folder below research/raw/ and no capture's (ADR-0273): it is named
+  // with no command. A capture's name holding a line feed is named where no command can name it.
+  for (const label of ['altered', 'line endings']) {
+    assert.ok(remedies[label].includes(`Not restored, and no command is printed for it: ${shown} - a ledger${LF}`), remedies[label]);
+  }
+  const capture = `research/raw/a.md${LF}    git log`;
+  for (const remedy of [alteredRemedy([capture], { isRepo: true }), lineEndingRemedy([capture], { isRepo: true })]) {
+    assert.ok(!remedy.split(LF).some((line) => line.trim() === 'git log'), remedy);
+    assert.ok(remedy.includes(`would read part of the name: research/raw/a.md${B}x0a    git log.`), remedy);
+  }
+  for (const label of ['altered, git refusing', 'line endings, git refusing']) {
+    assert.ok(remedies[label].includes(`repository: fatal: detected dubious ownership in repository at 'C:/corpus'${B}x0a${forged}${LF}`), remedies[label]);
+  }
+  assert.ok(remedies.misspelled.includes(`${LF}    seq 1${B}x0a${forged}: rename research/raw/A.md to ${shown}${LF}`), remedies.misspelled);
+  assert.ok(remedies.misspelled.includes(`${LF}    E-01: write the Raw cell as ${shown}${LF}`), remedies.misspelled);
+});
+
+// The phase-2 review of the CLI output and escaping, round 2 (2026-11-13), finding 7: the misspelled remedy printed each
+// change through printableLine, which keeps the joiners as typed, so two names one zero-width non-joiner apart - the case
+// the remedy exists for, a Persian word spelled with and without one - printed as "rename X to X". Each change prints
+// through `printable`, the joiner escaped too, and the remedy says the names are shown escaped and where handoff --json
+// holds them as they are (ADR-0218, amended 2026-11-13). Names one ASCII letter's case apart print as before, with no note.
+test('the misspelled remedy shows two spellings one joiner apart as two, and says they are shown escaped', () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const B = C(92);
+  const ZWNJ = C(0x200c);
+  const disk = 'research/raw/2026-11-13-miravam.md';
+  const ledger = `research/raw/2026-11-13-mi${ZWNJ}ravam.md`;
+  const remedy = misspelledRemedy([{ seq: 4, fix: `rename ${disk} to ${ledger}, the name the ledger records` }]);
+  assert.ok(!remedy.includes(ZWNJ), `the joiner printed raw, so the two names read as one:${LF}${remedy}`);
+  assert.ok(remedy.includes(`${LF}    seq 4: rename ${disk} to research/raw/2026-11-13-mi${B}u200cravam.md, the name the ledger records${LF}`), remedy);
+  assert.ok(remedy.includes('handoff --json lists both names as they are, in misspelled)'), remedy);
+  // Names a zero-width space apart printed the target escaped already; the remedy now says the escape is not the name to
+  // type, so it sends no one to `git mv` to the escaped text.
+  const spaced = misspelledRemedy([{ seq: 4, fix: `rename ${disk} to research/raw/2026-11-13-mi${C(0x200b)}ravam.md, the name the ledger records` }]);
+  assert.ok(!spaced.includes(C(0x200b)), spaced);
+  assert.ok(spaced.split(LF).join(' ').includes('type the name as the ledger spells it, not the escape'), spaced);
+  const cased = misspelledRemedy([{ seq: 4, fix: 'rename research/raw/A.md to research/raw/a.md, the name the ledger records' }]);
+  assert.ok(cased.includes(`${LF}    seq 4: rename research/raw/A.md to research/raw/a.md, the name the ledger records${LF}`), cased);
+  assert.ok(!cased.includes('handoff --json lists both names'), `a note for names that print as they are:${LF}${cased}`);
+});
+
+// The phase-2 review of the CLI output and escaping, round 3, 2026-11-14, finding 5: a finding prints a joiner as typed,
+// so two spellings one zero-width non-joiner apart read "rename X to X" in handoff's, preflight's and the commit gate's
+// findings, and a letter composed in one spelling and decomposed in the other read so in every printer, handoff's remedy
+// too. The fix says in words why the two are two; the names stay as they are (ADR-0218, amended 2026-11-14).
+test('two spellings a line shows as one name are said to be two, in every finding and fix that names them', () => {
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const flat = (text) => text.split(LF).join(' ');
+  const dir = makePassingProject();
+  const capture = readCorpus(dir).captures.entries[0].file;
+  const base = path.posix.basename(capture, '.md');
+  fs.renameSync(resolve(dir, capture), resolve(dir, `${PATHS.raw}/${base.slice(0, 4)}${C(0x200c)}${base.slice(4)}.md`));
+  const joiner = 'the two spellings differ only by a zero-width joiner or non-joiner, U+200D or U+200C, so a line can show them as one name';
+  const report = verifyHandoff(dir);
+  const misspelled = report.findings.filter((f) => f.name === 'handoff-capture-misspelled');
+  assert.ok(misspelled.length > 0 && misspelled.every((f) => flat(f.detail).includes(joiner)), JSON.stringify(report.findings));
+  assert.ok(flat(report.remedy).includes(joiner), report.remedy);
+  const spelled = runPreflight(dir).findings.filter((f) => f.rule === 'raw-spelling');
+  assert.ok(spelled.length > 0 && spelled.every((f) => flat(f.detail).includes(joiner)), JSON.stringify(spelled));
+  const composed = `${PATHS.raw}/caf${C(0xe9)}.md`;
+  const decomposed = `${PATHS.raw}/cafe${C(0x301)}.md`;
+  const form = misspellingFix({ cited: composed, file: decomposed, named: composed });
+  assert.ok(form.includes('the two spellings differ only in Unicode form, a letter composed in one and decomposed in the other, so a line can show them as one name'), form);
+  const cased = misspellingFix({ cited: 'research/raw/a.md', file: 'research/raw/A.md', named: 'research/raw/a.md' });
+  assert.ok(!cased.includes('the two spellings differ only'), `words for names a line shows apart: ${cased}`);
+});
+
+// The same review, round 4, 2026-11-15, finding 8: the words compared the two spellings in NFC, so two one compatibility
+// form apart - a no-break space and a space, a micro sign and a Greek mu, a one dot leader and a full stop - read
+// "rename X to X" with no words, and a canonical singleton and its letter, the Kelvin sign and K, were said to be "a
+// letter composed in one and decomposed in the other". They are compared in NFKC, their joiners dropped, and each kind
+// is named for what it is (ADR-0218, amended 2026-11-15).
+test('two spellings a compatibility form apart are named two, and a canonical singleton is not called composed', () => {
+  const C = (n) => String.fromCodePoint(n);
+  const R = 'research/raw/';
+  const fix = (file, named) => misspellingFix({ cited: named, file, named });
+  const compatible = 'the two spellings differ only by a compatibility form, such as a no-break space for a space or a micro sign for a Greek mu; handoff --json lists both as they are, in misspelled';
+  for (const [file, named] of [[`${R}a${C(0xa0)}b.md`, `${R}a b.md`], [`${R}${C(0xb5)}.md`, `${R}${C(0x3bc)}.md`], [`${R}a${C(0x2024)}b.md`, `${R}a.b.md`]]) {
+    assert.ok(fix(file, named).includes(compatible), fix(file, named));
+  }
+  const kelvin = fix(`${R}${C(0x212a)}.md`, `${R}K.md`);
+  assert.ok(!kelvin.includes('composed'), kelvin);
+  assert.ok(kelvin.includes('the two spellings differ only in Unicode form, by canonically equivalent characters, such as the Kelvin sign for a K, so a line can show them as one name'), kelvin);
+  // A compatibility form need not look like its letter: no claim that a line shows the two alike.
+  assert.ok(!fix(`${R}a${C(0xb2)}.md`, `${R}a2.md`).includes('a line can show them as one name'), fix(`${R}a${C(0xb2)}.md`, `${R}a2.md`));
+});
+
+// The same review, finding 2: the altered and line-ending remedies restored whatever file a ledger entry names, so an
+// entry naming src/app.js - a received corpus's, a hand-made one's - had the builder run `git checkout HEAD -- src/app.js`
+// and lose the uncommitted work there. A restore is printed for a capture alone, research/raw/ and one name; any other
+// is named as a file of the project the ledger names, with no command (ADR-0273). The ledger is evidence, not edited.
+test('a remedy restores only a capture: a ledger entry naming a file of the project gets no command that would discard its work', () => {
+  const LF = String.fromCharCode(10);
+  const dir = makePassingProject();
+  const committed = `export const answer = 1;${LF}`;
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src', 'app.js'), committed);
+  appendFetch(dir, { url: 'https://example.invalid/page', raw: 'src/app.js', bodySha256: crypto.createHash('sha256').update(committed).digest('hex'), transport: 'http-keyless', completeness: 'full' });
+  fs.writeFileSync(path.join(dir, 'src', 'app.js'), `${committed}// the builder's work${LF}`);
+  const report = verifyHandoff(dir);
+  assert.deepEqual(report.altered.map((e) => e.file), ['src/app.js'], JSON.stringify(report.findings));
+  const alone = alteredRemedy(report.altered.map((e) => e.file), { isRepo: true });
+  assert.doesNotMatch(alone, /^ {4}git /m, alone);
+  assert.doesNotMatch(alone, /the altered bytes were/, `a commit to restore the file from is looked up:${LF}${alone}`);
+  for (const remedy of [alteredRemedy(['src/app.js', 'research/raw/a.md'], { isRepo: true }), lineEndingRemedy(['src/app.js', 'research/raw/a.md'], { isRepo: true })]) {
+    assert.doesNotMatch(remedy, /^ {4}git .*src\/app\.js/m, remedy);
+    assert.match(remedy, /^ {4}git checkout HEAD -- research\/raw\/a\.md$/m, remedy);
+    assert.ok(remedy.split(LF).join(' ').includes('Not restored, and no command is printed for it: src/app.js - a ledger entry names it, and it is no file the kit wrote (the collector writes each capture as one file directly in research/raw/, its name not beginning with a dot, and the registered prior is research/PRIOR.md)'), remedy);
+  }
+});
+
+// The same review, round 4, 2026-11-15, finding 2: `capturePath` called the registered prior, research/PRIOR.md - which
+// prior.mjs writes and chains into the ledger - no capture, so handoff named it with no command and sent the builder to
+// the collector machine, where nothing restores a local edit or this checkout's line endings. It is a file the kit wrote,
+// restored as a capture is (`writtenByKit`; ADR-0273, amended 2026-11-15).
+test("the registered prior gets a capture's restore in the altered and line-ending remedies", () => {
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const dir = makePassingProject();
+  const prior = 'research/PRIOR.md';
+  const body = `I expect a per-minute rate limit and a monthly quota, and I cannot know the enterprise price.${LF}`;
+  fs.writeFileSync(resolve(dir, prior), body);
+  appendFetch(dir, { op: 'prior', raw: prior, bodySha256: crypto.createHash('sha256').update(body).digest('hex'), completeness: 'unspecified' });
+  fs.writeFileSync(resolve(dir, prior), `${body}an edit made after it was registered${LF}`);
+  assert.deepEqual(verifyHandoff(dir).altered.map((e) => e.file), [prior]);
+  const altered = alteredRemedy([prior], { isRepo: true }).split(LF);
+  for (const command of [`git status --porcelain -- ${prior}`, `git checkout HEAD -- ${prior}`, `git log --oneline -- ${prior}`]) {
+    assert.ok(altered.includes(`    ${command}`), `${command}:${LF}${altered.join(LF)}`);
+  }
+  assert.ok(!altered.some((line) => line.startsWith('Not restored')), altered.join(LF));
+  fs.writeFileSync(resolve(dir, prior), body.split(LF).join(`${CR}${LF}`));
+  assert.deepEqual(verifyHandoff(dir).lineEndings.map((e) => e.file), [prior]);
+  const endings = lineEndingRemedy([prior], { isRepo: true, pinned: true }).split(LF);
+  for (const line of [`    git rm --cached --quiet -- ${prior}`, `    git checkout HEAD -- ${prior}`, '      research/*.md text eol=lf']) {
+    assert.ok(endings.includes(line), `${line}:${LF}${endings.join(LF)}`);
+  }
+  assert.ok(!endings.some((line) => line.startsWith('Not restored')), endings.join(LF));
+  assert.ok(!lineEndingRemedy([prior], { isRepo: true, pinned: true, priorPinned: true }).includes('research/*.md text eol=lf'), 'a pin .gitattributes holds was asked for');
+});
+
+// The same review, round 4, finding 4: with no file the kit wrote among those affected, the line-ending remedy for an
+// entry naming src/app.js said "fix it here" and that .gitattributes pins the line endings, sent the entry to the
+// collector, described a checkout it did not print and said "Going to the collector fixes nothing here"; the altered
+// remedy said "a capture was changed" above "it is no capture". Each says only what holds for such a file (ADR-0273,
+// amended 2026-11-15).
+test('a remedy for a file of the project alone says only what holds for it', () => {
+  const LF = String.fromCharCode(10);
+  const flat = (text) => text.split(LF).join(' ');
+  const endings = lineEndingRemedy(['src/app.js'], { isRepo: true, pinned: true });
+  for (const words of ['fix it here', 'already pins', 'The checkout rewrites', 'Going to the collector', 'collector machine', 'git status --porcelain research/']) {
+    assert.ok(!flat(endings).includes(words), `${words}:${LF}${endings}`);
+  }
+  assert.doesNotMatch(endings, /^ {4}git /m, endings);
+  assert.ok(flat(endings).includes('Its text is the one the ledger recorded, and this checkout changed only its line endings'), endings);
+  const altered = alteredRemedy(['src/app.js'], { isRepo: true });
+  assert.ok(!altered.includes('a capture was changed'), altered);
+  assert.ok(flat(altered).includes('a file the ledger records was changed AFTER it was recorded'), altered);
+});
+
+// The phase-2 review of the CLI output and escaping, round 5, 2026-11-26, finding 1: the steps the note gives for a file
+// of the project a ledger entry names - `git rm --cached --quiet -- <file>`, `git checkout HEAD -- <file>`, `git log
+// --oneline -- <file>`, `git checkout <that commit> -- <file>` - read the name as a pattern, so for `src/a[1].js` they
+// matched `src/a1.js` too, and running them discarded the uncommitted work there, handoff then saying OK. Each step is
+// literal, a name no command can name goes to git from the names file, and the note follows from it (ADR-0273, amended
+// 2026-11-27).
+test('the steps for a file of the project a ledger entry names touch that file alone, its name holding a glob character', () => {
+  requireGit('the steps for a file of the project');
+  const LF = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const flat = (text) => text.split(LF).join(' ');
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const named = 'src/a[1].js';
+  const neighbour = 'src/a1.js';
+  const committed = `export const answer = 1;${LF}`;
+  for (const cause of ['lineEndings', 'altered']) {
+    const dir = makePassingProject();
+    fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+    fs.writeFileSync(path.join(dir, named), committed);
+    fs.writeFileSync(path.join(dir, neighbour), `export const other = 2;${LF}`);
+    appendFetch(dir, { url: 'https://example.invalid/page', raw: named, bodySha256: crypto.createHash('sha256').update(committed).digest('hex'), transport: 'http-keyless', completeness: 'full' });
+    for (const args of [fixtureInitArgs(), ['config', 'user.email', 't@t'], ['config', 'user.name', 't'], ['config', 'core.autocrlf', 'false'], ['add', '-A', '-f'], fixtureCommitArgs('corpus')]) {
+      assert.equal(git(dir, ...args).status, 0, `git ${args.join(' ')}`);
+    }
+    fs.writeFileSync(path.join(dir, named), cause === 'lineEndings' ? committed.split(LF).join(`${CR}${LF}`) : `${committed}// an edit${LF}`);
+    fs.writeFileSync(path.join(dir, neighbour), `export const other = 2;${LF}// the builder's uncommitted work${LF}`);
+    const report = verifyHandoff(dir);
+    assert.deepEqual(report[cause].map((e) => e.file), [named], JSON.stringify(report.findings));
+    const remedy = cause === 'lineEndings' ? lineEndingRemedy([named], { isRepo: true, pinned: true }) : alteredRemedy([named], { isRepo: true });
+    assert.doesNotMatch(remedy, /^ {4}git /m, remedy);
+    const steps = [...flat(remedy).matchAll(/git [a-z-]+(?: [^ ,.]+)*? -- <file>/g)].map((m) => m[0]);
+    assert.ok(steps.length >= 2, `${cause}: ${remedy}`);
+    for (const step of steps) assert.ok(step.startsWith('git --literal-pathspecs '), `${cause}: a step reads the name as a pattern: ${step}${LF}${remedy}`);
+    assert.ok(flat(remedy).includes(`${named}: its name holds what a shell or git reads as something else.`), remedy);
+    assert.ok(flat(remedy).includes(`write --pathspec-from-file=${NAMES_FILE} in place of -- <file>`), remedy);
+    // Followed as the note says: the pin added, and each step that changes a file given the name from the names file.
+    if (cause === 'lineEndings') {
+      const pins = /pins? (?:it|them|each) to LF \((.*?)\), then git /.exec(flat(remedy))?.[1];
+      assert.ok(pins, remedy);
+      fs.appendFileSync(path.join(dir, '.gitattributes'), `${pins.split('; ').join(LF)}${LF}`);
+    }
+    // The one commit, which holds the recorded bytes; git log, which reads no names file, is given the name as typed.
+    const commit = git(dir, 'rev-parse', 'HEAD').stdout.trim();
+    fs.writeFileSync(path.join(dir, NAMES_FILE), `${named}${LF}`);
+    for (const step of steps) {
+      const typed = step.includes(' log ') ? step.replace('<file>', named) : step.replace('-- <file>', `--pathspec-from-file=${NAMES_FILE}`);
+      const args = typed.replace('<that commit>', commit).split(' ').slice(1);
+      const r = git(dir, ...args);
+      assert.equal(r.status, 0, `${cause}: git ${args.join(' ')}: ${r.stderr}`);
+    }
+    fs.rmSync(path.join(dir, NAMES_FILE));
+    assert.equal(fs.readFileSync(path.join(dir, neighbour), 'utf8'), `export const other = 2;${LF}// the builder's uncommitted work${LF}`, `${cause}: the neighbour the pattern matches lost its work`);
+    assert.equal(fs.readFileSync(path.join(dir, named), 'utf8'), committed, `${cause}: the file the entry names did not get the recorded bytes back`);
+  }
+});
+
+// The same finding: the .gitattributes line the note asked for was `<file> text eol=lf`, which pinned src/a1.js for
+// src/a[1].js and was the pattern `src/my` for src/my file.js. The line names the file alone, as git reads a pattern.
+test('the .gitattributes line the note gives for a file of the project pins that file, and no other', () => {
+  requireGit('a .gitattributes pattern');
+  const C = (n) => String.fromCharCode(n);
+  const LF = C(10);
+  const flat = (text) => text.split(LF).join(' ');
+  const cases = [['src/my file.js', 'src/my'], ['src/a[1].js', 'src/a1.js'], [`caf${C(0xe9)}.md`, `docs/caf${C(0xe9)}.md`], ['README.md', 'docs/README.md'], ['#notes/a.md', 'notes/a.md'], ['!x/y.js', 'x/y.js']];
+  const remedy = lineEndingRemedy(cases.map(([file]) => file), { isRepo: true, pinned: true });
+  const pins = /pins? (?:it|them|each) to LF \((.*?)\), then git /.exec(flat(remedy))?.[1];
+  assert.ok(pins, remedy);
+  const dir = tempDir();
+  assert.equal(spawnSync('git', fixtureInitArgs(), { cwd: dir, encoding: 'utf8' }).status, 0);
+  fs.writeFileSync(path.join(dir, '.gitattributes'), `${pins.split('; ').join(LF)}${LF}`);
+  const all = cases.flat();
+  const r = spawnSync('git', ['check-attr', '-z', 'eol', '--', ...all], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const fields = r.stdout.split(C(0));
+  const eol = new Map();
+  for (let i = 0; i + 2 < fields.length; i += 3) eol.set(fields[i], fields[i + 2]);
+  for (const [file, other] of cases) {
+    assert.equal(eol.get(file), 'lf', `${file} is not pinned by ${pins}`);
+    assert.equal(eol.get(other), 'unspecified', `${other} is pinned by the line for ${file}: ${pins}`);
+  }
+});
+
+// The phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12: the misspelled remedy said the two
+// spellings differ in letter case, Unicode form or a default-ignorable code point and that Windows and macOS fold them,
+// printed for a pair one fullwidth letter apart, which both keep as two files; and it printed `git mv` in a project in no
+// repository, where the remedies beside it print no git command. It takes the words every finding about two spellings
+// shares (`TWO_SPELLINGS`) and the rename `misspellingFix` gives for git's own answer, which `handoffRemedy` asks.
+test('the misspelled remedy names a compatibility form with the filesystem that folds it, and no git command outside a repository (the phase-2 review of the remote route, round 4, 2026-11-13, R4-F11 and R4-F12)', () => {
+  const LF = String.fromCharCode(10);
+  const fullwidth = `research/raw/${String.fromCodePoint(0xff12)}026-11-13-limits.md`;
+  const entry = { seq: 1, file: fullwidth, named: 'research/raw/2026-11-13-limits.md', fix: 'the words verifyHandoff gave' };
+  const flat = (text) => text.split(LF).join(' ');
+  const inside = misspelledRemedy([entry], { repository: true });
+  assert.ok(flat(inside).includes('differ only in letter case, Unicode form, a compatibility form or a default-ignorable code point.'), inside);
+  assert.ok(flat(inside).includes(`${TWO_SPELLINGS}, so this corpus means one thing on one machine and another on the next.`), inside);
+  assert.ok(!flat(inside).includes('Windows and macOS fold case'), inside);
+  assert.ok(inside.includes(`git mv "${fullwidth}" "${fullwidth}.renaming"`), inside);
+  const outside = misspelledRemedy([entry], { repository: false });
+  assert.doesNotMatch(outside, /git mv|git ls-files/, outside);
+  assert.ok(flat(outside).includes(`rename ${fullwidth} to research/raw/2026-11-13-limits.md, the name the ledger records, on disk, in two steps`), outside);
+  assert.ok(flat(outside).includes('this project is in no repository, so no git command is named'), outside);
+});
+
 test('a report holding both causes prints both remedies', () => {
   const dir = makePassingProject();
   const capture = readCorpus(dir).captures.entries[0];
@@ -718,6 +1138,7 @@ process.stdin.resume();
     assert.equal(r.status, 0, r.out);
     const planFile = resolve(dir, PATHS.plan);
     const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+    corrupt(dir, PATHS.discovery, (text) => text.replace(/(## Build intent\n)[\s\S]*?(?=\n## )/, '$1\nA client that waits its turn.\n'));
     // A loopback URL named directly is collected; only a redirect to one is refused (ADR-0110).
     plan.urls = [{ url: `http://127.0.0.1:${port}/page`, type: 'P', why: 'U-01' }];
     writeText(planFile, JSON.stringify(plan, null, 2));
@@ -888,6 +1309,14 @@ test('every command the line-ending remedy prints is a plain git command a Windo
   assert.doesNotMatch(remedy, /printf/);
 });
 
+// The phase-2 review of the docs, round 2 (2026-12-23), finding 6's class: Windows PowerShell 5.1 refuses `&&`, and the push
+// remedy ended `git commit && git push`, so typed there it added the corpus and then neither committed nor pushed it.
+test('the push remedy is one command to a line, none joined to the next', () => {
+  assert.doesNotMatch(HANDOFF_REMEDY, /&&/);
+  const commands = HANDOFF_REMEDY.split('\n').filter((line) => line.startsWith('    ')).map((line) => line.trim());
+  assert.deepEqual(commands, ['git add research/', 'git add -f research/raw/.fetches.jsonl', 'git commit', 'git push']);
+});
+
 // Found 2026-09-28, end-to-end run: the push remedy said `git add -f research/raw/`, and the
 // commit gate's fix said `git add -f research/`. -f forces EVERY ignored file in, so run as
 // printed they committed the machine-local byproducts the repository ignores on purpose
@@ -905,15 +1334,19 @@ function runPrinted(dir, text) {
   }
 }
 
-function collectorCheckout() {
+function collectorCheckout({ hideDotfiles = true } = {}) {
   requireGit('running the printed corpus commands');
   const dir = makePassingProject();
   fs.copyFileSync(path.join(TEMPLATE_DIR, '.gitignore'), path.join(dir, '.gitignore'));
   spawnSync('git', fixtureInitArgs(), { cwd: dir });
-  // A global-style rule that hides every dotfile: the case the ledger must survive.
-  fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });   // no template copied it (fixtureInitArgs)
-  fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.*\n!.gitignore\n');
-  for (const byproduct of ['.usage.jsonl', '.failures.jsonl', '.diagnostics.jsonl', '.fetches.lock']) {
+  if (hideDotfiles) {
+    // A global-style rule that hides every dotfile: the case the ledger must survive.
+    fs.mkdirSync(path.join(dir, '.git', 'info'), { recursive: true });   // no template copied it (fixtureInitArgs)
+    fs.appendFileSync(path.join(dir, '.git', 'info', 'exclude'), '.*\n!.gitignore\n');
+  }
+  // The last two are a recovery claim a process killed inside a stale-lock recovery leaves beside the
+  // lock (ADR-0226), and a capture's scratch, which one killed while it wrote leaves (Fable's review, 2026-12-24, F-83).
+  for (const byproduct of ['.usage.jsonl', '.failures.jsonl', '.diagnostics.jsonl', '.fetches.lock', '.fetches.lock.recover-0123456789abcdef', '.page.md.tmp-4321-0a1b2c3d']) {
     fs.writeFileSync(resolve(dir, `research/raw/${byproduct}`), '{}\n');
   }
   fs.writeFileSync(resolve(dir, PATHS.overrides), 'override\n');
@@ -924,6 +1357,8 @@ function tracked(dir) {
   return spawnSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
 }
 
+const MACHINE_LOCAL = /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|\.fetches\.lock(\.recover-[^/]*)?$|overrides\.log$|\.tmp-[^/]*$/;
+
 for (const [label, printed] of [
   ['the handoff push remedy', () => HANDOFF_REMEDY],
   ['the commit gate\'s fix for an untracked corpus', (dir) => evaluate(dir, { gate: 'commit', stagedPaths: ['README.md'], record: false }).fix],
@@ -933,7 +1368,51 @@ for (const [label, printed] of [
     runPrinted(dir, printed(dir));
     const files = tracked(dir);
     assert.ok(files.includes(PATHS.ledger), `the ledger was not added:\n${files.join('\n')}`);
-    const leaked = files.filter((f) => /(^|\/)\.(usage|diagnostics|failures)\.jsonl$|\.fetches\.lock$|overrides\.log$/.test(f));
+    const leaked = files.filter((f) => MACHINE_LOCAL.test(f));
     assert.deepEqual(leaked, [], 'machine-local byproducts were committed');
   });
 }
+
+// ADR-0226's own open item (2026-11-09): a recovery claim, `.fetches.lock.recover-<nonce>`, is
+// machine-local as the lock beside it is, and the template's rules named the lock alone - so the
+// printed `git add research/` committed a claim a killed recovery left. Here no rule hides
+// dotfiles, as the two tests above add one: the template's own lines decide. Nor did they name what a command killed while
+// it wrote a file leaves beside it (Fable's review, 2026-12-24, F-83).
+test('a recovery claim and a killed write\'s scratch are kept out of the corpus commit by the template\'s rules alone, as the lock is', () => {
+  const dir = collectorCheckout({ hideDotfiles: false });
+  runPrinted(dir, HANDOFF_REMEDY);
+  const files = tracked(dir);
+  assert.ok(files.includes(PATHS.ledger), `the ledger was not added:\n${files.join('\n')}`);
+  const leaked = files.filter((f) => MACHINE_LOCAL.test(f));
+  assert.deepEqual(leaked, [], 'machine-local byproducts were committed');
+});
+
+// The class of the review of #441, finding 3, in handoff (found while fixing it in the checks, ce76cf4): an evidence
+// table a block left open above its header hides travelled as it stands, and handoff called it "rewritten or damaged in
+// transit", with the push remedy, which sends the same file again. It names what hides the table, as the checks do,
+// with a remedy that shows it: the fix the finding names, made where the corpus is kept.
+test('an evidence table a block left open hides is named by what hides it, with a remedy of its own', () => {
+  const LF = String.fromCharCode(10);
+  const dir = makePassingProject();
+  const file = resolve(dir, PATHS.evidence);
+  writeText(file, fs.readFileSync(file, 'utf8').replace(`# Evidence${LF}${LF}`, `# Evidence${LF}${LF}~~~${LF}${LF}`));
+  const report = verifyHandoff(dir);
+  const found = report.findings.filter((f) => f.name !== 'handoff-remedy');
+  assert.deepEqual(found.map((f) => [f.name, f.kind]), [['handoff-evidence-unparsed', 'hidden']], JSON.stringify(found));
+  assert.equal(found[0].detail, `${PATHS.evidence} holds no evidence table (a header row of ${HEADERS.evidence.join(' | ')}) - the table `
+    + 'is there, but its header at line 5 is in a fenced code block that starts at line 3, which is never closed - close it where '
+    + 'it should end; nothing can be checked against it');
+  assert.equal(report.didNotTravel, false, 'the table travelled');
+  assert.doesNotMatch(report.remedy, /Something did not travel/);
+  assert.match(report.remedy, /travelled with its table/);
+  assert.match(report.remedy.split(LF).join(' '), /Make that fix where the corpus is kept [(]the collector machine[)], commit and push it, then pull here/);
+
+  // A file that holds no table at all is still one a filter or a sync tool damaged, with the push remedy.
+  writeText(file, `no table here${LF}`);
+  const lost = verifyHandoff(dir);
+  const unparsed = lost.findings.find((f) => f.name === 'handoff-evidence-unparsed');
+  assert.match(unparsed.detail, /- rewritten or damaged in transit; nothing can be checked against it$/);
+  assert.equal(unparsed.kind, undefined);
+  assert.equal(lost.didNotTravel, true);
+  assert.match(lost.remedy, /Something did not travel/);
+});

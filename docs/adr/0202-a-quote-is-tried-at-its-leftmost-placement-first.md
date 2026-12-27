@@ -1,7 +1,8 @@
 # ADR-0202 — A quote is tried at its leftmost placement first, and the set pass reads only what a placement can reach
 
 - **Date:** 2026-11-06
-- **Status:** accepted
+- **Status:** accepted; amended 2026-11-08 by ADR-0217 (its trigger taken as fired: the fragment cap
+  it set aside is taken, and decision 4's residual is bounded by it)
 - **Area:** `fetchproof/lib/quotes.mjs` (`anchorFound`)
 - **Prompted by:** the fresh-eyes review of PR #442 (2026-11-06), finding 2
 - **Extends:** the F04 fix of the same branch (independent audit 2026-11-04, F04: the search for a
@@ -93,3 +94,16 @@ both.
 
 - A real Finding's quote takes the set pass and is slow, or a crafted quote is used to hold a gate:
   take the fragment cap, through an ADR that lifts the freeze for it.
+
+## Amendment, 2026-11-08 - the fragment cap is taken (ADR-0217)
+
+The trigger above is taken as fired: the owner's instruction of 2026-11-06 asks for every fix the
+reviews of #441 and #442 left, and the brief written under it lists "a cap on a quote's fragments" as
+this ADR's trigger, on the review's crafted quote of 1001 fragments over 200 KB. ADR-0217 lifts the
+freeze for it and takes the first alternative rejected above. A quote holds at most 32 fragments,
+counted as written; `citations` refuses one with more as `quote-too-many-fragments` (fail), the quote
+recheck reopens on it, `measure` counts it as a quote not found, and `anchorFound` places nothing
+above the cap before it reads the body. Decision 4's residual, a crafted quote whose leftmost chain
+goes past the bound, now costs at most 32 reads of each occurrence: measured on 2026-11-08, 1176 ms
+for the densest such quote over 2 MB, where 1001 fragments over 200 KB took 1590 to 2610 ms. The
+consequence "The crafted residual remains" is superseded by it; the rest of this ADR stands.

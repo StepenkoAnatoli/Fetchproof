@@ -6,18 +6,20 @@
 // judged "Citation Accuracy" (E-02). This computes what the corpus can say about itself and
 // NAMES what it cannot: it never judges support, and it never gates.
 
-import { readCorpus, captureOf, parseCapture } from './corpus.mjs';
+import { readCorpus, captureOf, parseCapture, rawPath } from './corpus.mjs';
 import { verifyLedger } from './provenance.mjs';
 import { resolve, readText, siteOf, exists } from './core.mjs';
-import { quoteAnchors, anchorFound, quoteTooShort, unreadableQuoteMarkers } from './quotes.mjs';
+import { quoteAnchors, quotePlace, quoteTooShort, quoteTooManyFragments, unreadableQuoteMarkers, comparedCaptures } from './quotes.mjs';
 
 const share = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
 
 export function measureCorpus(root, { corpus = null } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   const ledger = verifyLedger(root, { corpus: snapshot });
-  const broken = new Set(ledger.problems.filter((p) => p.file).map((p) => p.file));
-  const fetched = new Set(snapshot.ledger.entries.filter((e) => e.op !== 'fail' && e.raw).map((e) => e.raw));
+  // An entry's name as the joins read it (`rawPath`, ADR-0248), so a capture its entry names with
+  // backslashes is the capture a row cites.
+  const broken = new Set(ledger.problems.filter((p) => p.file).map((p) => rawPath(p.file)));
+  const fetched = new Set(snapshot.ledger.entries.filter((e) => e.op !== 'fail' && e.raw).map((e) => rawPath(e.raw)));
 
   const rows = snapshot.evidence;
   let linkWorks = 0;
@@ -28,6 +30,12 @@ export function measureCorpus(root, { corpus = null } = {}) {
   // Rows holding a quote the gate would accept as checked: not too short and found (ADR-0195).
   // Kept by row object, not by ID, so a duplicated ID resolves the way `byId` below does.
   const usable = new Set();
+  // Each capture's text as compared, read and normalized once for the report, however many quotes
+  // compare with it (ADR-0217); an empty or unreadable capture holds no quote.
+  const compared = comparedCaptures((file) => {
+    const text = readText(resolve(root, file));
+    return text === null ? null : parseCapture(text).body;
+  });
   for (const row of rows) {
     const capture = captureOf(snapshot, row);
     const status = Number(capture?.statusCode);
@@ -42,10 +50,11 @@ export function measureCorpus(root, { corpus = null } = {}) {
     if (!anchors.length && !unreadable) continue;
     anchoredRows += 1;
     quotes += unreadable;
-    const body = capture ? parseCapture(readText(resolve(root, capture.file)) ?? '').body : '';
     for (const anchor of anchors) {
       quotes += 1;
-      const found = Boolean(body) && anchorFound(anchor.fragments, body);
+      // A quote of more fragments than a quote may hold is refused by the gate and never compared
+      // (ADR-0217): it counts as a quote not found, as a marker the gate cannot read does.
+      const found = Boolean(capture) && !quoteTooManyFragments(anchor) && quotePlace(anchor, compared.of(capture.file)) === 'found';
       if (found) quotesFound += 1;
       if (found && !quoteTooShort(anchor)) usable.add(row);
     }
@@ -61,7 +70,7 @@ export function measureCorpus(root, { corpus = null } = {}) {
   // Quote coverage (ADR-0195): a CLOSED unknown counts once when ANY row it cites holds a usable
   // quote - "usable" and "found" exactly as the `citations` check judges them: the row's capture
   // by `captureOf` (the Raw cell, else the URL's newest capture, the gate's own resolution),
-  // `parseCapture(...).body`, `quoteTooShort` on the compared text (ADR-0191), `anchorFound`.
+  // `parseCapture(...).body`, `quoteTooShort` on the compared text (ADR-0191), `quotePlace`.
   // Stricter than the check's compare step, on purpose: a quote short on its compared text but
   // long on its raw text - `[Free plan](https://...)` - is still compared by the check (ADR-0191
   // review F1, 2026-10-25) yet warns quote-too-short, so it is not usable here. Do not swap in

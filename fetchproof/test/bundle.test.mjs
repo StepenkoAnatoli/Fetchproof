@@ -5,6 +5,7 @@
 // already violated. These tests are the difference between a record and a decoration.
 
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { test, describe, assert, tempDir, fs, path, KIT_ROOT } from './harness.mjs';
 import {
   parseManifest, sha256Of, verifyBundle, bundleSummary, EXPECTED_TO_DRIFT, BUNDLE_INDEX,
@@ -109,6 +110,35 @@ test('a file the archive named and the tree no longer has is reported missing', 
   assert.equal(r.ok, false);
   assert.deepEqual(r.missing, ['docs/removed.md']);
   assert.match(bundleSummary(r), /missing/);
+});
+
+// The review from six points of view, 2026-12-24, F-100: a row's path was joined onto the root as it stood, so `../outside.txt`
+// was read and called unchanged, and a name's ESC sequence reached the terminal through this command. The manifest is the
+// project's, and `doctor` reads it in any project that holds one.
+test('a row naming a file outside the project, by its path or through a link, is listed as outside and not read, and no name is printed raw', () => {
+  const { root } = archive({ 'in.md': 'x', 'folder/a.md': 'y' });
+  const beside = tempDir('fp-bundle-beside-');
+  fs.writeFileSync(path.join(beside, 'secret.md'), 'x');
+  fs.symlinkSync(beside, path.join(root, 'linked'), 'junction');
+  const hostile = `gone${String.fromCharCode(0x1b)}[2K${String.fromCharCode(0x202e)}.md`;
+  const outside = ['../outside.md', `../${path.basename(beside)}/secret.md`, 'linked/secret.md'];
+  // A whole path is joined onto the root as any row is: a drive's leads out of it, and `/tmp/...` names nothing in it.
+  const whole = path.join(beside, 'secret.md').split(path.sep).join('/');
+  const others = (files) => files.filter((file) => file !== whole);
+  fs.appendFileSync(path.join(root, BUNDLE_INDEX), `${[...outside, whole, hostile, 'folder'].map((file) => `${digest('x')}  ${file}`).join('\n')}\n`);
+  const r = verifyBundle(root, { expected: [BUNDLE_INDEX] });
+  assert.deepEqual([r.ok, others(r.outside), others(r.missing), r.unchanged], [false, outside, [hostile, 'folder'], ['in.md', 'folder/a.md']]);
+  assert.ok([...r.outside, ...r.missing].includes(whole), whole);
+  assert.match(bundleSummary(r), /\d outside this folder, not read: \.\.\/outside\.md, /);
+  for (const file of [...outside, whole]) assert.equal(sha256Of(root, file), null, file);
+  const run = (...args) => spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'bundle.mjs'), ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
+  for (const args of [[], ['--all'], ['--json']]) {
+    const { status, stdout } = run(...args);
+    assert.equal(status, 0, args.join(' '));
+    assert.ok(!stdout.includes(String.fromCharCode(0x1b)) && !stdout.includes(String.fromCharCode(0x202e)), `${args}: ${JSON.stringify(stdout)}`);
+    assert.ok(stdout.includes('linked/secret.md'), stdout);
+  }
+  assert.deepEqual(others(JSON.parse(run('--json').stdout).missing), [hostile, 'folder'], 'the name is kept as data');
 });
 
 test('a project with no manifest says so instead of failing', () => {

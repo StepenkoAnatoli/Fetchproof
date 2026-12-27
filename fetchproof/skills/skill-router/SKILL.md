@@ -28,7 +28,7 @@ node "$HOME/.agents/fetchproof/bin/brief.mjs" --state   # template | legacy | dr
 Record the actual doctor verdict and role. An unresolved role or blocking diagnostic
 is not readiness. A chosen keyless collector does not need Firecrawl (ADR-0095).
 
-Building also needs the review that `lib/artifact.mjs` derives: classified MAP,
+Building also needs the review that `lib/artifact-state.mjs` derives: classified MAP,
 rewritten extractor Findings, and an authored brief with both judged sections present
 and answered. For a stamped brief, its inputs must match the current corpus;
 `brief.mjs --state` does not prove that match. An authored unstamped brief keeps the
@@ -41,7 +41,7 @@ this review (ADR-0150).
 
 | Role | State | Use |
 |---|---|---|
-| either | role unresolved or doctor reports a blocker | `resume-from-disk`; record the diagnosis and stop |
+| either | role unresolved, or doctor reports a blocker other than `preflight` and `ledger-missing` (the second only while `handoff` says that nothing has been collected in this project), which say that this project's research is unfinished | `resume-from-disk`; record the diagnosis and stop |
 | collector | gate failing, or no map yet | `research-first`, then `map-classifier`, `finding-rewriter`, `source-grader` |
 | collector | gate PASS, review incomplete or stamped brief stale | finish `map-classifier`, `finding-rewriter`, `brief-writer` as needed |
 | collector | handoff and gate pass, review complete and brief current under ADR-0138 | build: the task table below; before a release, `freshness-recheck` |
@@ -51,6 +51,10 @@ this review (ADR-0150).
 | builder | gate failing | `resume-from-disk`; report the failing check; use `fact-request` only for a missing external fact, and stop |
 | builder | handoff and gate pass, review complete and brief current under ADR-0138 | `build-from-brief` first, then the task table below |
 | either | interrupted session, unclear state | `resume-from-disk` |
+
+While the project's own gate fails, both gates let through `research/` and the scaffold's own
+files alone (ADR-0048): a research project a skill would scaffold under `docs/research/` goes to
+`research/topics/` then.
 
 A builder never runs a collecting skill: `research.mjs` and `decompose.mjs` refuse there
 (exit 2), and a page fetched another way is not evidence (ADR-0010). A missing fact is a
@@ -75,7 +79,7 @@ carry the `cite-in-code` and `contract-tests` rules (lead-orchestrator's
 | Task | Use |
 |---|---|
 | any code change | `careful-coding`, always |
-| the shape of the work is open | `brainstorming`, then `build-from-brief` |
+| the shape of the work is open | `brainstorming`, its questions put to the user at once and three at most (AGENTS.md, Rule 2), then `build-from-brief` |
 | the first steps of a build | `day-one-tasks` - the brief's known unknowns become the first tasks |
 | a constant, endpoint, limit or schema field that came from the research | `cite-in-code` |
 | tests that hold the code to the brief | `contract-tests` |
@@ -129,3 +133,6 @@ This router names no model and keeps none in configuration (ADR-0012). When a ro
 leads to delegated work, the model for each sub-agent follows `lead-orchestrator`'s rule:
 the most capable model available, a faster one only where capability cannot affect
 correctness, and on failure escalate the model first.
+
+Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

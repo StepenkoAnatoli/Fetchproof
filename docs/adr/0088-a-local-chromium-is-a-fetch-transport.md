@@ -1,7 +1,7 @@
 # ADR-0088 — A local Chromium is a fetch transport, chosen by name
 
 - **Date:** 2026-09-28
-- **Status:** accepted
+- **Status:** accepted; as the credits fallback it takes the pages, and the searches go to `http-keyless`, as in a run on it (ADR-0295, 2026-12-23)
 - **Area:** `lib/browser-transport.mjs`, `lib/transport.mjs` (`TRANSPORTS.browser`, the search side of a fetch-only transport), `bin/research.mjs` (credits fallback)
 - **Evidence:** `docs/decisions/2026-09-28-browser-transport/` (U-01..U-03)
 

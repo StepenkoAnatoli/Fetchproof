@@ -2,12 +2,15 @@
 // row's capture. Research: docs/decisions/2026-09-28-quote-anchors.
 
 import { spawnSync } from 'node:child_process';
-import { test, describe, assert, makePassingProject, corrupt } from './harness.mjs';
-import { PATHS } from '../lib/core.mjs';
-import { readCorpus } from '../lib/corpus.mjs';
+import { test, describe, assert, makePassingProject, corrupt, CHILD_TIMEOUT } from './harness.mjs';
+import { PATHS, readText, resolve } from '../lib/core.mjs';
+import { readCorpus, parseCapture } from '../lib/corpus.mjs';
 import { runCheck } from '../lib/checks.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
+import * as quotes from '../lib/quotes.mjs';
 import { quoteAnchors, normalizeForMatch, anchorFound, quoteTooShort, unreadableQuoteMarkers, MIN_QUOTE_CHARS } from '../lib/quotes.mjs';
+// As a namespace: on code without `unescapePrinted` the file still loads, and its test fails for its reason.
+import * as render from '../lib/render.mjs';
 
 describe('quotes');
 
@@ -38,6 +41,66 @@ test('matching survives what a capture does to text, and nothing looser', () => 
   assert.equal(anchorFound(['first plan', 'says'], body), true, 'fragments in order');
   assert.equal(anchorFound(['says', 'first plan'], body), false, 'fragments out of order');
   assert.equal(anchorFound(['the second plan'], body), false, 'an invented word is not drift');
+});
+
+// Fable's review, 2026-12-24, F-33: the search was of characters, so a quote that dropped a prefix or a digit was found, and the
+// gate counted as checked a passage that says the opposite of its page.
+test('a quote is found in whole words and numbers only, and beside whatever ends a word on the page', () => {
+  const found = (quote, body) => anchorFound(quoteAnchors(`[quote: ${quote}]`)[0].fragments, body);
+  const page = 'Streaming is unsupported on Windows 11 and macOS at this time. The Pro plan costs $100 per month and the limit is 1000. '
+    + 'Refunds are unavailable in all regions after thirty days. It takes 1,000 credits and 3.14 seconds, or 2_500 in a batch. '
+    + 'Keep to non-commercial use only: customers can’t share accounts, and uploads of 10GB are read-only.';
+  for (const quote of ['supported on Windows 11 and macOS at this time', 'The Pro plan costs $10', 'the limit is 100', 'available in all regions after thirty days',
+    'Streaming is ... supported on Windows 11', 'Streaming is unsupp ... on Windows 11', 'It takes 1', 'It takes 1,', '000 credits and 3.14 seconds',
+    '1,000 credits and 3', '500 in a batch', 'commercial use only', 'customers can', 'customers can ... share accounts', 'uploads of 10', 'uploads of 10GB are read']) {
+    assert.equal(found(quote, page), false, `"${quote}" was found in a page that says otherwise`);
+  }
+  for (const quote of ['Streaming is unsupported on Windows 11 and macOS', 'Streaming is ... on Windows 11', 'The Pro plan costs $100', 'the limit is 1000',
+    '1,000 credits and 3.14 seconds', 'non-commercial use only', 'uploads of 10GB', 'per month and the limit is 1000. Refunds are unavailable']) {
+    assert.equal(found(quote, page), true, `"${quote}", which the page holds, was not found`);
+  }
+  // Nothing stands between the two words in the compared text, and a word ends there on the page.
+  for (const [name, body, quote] of [
+    ['bold', '**Free**10 requests per minute', '10 requests per minute'], ['italics', '_Free_10 requests per minute', '10 requests per minute'],
+    ['code', 'Set `max`10 requests per minute', '10 requests per minute'], ['a footnote link', '[1](#n)a source directly supports it', 'a source directly supports it'],
+    ['an image', '![icon](i.svg)CC BY 4.0 applies', 'CC BY 4.0 applies'], ['a link after', 'one or more software artifacts[1](#n)', 'more software artifacts'],
+    ['a zero-width space', `Limits${String.fromCharCode(0x200b)}The free plan`, 'The free plan'], ['a superscript', 'It includes 1,000 credits¹ a month', 'It includes 1,000 credits'],
+    ['a circled number', '①Open the settings page', 'Open the settings page'], ['a trademark', 'It runs on Windows™ and macOS', 'It runs on Windows'],
+    ['a long dash', 'The Pro plan—supported on Windows 11', 'supported on Windows 11'], ['an elision', 'L’offre gratuite est limitée', 'offre gratuite est limitée'],
+    ['Japanese', '無料プランは毎分10リクエストまで利用できます', '10リクエストまで利用'], ['Thai', 'แผนฟรีอนุญาต10คำขอต่อนาที', '10คำขอต่อนาที'],
+    ['a name in code', 'Set max_tokens to 100 at most', 'tokens to 100 at most'], ['a whole word further on', 'unsupported on Windows 11, then supported on Windows 11', 'then supported on Windows'],
+  ]) assert.equal(found(quote, body), true, `${name}: "${quote}" was not found in "${body}"`);
+  assert.equal(found('supported on Windows 11', 'unsupported on Windows 10, and supported on Windows 11'), true, 'the occurrence in a whole word was not tried');
+  // The second search, for a chain the first one leaves past the bound, takes no part of a word either.
+  assert.equal(anchorFound(['free plan', 'ten requests'], `free plan ${'x '.repeat(200)} unfree plan ten requests`), false);
+});
+
+// The phase-2 review of the reader, 2026-12-26, F6, F22 and F23: a sentence copied word for word was refused where a converter, or JSON,
+// left nothing before it; one a page had reversed with "Non-2xx" was found; and so was a number made of a page's and its footnote's. Then one
+// was found where the page had reversed it with "NoSQL" (the last review before the push, 2026-12-27, finding 11).
+test('a quote copied from where the page has no space is found, and what stands after a letter and a hyphen, or at a symbol, is no word or number of its own', () => {
+  const found = (quote, body) => anchorFound(quoteAnchors(`[quote: ${quote}]`)[0].fragments, body);
+  const n = String.raw`\n`;
+  const [one, two, circled, joiner, below] = [0xb9, 0xb2, 0x2460, 0x2060, 0x2082].map((code) => String.fromCodePoint(code));
+  for (const [body, quote] of [
+    [`{"readme":"# SDK${n}${n}The Protocol allows applications to provide context.${n}It is free for all."}`, 'The Protocol allows applications to provide context.'],
+    [`{"readme":"# SDK${n}${n}The Protocol allows applications to provide context.${n}It is free for all."}`, 'It is free for all.'],
+    [`{"readme":"# SDK${n}${n}TLS 1.3 is required for all calls."}`, 'TLS 1.3 is required for all calls.'],
+    ['/searchYour team gets this many requests a minute for each endpoint.', 'Your team gets this many requests a minute for each endpoint.'],
+    ['resultThis member is REQUIRED on success.', 'This member is REQUIRED on success.'],
+    ['The limit is 5-10 requests per minute.', '10 requests per minute'], ['A 30-day money back period applies.', 'day money back period applies'],
+    ['Use GPT-4 for the long pages.', 'GPT-4 for the long pages'],
+    [`The Pro plan costs $10${one} per user a month.`, `The Pro plan costs $10${one} per user`], [`The Pro plan costs $10${one} per user a month.`, 'The Pro plan costs $10'],
+    [`A flat of 500 m${two} and its CO${below} meter.`, 'A flat of 500 m2 and its CO2 meter'], [`The grid is x${one}${two} wide at most.`, 'The grid is x12 wide'],
+    ['Since 20**24** the price is the same.', 'Since 2024 the price is the same'], [`It takes 1${joiner}000 credits a call.`, 'It takes 1000 credits a call'],
+  ]) assert.equal(found(quote, body), true, `"${quote}", which the page holds, was not found in "${body}"`);
+  for (const [body, quote] of [
+    ['Non-2xx responses are not billed on any plan.', '2xx responses are not billed on any plan'], ['Pre-2024 accounts keep the old price.', '2024 accounts keep the old price'],
+    ['NoSQL databases are supported on the free plan.', 'SQL databases are supported on the free plan'], ['The app needs iOS 17 or later.', 'OS 17 or later'], ['A nonV2 account keeps the old price.', 'V2 account keeps the old price'],
+    ['It runs on GPT-4 at present.', 'It runs on GPT'], ['The isUnsupported on Windows flag is set.', 'supported on Windows flag'],
+    [`The Pro plan costs $10${one} per user a month.`, 'The Pro plan costs $101 per user'], [`Up to 10${two} requests a day.`, 'Up to 102 requests a day'],
+    [`Up to 10${joiner}${two} requests a day.`, 'Up to 102 requests a day'], [`${circled}5 requests a day at most.`, '15 requests a day at most'],
+  ]) assert.equal(found(quote, body), false, `"${quote}" was found in "${body}", which says otherwise`);
 });
 
 function quoted(finding) {
@@ -130,8 +193,6 @@ test('a long quote of few words is specific: the short-quote warning is about le
 test('a row citing an error-status capture is flagged', async () => {
   const dir = makePassingProject();
   corrupt(dir, (await import('../lib/corpus.mjs')).readCorpus(dir).captures.entries[0].file, (t) => t.replace('statusCode: 200', 'statusCode: 404'));
-  const { rebuildLedger } = await import('../lib/provenance.mjs');
-  rebuildLedger?.(dir);
   const findings = runCheck('citations', readCorpus(dir));
   assert.equal(findings.find((f) => f.rule === 'raw-error-status')?.severity, 'warn', JSON.stringify(findings));
 
@@ -196,8 +257,6 @@ test('invisible formatting characters are not part of the passage either', async
   const dir = makePassingProject();
   const capture = readCorpus(dir).captures.entries[0].file;
   corrupt(dir, capture, (t) => t.replace('The free plan allows', 'The free\u200B plan allows'));
-  const { rebuildLedger } = await import('../lib/provenance.mjs');
-  rebuildLedger?.(dir);
   const judged = quoted('Free tier limits. [quote: The free plan allows 10 requests per minute]');
   assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.detail), [],
     'a passage the capture holds word for word was refused over a character nobody can see');
@@ -281,15 +340,19 @@ test('an ellipsis does not bridge a page: the fragments must lie in one passage'
 // occurrences, so a quote repeating one phrase over a page that repeats it, ending in a fragment
 // the page lacks, tried every chain before failing - time exponential in the fragment count:
 // twenty copies of `alpha beta gamma` over 680 characters did not finish in 3 s. Run in a child
-// process with a timeout, so a regression fails here instead of holding the suite.
+// process with a timeout, so a regression fails here instead of holding the suite: half the test's
+// own watchdog (CHILD_TIMEOUT), so the one setting that bounds a hang (FETCHPROOF_TEST_TIMEOUT) bounds
+// this one, where a fixed 10 s was an absolute bound of its own (independent audit 2026-11-04, FP-042
+// (C-6)). The search is driven past the fragment cap on purpose (`maxFragments: Infinity`, ADR-0217):
+// this pins the search itself, which the cap bounds but does not replace.
 test('a quote of repeated fragments is judged in bounded time, whether it is found or not', () => {
   const script = [
     `const { anchorFound, quoteAnchors } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
-    "const verdict = (n, tail) => anchorFound(quoteAnchors('[quote: ' + Array(n).fill('alpha beta gamma').concat(tail).join(' ... ') + ']')[0].fragments, 'alpha beta gamma '.repeat(2 * n));",
+    "const verdict = (n, tail) => anchorFound(quoteAnchors('[quote: ' + Array(n).fill('alpha beta gamma').concat(tail).join(' ... ') + ']')[0].fragments, 'alpha beta gamma '.repeat(2 * n), { maxFragments: Infinity });",
     "console.log(JSON.stringify([verdict(20, ['absent final fragment']), verdict(20, []), verdict(400, ['absent final fragment']), verdict(400, [])]));",
   ].join(' ');
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
-  assert.equal(run.error?.code, undefined, 'the search did not finish within 10 s');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `the search did not finish within ${CHILD_TIMEOUT / 1000} s`);
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), [false, true, false, true], 'twenty and four hundred fragments, without and with the page holding them all');
 });
@@ -297,24 +360,220 @@ test('a quote of repeated fragments is judged in bounded time, whether it is fou
 // Found 2026-11-06 (review of #442): the set pass read every occurrence of every fragment, so a
 // found quote of a thousand one-word fragments over 200 KB took 3.6 s where the recursion took
 // 40 ms, and with a final fragment the page lacks, 3.1 s. The leftmost chain decides both; the
-// set pass still decides a chain that goes past the bound, reached or not.
-test('a quote of a thousand fragments over a 200 KB page is judged in well under two seconds, found or not', () => {
+// set pass still decides a chain that goes past the bound, reached or not. Past the fragment cap
+// on purpose, as above (ADR-0217).
+//
+// Its bounds were absolute - each search under 2 s, the child killed at 10 s - the flake class of
+// independent audit 2026-11-04, FP-042 (C-6), found while fixing the review's finding 2. The search
+// is timed against itself now (equalWork): a thousand fragments over 200 KB against eight searches
+// of 125 over 25 KB, which take about as long when the search is linear in the page and an eighth
+// as long when it reads every occurrence of every fragment. In a child still, given half the test's
+// watchdog (CHILD_TIMEOUT), because a search gone superlinear is synchronous and no watchdog reaches
+// it. A reading over the bound is measured again `apartMs` later, and the child times two searches:
+// each wait is at most a sixth of the child's bound - the default 5 s under the default watchdog - so
+// linear code that read over the bound once still answers in time under a short watchdog, where one
+// wait of 5 s filled the 5 s a watchdog of 10 s leaves the child (the fresh-eyes review of the
+// test-runner fixes, 2026-11-09, finding 2).
+test('a quote of a thousand fragments over a 200 KB page is judged in time in proportion to the page, found or not', () => {
+  const apartMs = Math.min(5_000, Math.floor(CHILD_TIMEOUT / 6));
   const script = [
     `const { anchorFound } = await import(${JSON.stringify(new URL('../lib/quotes.mjs', import.meta.url).href)});`,
-    "const timed = (fragments, body) => { const t = performance.now(); const found = anchorFound(fragments, body); return [found, Math.round(performance.now() - t)]; };",
-    "const head = ['alpha beta gamma delta', ...Array(1000).fill('a')];",
-    "const page = 'alpha beta gamma delta ' + 'a '.repeat(100000);",
+    `const { equalWork } = await import(${JSON.stringify(new URL('./harness.mjs', import.meta.url).href)});`,
+    "const head = (k) => ['alpha beta gamma delta', ...Array(k).fill('a')];",
+    "const page = (k) => 'alpha beta gamma delta ' + 'a '.repeat(100 * k);",
+    `const timed = (tail) => equalWork((k) => [[...head(k), ...tail], page(k)], ([fragments, body]) => anchorFound(fragments, body, { maxFragments: Infinity }), { size: 1000, apartMs: ${apartMs} });`,
     "const far = (z) => 'alpha beta gamma delta ' + 'a '.repeat(2000) + 'z'.repeat(z) + ' omega';",
-    "console.log(JSON.stringify([timed(head, page), timed([...head, 'zzz'], page), timed([...head.slice(0, 401), 'omega'], far(250)), timed([...head.slice(0, 401), 'omega'], far(400))]));",
+    "const slid = (z) => anchorFound([...head(400), 'omega'], far(z), { maxFragments: Infinity });",
+    "console.log(JSON.stringify([timed([]), timed(['zzz']), slid(250), slid(400)]));",
   ].join(' ');
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
-  assert.equal(run.error?.code, undefined, 'the search did not finish within 10 s');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `the search did not finish within ${CHILD_TIMEOUT / 1000} s`);
   assert.equal(run.status, 0, run.stderr);
-  const [found, missing, reached, unreached] = JSON.parse(run.stdout);
-  assert.deepEqual([found[0], missing[0]], [true, false], 'the page holds the quote; then it lacks the final fragment');
-  assert.deepEqual([reached[0], unreached[0]], [true, false], 'the last fragment 252 compared characters on, then 402: the chain must slide');
-  assert.ok(found[1] < 2000, `found in ${found[1]} ms`);
-  assert.ok(missing[1] < 2000, `not found in ${missing[1]} ms`);
+  const [found, missing, reached, unreached] = JSON.parse(run.stdout.trim().split(/\r?\n/).pop());
+  assert.deepEqual([found.result, missing.result], [true, false], 'the page holds the quote; then it lacks the final fragment');
+  assert.deepEqual([reached, unreached], [true, false], 'the last fragment 252 compared characters on, then 402: the chain must slide');
+  assert.equal(found.superlinear, null, `found: ${found.superlinear}`);
+  assert.equal(missing.superlinear, null, `not found: ${missing.superlinear}`);
+});
+
+// `indexOf` takes a fragment of more than 250 characters over a page that repeats itself the product of their lengths, so such a one is
+// placed by a search of the kit's own (ADR-0217, amended 2026-12-26). finding.test holds the time it takes.
+test('a fragment of any length is placed wherever a plain search finds it, in whole words, and nowhere else', () => {
+  let many = 0;
+  for (const unit of ['a', 'ab', 'aab', 'aba', 'abaab', 'aabaaab']) {
+    for (const text of [unit.repeat(60), `b${unit.repeat(9)}c${unit.repeat(30)}`, `${unit.repeat(20)}${unit.slice(1)}${unit.repeat(20)}`]) {
+      for (const from of [0, 1, 2, 5, unit.length * 9]) {
+        for (const length of [1, 2, 3, 7, 20, 41, 100]) {
+          const part = text.slice(from, from + length);
+          const want = [];
+          for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) want.push(at);
+          assert.deepEqual([...quotes.placesOf(text, part)], want, JSON.stringify([text, part]));
+          if (want.length > 1) many += 1;
+        }
+      }
+    }
+  }
+  assert.ok(many > 300, `only ${many} parts stood in a text more than once`);
+
+  const row = 'ten requests a minute for each key ';
+  const long = row.repeat(9).trim();
+  const page = `${row.repeat(30)}and then no more, ${long}s`;
+  const placed = (fragments, body, options) => anchorFound(fragments, body, options);
+  assert.ok(long.length > 250, 'the premise: a fragment V8 would search for by its last 250 characters alone');
+  assert.equal(placed([long], page), true);
+  assert.equal(placed([long.replace('ten', 'six')], page), false, 'a first word the page lacks');
+  assert.equal(placed([`${long} and then`, 'no more', long], page), false, 'its last place there ends inside a word');
+  assert.equal(placed([`${long} and then`, 'no more', long], page, { whole: false }), true);
+  assert.equal(placed([`${long} and then`, long], `${page} ${'x '.repeat(200)}${long}`), false, 'the next place in whole words is a page away');
+  assert.equal(placed([long, 'and then no more'], page), true, 'the first place is too far off, and a later one is not');
+});
+
+// Review of #442, finding 2 - ADR-0202's trigger, taken by ADR-0217: the search can cost one read of
+// every occurrence per fragment, so a crafted quote of a thousand fragments whose leftmost chain
+// goes past the bound took about 2 s over a 200 KB capture, and the cost grows as fragments times
+// occurrences. A quote may hold 32 fragments. With more, the matcher does no work at all - proven
+// by counting what it reads, not by a clock: the fragment list counts each fragment taken from it,
+// and the body each time it is read.
+test('a quote of more than 32 fragments is placed nowhere, and the matcher reads none of it and not the body', async () => {
+  const words = Array.from({ length: 33 }, (_, i) => `word${String(i).padStart(2, '0')}`);
+  const page = `On this page: ${words.join(' ')}, and nothing more.`;
+  const counted = (fragments) => {
+    const seen = { fragments: 0, body: 0 };
+    const list = new Proxy(fragments, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) seen.fragments += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    return { seen, fragments: list, body: { toString() { seen.body += 1; return page; } } };
+  };
+  const at = counted(words.slice(0, 32));
+  assert.equal(anchorFound(at.fragments, at.body), true, 'thirty-two fragments are compared, and found');
+  assert.ok(at.seen.fragments >= 32 && at.seen.body >= 1, `at the cap the matcher reads the quote and the page: ${JSON.stringify(at.seen)}`);
+  const over = counted(words);
+  assert.equal(anchorFound(over.fragments, over.body), false, 'thirty-three are placed nowhere, though the page holds them all');
+  assert.deepEqual(over.seen, { fragments: 0, body: 0 }, 'past the cap the matcher examines no fragment and never reads the page');
+  assert.equal(anchorFound(words, page, { maxFragments: Infinity }), true, 'lifted, the same quote is found: the cap alone refuses it');
+
+  // Counted as written: a fragment that compares as nothing is still a fragment of the quote.
+  const { MAX_QUOTE_FRAGMENTS, quoteTooManyFragments } = await import('../lib/quotes.mjs');
+  assert.equal(MAX_QUOTE_FRAGMENTS, 32, 'a quote may hold 32 fragments (ADR-0217)');
+  assert.equal(quoteTooManyFragments(quoteAnchors(`[quote: ${words.slice(0, 32).join(' ... ')}]`)[0]), false);
+  assert.equal(quoteTooManyFragments(quoteAnchors(`[quote: ${words.join(' ... ')}]`)[0]), true);
+  assert.equal(quoteTooManyFragments(quoteAnchors(`[quote: ${[...words.slice(0, 32), '***'].join(' ... ')}]`)[0]), true,
+    'thirty-two words and a formatting-only fragment are thirty-three');
+});
+
+/**
+ * A quote of `n` fragments the passing project's capture holds in order, close together: its
+ * sentence's opening, then its credits and its plan in turn.
+ */
+function fragmentedQuote(n) {
+  return ['The free plan allows 10 requests per minute',
+    ...Array.from({ length: n - 1 }, (_, i) => (i % 2 ? 'The free plan' : '1,000 credits'))].join(' ... ');
+}
+
+// The same finding at the gate (ADR-0217): `citations` refuses a quote of more than 32 fragments by
+// name before anything else is asked of it, the short-quote floor included, and never compares it,
+// so it blocks under every policy, as a marker the gate cannot read does. One of 32 is compared.
+test('a quote of more than 32 fragments is refused by name and blocks the gate; one of 32 is compared', () => {
+  const at = quoted(`Free tier limits. [quote: ${fragmentedQuote(32)}]`);
+  assert.ok(!at.some((f) => f.severity !== 'pass'), `32 fragments, every one in the capture: ${JSON.stringify(at)}`);
+  assert.ok(at.some((f) => /1 quote found/.test(f.detail)), 'compared, and found');
+
+  const over = quoted(`Free tier limits. [quote: ${fragmentedQuote(33)}]`);
+  assert.deepEqual(over.filter((f) => f.severity !== 'pass').map((f) => `${f.severity} ${f.rule}`), ['fail quote-too-many-fragments'],
+    `refused, and not reported as not found, for it was never compared: ${JSON.stringify(over)}`);
+  assert.equal(over.find((f) => f.rule === 'quote-too-many-fragments').detail,
+    'E-01 quotes "The free plan allows 10 requests per min..." in 33 fragments, split on its ellipses - a quote may hold at most 32, '
+    + 'and one with more is not compared with its capture; quote fewer pieces of the passage, or split it into several [quote: ...] '
+    + 'markers of at most 32 fragments each');
+
+  const short = quoted(`Free tier limits. [quote: ${Array(33).fill('free').join(' ... ')}]`);
+  assert.deepEqual(short.filter((f) => f.severity !== 'pass').map((f) => `${f.severity} ${f.rule}`), ['fail quote-too-many-fragments'],
+    'asked before the short-quote floor: thirty-three one-word fragments are refused, not warned and skipped');
+
+  const gate = gated(`Free tier limits. [quote: ${fragmentedQuote(33)}]`);
+  assert.equal(gate.pass, false, 'the gate blocks on it');
+  assert.deepEqual(gate.failures, ['quote-too-many-fragments'], 'and on nothing else');
+});
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): the marker scan looked for each
+// opener's closing bracket from that opener on, to the end of the cell when none came, and tested
+// each attempt against every span, so a cell of unclosed `[quote:` openers cost time quadratic in
+// their number - 8000 in an 80 KB cell took 3.0 s in quoteAnchors and 7.5 s in
+// unreadableQuoteMarkers, which citations and measure both run on every row. One pass with a stack
+// finds every closing bracket now, and the spans are walked once. Counted, not timed: `work` counts
+// the characters the bracket pass reads and the spans walked. The scan before had no count to give.
+test('a cell of unclosed quote openers is read in one pass, however many it holds', () => {
+  for (const n of [10, 4000]) {
+    const cell = `Claim. ${'[quote: x '.repeat(n)}`;
+    const work = { characters: 0, spans: 0 };
+    assert.deepEqual(quoteAnchors(cell, { work }), [], `${n} openers, none closed`);
+    assert.equal(unreadableQuoteMarkers(cell, { work }).length, n, `${n} openers the gate cannot read`);
+    assert.deepEqual(work, { characters: 2 * cell.length, spans: 0 }, `${n} openers: each scan reads the cell once`);
+  }
+  const mixed = `${'[quote: the free plan] '.repeat(500)}${'[quote the paid plan] '.repeat(500)}`;
+  const work = { characters: 0, spans: 0 };
+  assert.equal(quoteAnchors(mixed, { work }).length, 500);
+  assert.equal(unreadableQuoteMarkers(mixed, { work }).length, 500);
+  assert.deepEqual(work, { characters: 2 * mixed.length, spans: 500 }, 'five hundred markers, each walked past once, not once an attempt');
+  // What reading on from each opener found, the one pass finds: these are adc6421's answers.
+  for (const [cell, quotes, attempts] of [
+    ['x [quote: a [quote: b] c', ['b'], ['[quote: a [quote: b] c']],
+    ['] [quote: one] [ [quote: two', ['one'], ['[quote: two']],
+    ['[x [quote: inside] y] [quote: after]', ['inside', 'after'], []],
+    ['[Quote of the day](https://x.invalid/q) `[quote x` https://x.invalid/?q=[quote [quote: real [nested] one] [quote', ['real [nested] one'], ['[quote']],
+  ]) {
+    assert.deepEqual(quoteAnchors(cell).map((a) => a.quote), quotes, cell);
+    assert.deepEqual(unreadableQuoteMarkers(cell).map((a) => a.text), attempts, cell);
+  }
+});
+
+/** How many times `run` normalizes each of `texts` with NFKC, as the quote comparison does: counted, not timed. */
+function normalizationsOf(texts, run) {
+  const seen = texts.map(() => 0);
+  const normalize = String.prototype.normalize;
+  String.prototype.normalize = function counted(form) {
+    if (form === 'NFKC') {
+      const at = texts.indexOf(String(this));
+      if (at >= 0) seen[at] += 1;
+    }
+    return normalize.call(this, form);
+  };
+  try { run(); } finally { String.prototype.normalize = normalize; }
+  return seen;
+}
+
+/** The passing project, E-01's Finding carrying `quotes`, and E-02 a copy of E-01 naming the same capture. */
+function twoRowsOneCapture(quotes) {
+  const dir = makePassingProject();
+  const cell = `Free tier limits. ${quotes.map((q) => `[quote: ${q}]`).join(' ')}`;
+  corrupt(dir, PATHS.evidence, (t) => {
+    const lines = t.split('\n');
+    const at = lines.findIndex((l) => l.startsWith('| E-01 |'));
+    lines[at] = lines[at].replace('| The free plan allows 10 requests per minute and includes 1,000 credits. |', `| ${cell} |`);
+    lines.splice(at + 1, 0, lines[at].replace('| E-01 |', '| E-02 |'));
+    return lines.join('\n');
+  });
+  return dir;
+}
+
+// Found 2026-11-08 while capping a quote's fragments (ADR-0217): anchorFound normalized the capture
+// it was given for every quote - 0.1 to 0.5 s a quote for a 2 MB capture on the operator's PC, 9.1 s
+// for a row of a hundred - so a Finding of some hundreds over one large capture could hold the gate
+// past the hook's watchdog, with no ellipsis at all. citations now reads and normalizes each
+// capture once, however many quotes and rows compare with it. Counted, not timed: the capture's
+// normalizations, as String.prototype.normalize sees them.
+test('the citations check normalizes each capture once, however many quotes and rows compare with it', () => {
+  const dir = twoRowsOneCapture(['The free plan allows 10 requests', 'allows 10 requests per minute', 'includes 1,000 credits']);
+  const corpus = readCorpus(dir);
+  assert.deepEqual(corpus.evidence.map((r) => r.raw), [corpus.evidence[0].raw, corpus.evidence[0].raw], 'two rows naming one capture');
+  const body = parseCapture(readText(resolve(dir, corpus.evidence[0].raw))).body;
+  let judged;
+  const [count] = normalizationsOf([body], () => { judged = runCheck('citations', corpus); });
+  assert.ok(judged.some((f) => f.severity === 'pass' && /6 quotes found/.test(f.detail)), JSON.stringify(judged));
+  assert.equal(count, 1, 'six quotes in two rows over one capture: it is normalized once, not once a quote');
 });
 
 // Kept from the search it replaces: a middle fragment's first occurrence may leave the next out of
@@ -618,6 +877,26 @@ test('ADR-0192: the citations check finds a quote whose capture came through the
   }
 });
 
+// Fable's review, 2026-12-24, F-33 and F-60: what a quote that is not in its page's words is told.
+test('citations say of a quote inside a longer word that it is there, and fail one the page strikes through by a rule of its own', () => {
+  const said = 'Large operators must comply from 30 December 2025.';
+  const page = `## Application\n\n~~${said}~~ (postponed)\n\nLarge operators must comply from 30 December 2026, which is unavoidable.\n`;
+  const rules = (body, quote) => quotedToken(body, `A date. [quote: ${quote}]`).filter((f) => f.severity === 'fail');
+  const [cut] = rules(page, 'which is un ... avoidable');
+  assert.equal(cut?.rule, 'quote-not-found');
+  assert.match(cut.detail, /which is only inside a longer word or number in research\/raw\/.* - copy the passage from the capture/);
+  for (const quote of [said, 'operators must comply ... December 2025.', 'comply from 30 December 2025']) {
+    const [struck, ...more] = rules(page, quote);
+    assert.deepEqual([struck?.rule, more.length], ['quote-struck-through', 0], quote);
+    assert.match(struck.detail, /which is only in struck-through text in research\/raw\/.* - the page took those words back/);
+  }
+  for (const [name, body, quote] of [
+    ['the mark copied', page, `~~${said}~~ (postponed)`], ['the words stand elsewhere too', `${page}\n${said}\n`, said], ['what the page says now', page, 'comply from 30 December 2026'],
+    ['words between two struck spans', `~~Old.~~ ${said} ~~Older.~~\n`, said], ['a mark left open in another paragraph', `about ~~5 of them\n\n${said}\n\nand 6~~ more\n`, said],
+    ['ranges and an about', `10~20 of them, ~5 in all. ${said} And 30~40.\n`, said], ['a fence of tildes', `~~~\n${said}\n~~~\n`, said],
+  ]) assert.deepEqual(rules(body, quote), [], name);
+});
+
 // The floor reads the ruled text (ADR-0192 decision 1, ADR-0191). `quoteTooShort` measures
 // `normalizeForMatch(f)`, the text `anchorFound` looks for, so the spacing rule moves the floor:
 // `free ( plan )` is four words on spaces before the rule and `free (plan)`, two words and 11
@@ -640,4 +919,141 @@ test('ADR-0192: the short-quote floor counts the text after the spacing rule', (
     ['fail quote-not-found', 'warn quote-too-short'], `still compared, so an invented one fails: ${JSON.stringify(invented)}`);
   const long = quotedToken('The free ( plan ) tier includes support.', 'Plan name. [quote: free ( plan ) tier]');
   assert.ok(!long.some((f) => f.severity !== 'pass'), JSON.stringify(long));
+});
+
+// The fresh-eyes review of #441 and #442 (2026-11-08), M-H1: the writers put a backslash before a
+// cell's `<` (ADR-0207), and the refusal of a table in doubt tells an agent to escape its `<` as
+// well. A quote holding one escaped so still matches the capture that holds it raw, and the other
+// way round, as the comparison drops backslashes on both sides. A guard: it held before the fix.
+test('a quote whose `<` is escaped still matches a capture that holds it raw, and the other way round', () => {
+  const BS = String.fromCharCode(92);
+  const raw = 'To open a comment in the output, write <?php if ($a > 1) echo "<!--"; ?> before the block.';
+  const escaped = raw.replaceAll('<', `${BS}<`);
+  for (const [capture, quote] of [[raw, escaped], [escaped, raw], [raw, raw]]) {
+    const judged = quotedToken(capture, `The syntax. [quote: ${quote}]`);
+    assert.equal(judged.find((f) => f.rule === 'quote-not-found'), undefined, `${quote}: ${JSON.stringify(judged)}`);
+    assert.ok(judged.some((f) => f.severity === 'pass' && /1 quote/.test(f.detail)), `${quote}: counted as found`);
+  }
+});
+
+// The re-review of 545851b, C15b-F4 (ADR-0238). evidence-context prints a page's hidden characters as escapes
+// (`printable`), and a sentence copied from its excerpt held the escape - six or ten characters - where the
+// capture holds one character the comparison drops or folds: quote-not-found, a FAIL under every policy. Each
+// escape the kit prints such a character as now compares as that character, on both sides; that no other does is
+// the next test's (a pair of surrogate escapes of any character was read: the re-review of 74647cc, C15c-F1).
+test("a hidden character's escape, as the kit prints it, compares as that character (the re-review of 545851b, C15b-F4)", () => {
+  const { printable, unescapePrinted } = render;
+  const sentence = (mark) => `The free plan allows${mark} 10 requests per minute per team.`;
+  const marks = [0x9, 0xad, 0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x200e, 0xfe0f, 0xe0041, 0x85, 0x2028, 0x1b, 0x7f];
+  for (const code of marks) {
+    const mark = String.fromCodePoint(code);
+    const copied = printable(sentence(mark));
+    const name = `U+${code.toString(16).toUpperCase()}`;
+    assert.notEqual(copied, sentence(mark), `${name} is escaped where it prints`);
+    assert.equal(anchorFound([copied], `Pricing. ${sentence(mark)} More.`), true, `${name}: copied as printed, found`);
+    assert.equal(normalizeForMatch(copied), normalizeForMatch(sentence(mark)), `${name} compares as the character`);
+    assert.equal(unescapePrinted(copied), sentence(mark), `${name} reads back as the character`);
+  }
+  // A pair of escapes, as `printableJson` writes a character past U+FFFF, reads as that character.
+  assert.equal(unescapePrinted('\\udb40\\udc41'), '\u{e0041}');
+  // An escape of a character `printable` prints as it is stays text, and an invented word stays invented.
+  assert.equal(unescapePrinted('\\x41 \\u00e9 \\u{1f600} \\u{110000}'), '\\x41 \\u00e9 \\u{1f600} \\u{110000}');
+  assert.equal(anchorFound(['The free plan allows 10 \\x41PI requests'], 'The free plan allows 10 API requests.'), false);
+  assert.equal(anchorFound([printable(sentence('\u{200b}')).replace('free', 'paid')], `Pricing. ${sentence('\u{200b}')} More.`), false);
+  // A page's own text of that shape, and a quote copied from it, compare as one.
+  const docs = 'Write \\u2028 in a JSON string where a line separator is meant.';
+  assert.equal(anchorFound([docs], `Escapes. ${docs} Done.`), true);
+});
+
+// The re-review of 74647cc, C15c-F1: each surrogate escape was read alone, a lone surrogate being a character
+// `printable` escapes, so two of them joined into any character past U+FFFF - an emoji, or a mathematical bold
+// letter NFKC folds to ASCII - and a quote whose shown text was escapes alone was found, where the code before
+// that commit said quote-not-found. Only an escape the kit writes for a character it escapes reads back: two
+// surrogate escapes as `printableJson` writes a character it escapes; one with no partner beside it as the unit,
+// which the comparison drops (the next test's); the braced form past U+FFFF alone, without a leading zero; lower-case hex; no `\u` form of a
+// control JSON writes short. On the code before, the pairs, the braced forms and the upper-case hex were read.
+test('only an escape the kit writes for a hidden character reads back, and two surrogate escapes of a character it prints as it is stay text (the re-review of 74647cc, C15c-F1)', () => {
+  const { unescapePrinted } = render;
+  const BS = String.fromCharCode(92);
+  const unit = (code) => String.fromCharCode(code);
+  const esc4 = (code) => `${BS}u${code.toString(16).padStart(4, '0')}`;
+  const pair = (code) => { const s = String.fromCodePoint(code); return esc4(s.charCodeAt(0)) + esc4(s.charCodeAt(1)); };
+  // Text the kit never writes for a hidden character stays text: two surrogate escapes of an emoji or of a bold
+  // digit, a braced escape below U+10000 or with a leading zero, upper-case hex, LF and TAB in JSON's `\u` form.
+  for (const text of [pair(0x1f600), pair(0x1d7d7), `${BS}u{a}`, `${BS}u{200b}`, `${BS}u{0e0041}`, `${BS}u200B`, esc4(0xa), esc4(0x9)]) {
+    assert.equal(unescapePrinted(text), text, JSON.stringify(text));
+  }
+  // What the kit writes reads back: two escapes of a tag character, JSON's escape of ESC, a lone surrogate.
+  assert.equal(unescapePrinted(pair(0xe0041)), String.fromCodePoint(0xe0041));
+  assert.equal(unescapePrinted(`${esc4(0x1b)}[2J`), `${unit(0x1b)}[2J`);
+  assert.equal(unescapePrinted(`a${esc4(0xd83d)}b`), `a${unit(0xd83d)}b`);
+  // A lone surrogate escape pairs with nothing here: not with the escapes after it, not with a raw partner on either side.
+  assert.equal(unescapePrinted(`${esc4(0xd83d)}${pair(0x1f600)}`), `${unit(0xd83d)}${pair(0x1f600)}`);
+  assert.equal(unescapePrinted(`${esc4(0xd83d)}${unit(0xde00)}`), `${esc4(0xd83d)}${unit(0xde00)}`);
+  assert.equal(unescapePrinted(`${unit(0xd83d)}${esc4(0xde00)}`), `${unit(0xd83d)}${esc4(0xde00)}`);
+  // The re-review's quote: each letter and digit of the sentence as the two escapes of its bold form, which shows
+  // none of them - not found, in `anchorFound` and through the citations check; nor is the figure alone so written.
+  const sentence = 'The free plan allows 10 requests per minute per team.';
+  const bold = Array.from(sentence, (ch) => {
+    const c = ch.codePointAt(0);
+    if (c >= 65 && c <= 90) return pair(0x1d400 + c - 65);
+    if (c >= 97 && c <= 122) return pair(0x1d41a + c - 97);
+    if (c >= 48 && c <= 57) return pair(0x1d7ce + c - 48);
+    return ch;
+  }).join('');
+  assert.equal(anchorFound([bold], `Pricing. ${sentence} More.`), false, 'a quote spelled in escapes was found');
+  assert.equal(anchorFound([`The free plan allows ${pair(0x1d7cf)}${pair(0x1d7ce)} requests per minute per team.`], `Pricing. ${sentence} More.`), false);
+  const judged = quotedToken(sentence, `Free plan: 10 requests per minute. [quote: ${bold}]`);
+  assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.severity), ['fail'], JSON.stringify(judged.map((f) => `${f.severity} ${f.rule}`)));
+});
+
+// The re-review of 90d6b4e (2026-11-09), C41-F1: a surrogate escape with no partner beside it is read as its code unit,
+// as `printable` writes a half an excerpt's cut left alone, and two of them with a character between that the
+// comparison drops later - a zero-width space or its escape, a soft hyphen's escape, `_`, `*`, a backtick, a backslash,
+// an empty link - stood together after that drop and formed the character they name: a quote in an astral script, or
+// of emoji, written wholly in such escapes was found, though GitHub shows none of its letters (the re-review's
+// f1-split-halves page, rendered in both modes). The comparison now drops every lone surrogate first. A quote copied to
+// the end of an excerpt cut inside a pair is still found (the re-review of 74647cc's A3). On the code before, every
+// split shape here was found.
+test('two lone surrogate escapes with a character the comparison drops between them do not join, and a quote ending in a cut half is still found (the re-review of 90d6b4e, C41-F1)', () => {
+  const C = (...codes) => String.fromCodePoint(...codes);
+  const BS = C(92);
+  const esc4 = (code) => `${BS}u${code.toString(16).padStart(4, '0')}`;
+  const split = (code, between) => { const s = C(code); return `${esc4(s.charCodeAt(0))}${between}${esc4(s.charCodeAt(1))}`; };
+  const sentence = (x) => `Most of the reviewers rated the new release ${x} in the survey last week.`;
+  const capture = `Reviews. ${sentence(C(0x1f600))} End.`;
+  assert.equal(anchorFound([sentence(C(0x1f600))], capture), true, 'the sentence as typed is found');
+  for (const between of [C(0x200b), esc4(0x200b), `${BS}xad`, '_', '*', '`', BS, '[](x)']) {
+    const quote = sentence(split(0x1f600, between));
+    assert.equal(anchorFound([quote], capture), false, `halves split by ${JSON.stringify(between)}: found`);
+    assert.equal(normalizeForMatch(quote).includes(C(0x1f600)), false, `halves split by ${JSON.stringify(between)}: compared as the emoji`);
+  }
+  // Three words of Adlam, every letter as its two escapes with an underscore between: GitHub shows only escapes.
+  const words = [[0x1e922, 0x1e923, 0x1e924, 0x1e925, 0x1e926], [0x1e930, 0x1e931, 0x1e932, 0x1e933, 0x1e934], [0x1e940, 0x1e941, 0x1e942, 0x1e936, 0x1e937]];
+  const typed = words.map((word) => C(...word)).join(' ');
+  const spelled = words.map((word) => word.map((code) => split(code, '_')).join('')).join(' ');
+  assert.equal(anchorFound([typed], `Text. ${typed} End.`), true, 'the words as typed are found');
+  assert.equal(anchorFound([spelled], `Text. ${typed} End.`), false, 'the words written in split escapes are found');
+  const judged = quotedToken(`Text. ${typed} End.`, `An Adlam sentence. [quote: ${spelled}]`);
+  assert.deepEqual(judged.filter((f) => f.rule === 'quote-not-found').map((f) => f.severity), ['fail'], JSON.stringify(judged.map((f) => `${f.severity} ${f.rule}`)));
+  // An excerpt cut inside a pair prints the half it kept alone; a quote copied to that end, or from that start, is found.
+  assert.equal(anchorFound([`Most of the reviewers rated the new release ${esc4(0xd83d)}`], capture), true, 'a quote ending in a cut half');
+  assert.equal(anchorFound([`${esc4(0xde00)} in the survey last week.`], capture), true, 'a quote starting with a cut half');
+});
+
+// The re-review of 74647cc, C15c-F2: the comparison reads a capture's own text shaped like the kit's escapes too, so
+// that a quote copied from it and the text compare as one (ADR-0238), and verdicts moved both ways for a capture of
+// code or a specification. Kept, as ADR-0238's amendment decides: read on the quote's side alone, a quote copied
+// word for word from such a capture would fail (B3). Pinned, as the spacing rule's merges are: a quote that leaves
+// such a text out is found (B1), and one that drops its backslash is not (C1) - the other way round before ADR-0238.
+// A guard: it held on the code before.
+test("a capture's own escape text compares as the character it names, and a quote copied from it as one (the re-review of 74647cc, C15c-F2)", () => {
+  const BS = String.fromCharCode(92);
+  const b1 = `Rules. Passwords may not contain ${BS}u200b characters in this field. End.`;
+  assert.equal(anchorFound(['Passwords may not contain characters in this field.'], b1), true, 'KNOWN: B1, the escape text left out, is found');
+  const c1 = `Docs. Insert ${BS}u200b between the two words to allow a break. End.`;
+  assert.equal(anchorFound(['Insert u200b between the two words to allow a break.'], c1), false, 'KNOWN: C1, its backslash dropped, is not found');
+  assert.equal(anchorFound([`Insert ${BS}u200b between the two words to allow a break.`], c1), true, 'C1 copied as it stands');
+  const code = `Call printf("Hello${BS}x0aWorld") to print two lines.`;
+  assert.equal(anchorFound([code], `Code. ${code} End.`), true, 'B3: copied as the capture shows it');
 });

@@ -4,11 +4,12 @@
 // With no arguments it prints the prior on record, or says there is none. Registering is
 // the only thing it refuses to do twice, and the only thing it refuses to do late.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, operatorPath, kitCommand, writeFailure } from '../lib/core.mjs';
 import { readLedger } from '../lib/corpus.mjs';
 import { readPrior, readPriorSource, registerPrior, unrecordedDetail, MIN_PRIOR, PRIOR_PATH } from '../lib/prior.mjs';
-import { heading } from '../lib/render.mjs';
-import { isGated } from '../lib/gate.mjs';
+import { heading, printableLine, printableLines, printsAsTyped } from '../lib/render.mjs';
+import { isGatedOrRefuse } from '../lib/gate.mjs';
 import { GATE_MARKERS } from '../lib/scaffold.mjs';
 const { flags, positional } = parseFlags(process.argv.slice(2));
 // The prior is the words given, or --file's contents; beside --file, words are stray.
@@ -39,7 +40,7 @@ where it is labelled as hindsight.
 
 // As brief and timeline: outside a project there is nothing to register a prior FOR, and
 // registering one wrote research/PRIOR.md and a ledger - which made the folder gated.
-if (!isGated(root)) {
+if (!isGatedOrRefuse('prior', root, { done: 'Nothing was read or written.' })) {
   process.stderr.write(`prior: ${root} is not a research project - it holds none of ${GATE_MARKERS.join(', ')}. Nothing was written.\n`
     + `Run this from the project folder, or make one: ${kitCommand('new-project.mjs', '<dir> --topic "<topic>"')}\n`);
   process.exit(2);
@@ -59,10 +60,12 @@ if (typeof flags.file === 'string') {
 }
 
 // Where the prior stands, in the words every reader of it uses: the gate fails both late
-// states, so neither may read back as "before anything was collected" (#352, #353).
+// states, so neither may read back as "before anything was collected" (#352, #353). What it quotes of the
+// corpus - the names of captures on disk, the ledger's seq - and the prior's own text print through the printable
+// family (ADR-0218, amended), as every line that quotes what the kit did not write.
 function standing(prior) {
   if (prior.scrapesBefore) return `AFTER ${prior.scrapesBefore} page(s) were collected`;
-  if (prior.unrecorded) return `but nothing shows it came first: ${unrecordedDetail(prior.unrecorded)}`;
+  if (prior.unrecorded) return `but nothing shows it came first: ${printableLine(unrecordedDetail(prior.unrecorded))}`;
   return 'before anything was collected';
 }
 
@@ -78,20 +81,24 @@ if (source === null) {
   }
   const scrapes = entries.filter((e) => e.op === 'scrape').length;
   process.stdout.write(`${heading('prior')}
-registered  seq ${prior.entry.seq} of ${entries.length}, ${standing(prior)}
+registered  seq ${printableLine(prior.entry.seq)} of ${entries.length}, ${standing(prior)}
 collected   ${scrapes} page(s) since
 file        ${PRIOR_PATH}
 
-${prior.text.trim()}
+${printableLines(prior.text.trim())}
 `);
   process.exit(prior.precedes ? 0 : 1);
 }
 
 try {
-  const entry = registerPrior(root, source);
   // The position is READ from the ledger, never asserted (#352): the success line said "before
-  // any page was collected" as a constant, over an entry the ledger placed after a scrape.
-  const prior = readPrior(root, { entries: readLedger(root).entries });
+  // any page was collected" as a constant, over an entry the ledger placed after a scrape. It is
+  // judged from the ledger the registration read under its lock, with the entry it chained: read
+  // back after it, a reading another program refused was no ledger, and a prior on record before
+  // every page was "the gate will fail it", exit 1 (round 5 of the phase-2 review of the locks,
+  // 2026-11-13, F7).
+  const { entry, entries, onDisk } = registerPrior(root, source);
+  const prior = readPrior(root, { entries, onDisk });
   if (!prior.precedes) {
     process.stderr.write(`registered at seq ${entry.seq}, ${standing(prior)} - the gate will fail it.\n`);
     process.exit(1);
@@ -101,6 +108,7 @@ try {
     + `Collect next. Whatever comes back, this is what you thought first.\n`);
   process.exit(0);
 } catch (err) {
-  process.stderr.write(`${writeFailure(err, root) ?? err.message}\n`);
+  // The working folder as it is, as research.mjs prints a refusal (ADR-0218, decision 5, amended 2026-11-13).
+  process.stderr.write(`${writeFailure(err, root) ?? printableLines(err.message, { asGiven: printsAsTyped(root) ? [root] : [] })}\n`);
   process.exit(2);
 }

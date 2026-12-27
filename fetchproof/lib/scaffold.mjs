@@ -7,8 +7,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PATHS, resolve, exists, isDirectory, readText, writeText, ensureDir, listFiles, today, keepBackup } from './core.mjs';
-import { readCorpus } from './corpus.mjs';
+import {
+  PATHS, resolve, exists, isDirectory, readText, readTextOrAbsent, readDocument, readJson, writeText, ensureDir, listFiles, today, keepBackup, ownPath, homeDir,
+  shellPath,
+} from './core.mjs';
+import { readCorpus, escapeLine } from './corpus.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const KIT_ROOT = path.resolve(here, '..');
@@ -44,7 +47,9 @@ export function hookExecutability(file) {
   if (process.platform === 'win32') return { ok: true, reason: 'no-executable-bit-on-this-platform', file };
   const mode = fs.statSync(file).mode & 0o777;
   if (mode & 0o111) return { ok: true, reason: 'executable', file, mode };
-  return { ok: false, reason: 'not-executable', file, mode, fix: `chmod +x ${file}` };
+  // The hook's path as the kit's own commands name one: a white space in it split it (the phase-2 review of the CLI output
+  // and escaping, round 4, 2026-11-15, finding 7).
+  return { ok: false, reason: 'not-executable', file, mode, fix: `chmod +x ${shellPath(file)}` };
 }
 
 // ---------------------------------------------------------------- template rendering
@@ -63,7 +68,7 @@ const BACKUP_DIR = 'research/backups';
  * topic, date or kit spelling it was written with. Forcing a new topic over one has nothing
  * to keep (#301), as `brief --force` keeps nothing of an unedited draft.
  */
-function isUneditedTemplate(source, text) {
+export function isUneditedTemplate(source, text) {
   const fold = (value) => String(value).replace(/\r\n/g, '\n');
   const literal = fold(source).split(/\{\{[A-Z_]+\}\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return new RegExp(`^${literal.join('[^\\n]*')}$`).test(fold(text));
@@ -85,7 +90,9 @@ function isUneditedTemplate(source, text) {
  */
 export function unresolvedPlaceholders(text) {
   const prose = String(text).replace(/`[^`\n]*`/g, ' ');
-  return [...new Set([...prose.matchAll(/\{\{([A-Z_]+)\}\}/g)].map((m) => m[1]))];
+  // The kit's own names alone: `--topic 'Mustache {{NAME}} templating'` scaffolded a project that failed this check, and nothing its
+  // operator could write cleared it (Fable's review, 2026-12-24, F-92).
+  return [...new Set([...prose.matchAll(/\{\{(TOPIC|DATE|KIT|SLUG)\}\}/g)].map((m) => m[1]))];
 }
 
 function walk(dir, base = dir, out = []) {
@@ -116,27 +123,53 @@ const MERGE_MARK = '# fetchproof: the kit\'s rules, added because this file alre
 export function missingKitLines(root, rel, templateDir = TEMPLATE_DIR) {
   const own = readText(resolve(root, rel));
   if (own === null) return [];
+  return kitLinesMissing(own, readText(path.join(templateDir, ...rel.split('/')), ''));
+}
+
+/** `missingKitLines` for texts already read: the rule lines of `kit` that `own` lacks. */
+function kitLinesMissing(own, kit) {
   // Compared with whitespace collapsed: aligned columns are the same rule.
   const norm = (line) => line.trim().replace(/\s+/g, ' ');
   const have = new Set(own.split(/\r?\n/).map(norm));
-  const kit = readText(path.join(templateDir, ...rel.split('/')), '');
   return kit.split(/\r?\n/).map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#') && !have.has(norm(line)));
 }
 
 /** The first line of the kit's AGENTS.md: a file without it is somebody else's. */
-const AGENTS_MARK = '# Research-first project bootstrap';
+export const AGENTS_MARK = '# Research-first project bootstrap';
 
 /** Structure is always repaired; content is never clobbered without `force`. */
 /** The topic a project gets when none is given: a placeholder, never a topic. */
 export const UNTITLED_TOPIC = 'Untitled topic';
 
-export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.agents/fetchproof', force = false, templateDir = TEMPLATE_DIR, date = today() } = {}) {
+/** The kit's standard place as a project that travels spells it. Each shell the scaffold's commands are written for reads it inside double quotes. */
+export const TRAVELLING_KIT = '$HOME/.agents/fetchproof';
+
+/**
+ * How a new project spells the kit at `kit` where `--kit` does not say. The files that hold it are pushed and read on another machine:
+ * spelled in full they gave away the account's name, and told a builder to run its first command at a path its machine does not have
+ * (Fable's review, 2026-12-24, F-93). So it is the standard place's spelling, but where `$HOME` does not lead a shell to it here: for a kit
+ * that stands elsewhere, and where a shell's home is not the one the kit goes by - Git's sh takes HOMEDRIVE and HOMEPATH before USERPROFILE.
+ */
+export function kitSpelling(kit, { env = process.env, home = homeDir() } = {}) {
+  const shells = env.HOME || (env.HOMEDRIVE && env.HOMEPATH ? `${env.HOMEDRIVE}${env.HOMEPATH}` : home);
+  const same = (a, b) => path.relative(path.resolve(a), path.resolve(b)) === '';
+  return same(kit, path.join(home, '.agents', 'fetchproof')) && same(shells, home) ? TRAVELLING_KIT : kit;
+}
+
+export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = TRAVELLING_KIT, force = false, templateDir = TEMPLATE_DIR, date = today() } = {}) {
   // `force` re-scaffolds around whatever is here, and a ledger with entries is evidence that
   // is never edited: templates written around it left captures no row cites, the state
   // handoff exists to catch (#301). Refused before anything is written.
+  //
+  // Every file the scaffold reads to decide a write - this ledger, a file it merges the kit's rules into, a file
+  // `force` replaces and keeps, the template it writes - is read once, before anything is written, and one that is
+  // there and cannot be read is refused, FILE_UNREADABLE, with nothing written (`readTextOrAbsent`, ADR-0252). Read
+  // as the empty text, a reading another program refused for a moment counted no ledger entries and wrote templates
+  // around a collected corpus, kept no backup of a file `force` replaced, and wrote the operator's .gitignore as the
+  // kit's lines alone (named not covered by ADR-0252, the sweep of its class, 2026-11-10).
   if (force) {
-    const entries = (readText(resolve(dir, PATHS.ledger), '') ?? '').split(/\r?\n/).filter((line) => line.trim()).length;
+    const entries = readTextOrAbsent(resolve(dir, PATHS.ledger), '').split(/\r?\n/).filter((line) => line.trim()).length;
     if (entries) {
       const rows = readCorpus(dir).evidence.length;
       const err = new Error(`${dir} holds a collected corpus (${entries} ledger ${entries === 1 ? 'entry' : 'entries'}, ${rows} evidence ${rows === 1 ? 'row' : 'rows'}) - `
@@ -145,6 +178,25 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
       throw err;
     }
   }
+  // Each template file's step, with the texts it is written from, read here, before the first write. Without
+  // `force` a file already here is kept unread, but for one the kit's rules are merged into. With it such a file is
+  // merged too: replaced by the kit's, a .gitignore no longer ignored what its operator had listed, and the next
+  // `git add -A` staged his secrets.json (Fable's review, 2026-12-24, F-29).
+  //
+  // Each file the scaffold writes is a file of the project, judged by the kit's one rule before it is read and before
+  // the first write (`ownPath`, ADR-0270): a clone's link at a file it merges the kit's rules into or `force` replaces,
+  // or at a folder it keeps a .gitkeep in, was written through, to the file it named outside the project (the phase-2
+  // review of the locks, round 8, 2026-11-15: the class of the two writers it found outside its task). A backup `force`
+  // keeps is judged where it is named, by `keepBackup`.
+  const steps = templateFiles(templateDir).map((rel) => {
+    const target = resolve(dir, rel);
+    const there = exists(target);
+    if (there && !force && !MERGED_FILES.includes(rel)) return { rel, keep: true };
+    ownPath(dir, target);
+    const own = there ? readDocument(target, null) : null;
+    const source = readTextOrAbsent(path.join(templateDir, ...rel.split('/')), '');
+    return { rel, target, own, source, merge: own !== null && MERGED_FILES.includes(rel) };
+  });
   const written = [];
   const skipped = [];
   const merged = [];
@@ -155,6 +207,11 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   // it was already a kit project - its research/ folder - not that the operator had a
   // .gitignore of their own there (found 2026-09-27).
   const existed = isDirectory(resolve(dir, 'research'));
+  // A folder's .gitkeep, judged as the template files are above, before the first write.
+  for (const entry of LAYOUT) {
+    const keep = path.join(resolve(dir, entry.path), '.gitkeep');
+    if (entry.dir && !exists(keep)) ownPath(dir, keep);
+  }
 
   for (const entry of LAYOUT) {
     const abs = resolve(dir, entry.path);
@@ -177,34 +234,40 @@ export function scaffoldProject(dir, { topic = UNTITLED_TOPIC, kit = '$HOME/.age
   // an empty plan and collects nothing, reporting a corpus problem about a file the
   // operator never edited. A backslash or a newline does the same.
   //
-  // Escaped per FILE rather than per token: the markdown templates want the topic
-  // verbatim, and escaping it there would put `\"` into prose. `JSON.stringify` minus its
-  // surrounding quotes is exactly the string-interior encoding these templates need.
+  // Escaped per FILE rather than per token: the markdown templates want the topic as
+  // Markdown (below), and escaped for JSON there it would put `\"` into prose. `JSON.stringify`
+  // minus its surrounding quotes is exactly the string-interior encoding these templates need.
   const jsonTokens = Object.fromEntries(
     Object.entries(tokens).map(([name, value]) => [name, JSON.stringify(String(value)).slice(1, -1)]),
   );
+  // And one substituted into Markdown, FOR Markdown. The topic is text from outside - a flag, a
+  // builder's request, a remote agent's `collect` - and written as it stood into the contract's
+  // heading and the map's Topic section, `Styling the <select> element` or a PHP processing
+  // instruction put both tables in doubt: in CI the gate failed after the paid collection (the
+  // fresh-eyes re-review of ab08129, F1). The Markdown templates take it as one line that shows it
+  // (`escapeLine`); plan.json keeps it as given.
+  const markdownTokens = { ...tokens, TOPIC: escapeLine(topic) };
 
-  for (const rel of templateFiles(templateDir)) {
-    const target = resolve(dir, rel);
-    if (exists(target) && !force && MERGED_FILES.includes(rel)) {
+  for (const step of steps) {
+    if (step.keep) { skipped.push(step.rel); continue; }
+    const { rel, target, own, source } = step;
+    if (step.merge) {
       // Appended, so the operator's lines keep their order and the kit's negations
-      // (`!research/raw/.fetches.jsonl`) come after any broader rule of theirs.
-      const missing = missingKitLines(dir, rel, templateDir);
+      // (`!research/raw/.fetches.jsonl`) come after any broader rule of theirs - to the text read above, the one
+      // reading that also found the rules missing.
+      const missing = kitLinesMissing(own, source);
       if (!missing.length) { skipped.push(rel); continue; }
-      const own = readText(target, '');
       writeText(target, `${own.replace(/\s*$/, '')}\n\n${MERGE_MARK}\n${missing.join('\n')}\n`);
       merged.push(rel);
       continue;
     }
-    if (exists(target) && !force) { skipped.push(rel); continue; }
-    const source = readText(path.join(templateDir, ...rel.split('/')), '');
-    const body = renderTemplate(source, rel.endsWith('.json') ? jsonTokens : tokens);
+    const body = renderTemplate(source, rel.endsWith('.json') ? jsonTokens : rel.endsWith('.md') ? markdownTokens : tokens);
     // What `force` replaces is kept, as `brief --force` keeps a brief (#301) - unless it is
     // the template as scaffolded, with nobody's edit in it. A file under research/ is kept
     // beside itself; scaffolding outside it (AGENTS.md, .gitignore, docs/ARCHITECTURE.md) is
     // kept under research/backups/, because phase 1 may commit research/ and the root
     // scaffolding names only, so `<file>.bak-<date>` beside AGENTS.md blocked the next commit.
-    const before = exists(target) ? readText(target, '') : '';
+    const before = own ?? '';
     if (before.trim() && before !== body && !isUneditedTemplate(source, before)) {
       backups.push(keepBackup(dir, rel.startsWith('research/') ? rel : `${BACKUP_DIR}/${rel}`, before, date));
     }
@@ -244,11 +307,14 @@ export function validateProject(root) {
       detail: `${entry.path} is missing from the project shape`,
     });
   }
+  // A name the project's own topic holds is the topic's, written where the topic is - unless the topic is that name, a plan never rendered.
+  const topic = String(readJson(resolve(root, PATHS.plan), null)?.topic ?? '').trim();
+  const own = /^\{\{[A-Z]+\}\}$/.test(topic) ? [] : unresolvedPlaceholders(topic);
   for (const entry of LAYOUT) {
     if (entry.dir) continue;
     const text = readText(resolve(root, entry.path));
     if (text === null) continue;
-    const tokens = unresolvedPlaceholders(text);
+    const tokens = unresolvedPlaceholders(text).filter((token) => !own.includes(token));
     if (!tokens.length) continue;
     findings.push({
       severity: 'fail',

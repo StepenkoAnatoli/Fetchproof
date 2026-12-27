@@ -4,10 +4,11 @@
 // It asks the arrival question and names whatever is missing. It cannot repair anything:
 // the machine that asks cannot collect the missing bytes.
 
+import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, exitAfterFlush } from '../lib/core.mjs';
-import { verifyHandoff, handoffRemedy } from '../lib/handoff.mjs';
+import { verifyHandoff, handoffRemedy, CORPUS_ADD } from '../lib/handoff.mjs';
 import { machineRole } from '../lib/machine.mjs';
-import { heading } from '../lib/render.mjs';
+import { heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'json']);
@@ -21,8 +22,9 @@ if (flags.help) {
   node fetchproof/bin/handoff.mjs [--json]
 
 Checks that research/raw/.fetches.jsonl is present and non-empty, that research/EVIDENCE.md
-is here with its table, that every capture an evidence row names is on disk, and that the
-chain verifies. Exit 1 names what is missing, and the remedy depends on the cause.
+is here with its table, and with rows where the ledger records captures, that every capture a
+row names is on disk, and that the chain verifies. Exit 1 names what is missing, and the
+remedy depends on the cause.
 
 It checks integrity, not currency: OK means the corpus arrived as it was fetched, not that
 the pages still say the same today. The OK line ends with the days the captures were
@@ -34,7 +36,7 @@ fetched and the oldest one's age.
 const report = verifyHandoff(root);
 
 if (flags.json) {
-  process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+  process.stdout.write(`${printableJson(JSON.stringify(report, null, 2))}\n`);
   await exitAfterFlush(report.ok ? 0 : 1);
 }
 
@@ -49,7 +51,10 @@ if (report.ok) {
   // The corpus arrived whole; whether anyone reviewed the handoff is a separate fact, and
   // phase 2 starts from the brief.
   if (report.brief.state === 'draft') {
-    process.stdout.write(`\nnote: research/BRIEF.md is a draft - ${report.brief.todo.join(', ')} still TODO. It is not a reviewed\n`
+    const { todo, hidden } = report.brief;
+    const said = [todo.filter((key) => !hidden[key]).join(', '), ...Object.entries(hidden).map(([key, line]) => `${key} hidden by what its line ${line} opens`)];
+    if (said[0]) said[0] += ' still TODO';
+    process.stdout.write(`\nnote: research/BRIEF.md is a draft - ${said.filter(Boolean).join('; ')}. It is not a reviewed\n`
       + 'handoff: ask whoever ran phase 1 to answer those sections before building on it.\n');
   } else if (report.brief.state === 'template') {
     process.stdout.write('\nnote: research/BRIEF.md has not been drafted - there is no handoff to build from yet.\n');
@@ -61,14 +66,19 @@ if (report.ok) {
 // has not been collected yet, on this very machine (the doctor says the same).
 if (report.nothingCollected && machineRole() === 'collector') {
   process.stdout.write(`handoff: nothing to hand off yet - nothing has been collected in this project.\n\n`
-    + `Collect it here, then commit research/ including research/raw/ and its dotfiles:\n  ${kitCommand('research.mjs')}\n`);
+    + `Collect it here, then commit the corpus and push it, with the files new-project.mjs wrote beside research/:\n`
+    + `${[kitCommand('research.mjs'), ...CORPUS_ADD].map((line) => `  ${line}\n`).join('')}`);
   process.exit(1);
 }
 
+// A finding quotes the evidence rows and the ledger it checked - a Raw cell, a URL, a capture's name - and the remedy
+// names the files it is about, so a finding prints as one line of `printableLine` and the remedy, whose line feeds
+// are the kit's, through `printableLines`: an ESC sequence or a vertical tab in a Raw cell reached the
+// builder's terminal raw (ADR-0218, amended).
 process.stdout.write(`${heading('handoff FAILED')}\n`);
 for (const finding of report.findings.filter((f) => f.name !== 'handoff-remedy')) {
-  process.stdout.write(`  ${finding.name}  ${finding.detail}\n`);
+  process.stdout.write(`  ${finding.name}  ${printableLine(finding.detail ?? '')}\n`);
 }
 const remedy = handoffRemedy(report);
-if (remedy) process.stdout.write(`\n${remedy}\n`);
+if (remedy) process.stdout.write(`\n${printableLines(remedy)}\n`);
 await exitAfterFlush(1);

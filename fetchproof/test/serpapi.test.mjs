@@ -80,6 +80,20 @@ test('TR-2: an empty result set is a SUCCESS with no candidates, not a failure',
   assert.equal(r.searchesUsed, 1, 'the vendor bills an empty result set as one search');
 });
 
+// The phase-2 review of the docs, round 5, 2026-12-24, finding 3: SerpAPI sets `error` for a failed search and for one Google has
+// no results for, and tells them apart by the status (serpapi.com/api-status-and-error-codes, read 2026-12-24). Both were read as
+// failures, so the second was a search left to ask again, bought again by each run and counted by none.
+test('TR-2: the documented answer to a search with no results is a success that costs one, though it carries an error', () => {
+  const said = "Google hasn't returned any results for this query.";
+  const ask = (status) => serpapi.search('q', { key: SENTINEL, job: stubJob({ ok: true, statusCode: 200, payload: { search_metadata: { id: 'x', ...(status ? { status } : {}) }, search_information: { organic_results_state: 'Fully empty' }, error: said } }) });
+  const empty = ask('Success');
+  assert.deepEqual([empty.ok, empty.results, empty.searchesUsed, empty.searchId, empty.error], [true, [], 1, 'x', undefined]);
+  for (const status of ['Error', 'Processing', '']) {
+    const failed = ask(status);
+    assert.deepEqual([failed.ok, failed.error, failed.searchesUsed], [false, said, undefined], status || 'no status');
+  }
+});
+
 test('TR-2: a payload with no organic_results at all is empty, not a crash', () => {
   const r = serpapi.search('q', { key: SENTINEL, job: stubJob({ ok: true, payload: { search_metadata: { id: 'x' } } }) });
   assert.equal(r.ok, true);
@@ -193,6 +207,9 @@ test('TR-4: transport failures are returned, never thrown (IR-6)', () => {
     assert.equal(r.ok, false);
     assert.equal(r.error, error);
   }
+  // One given up on had been sent, so what it cost is not known, and is said so (Fable's review, 2026-12-24, F-131).
+  const late = serpapi.search('q', { key: SENTINEL, job: stubJob({ ok: false, unanswered: true, error: 'no answer within 2s - the request was abandoned; a retry may succeed' }) });
+  assert.equal(late.error, 'no answer within 2s - the request was abandoned; a retry may succeed. SerpAPI may still have run the search and counted it');
 });
 
 test('TR-4: one search makes exactly ONE request - no retry loop inside the adapter', () => {
@@ -253,6 +270,7 @@ test('SR-2: a query CONTAINING the key is refused, and nothing is transmitted', 
   assert.match(r.error, /contains your SerpAPI key/);
   assert.match(r.error, /Nothing was transmitted/);
   assert.equal(JSON.stringify(r).includes(SENTINEL), false, 'the refusal itself leaked the key');
+  assert.equal(r.textRefused, true, 'refused for its text: a run does not name it as a search to ask again');
 });
 
 test('SR-2: command() redacts a key inside the query even when called directly', () => {
