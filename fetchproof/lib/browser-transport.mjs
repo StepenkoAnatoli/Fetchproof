@@ -390,6 +390,9 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   const notText = (type, statusCode) => ({ ok: false, url: target, transport: name, cmd, statusCode,
     error: `the response is ${type}, which is not text - the browser transport cannot keep a faithful copy of it. `
       + 'Fetch it with --transport firecrawl-cli, which converts documents such as PDFs to text, or cite an HTML page that carries the same text.' });
+  const aDownload = (type, contentDisposition, statusCode) => ({ ok: false, url: target, transport: name, cmd, statusCode,
+    error: `the response is a download (${type || 'no Content-Type'}${isAttachment(contentDisposition) ? ', Content-Disposition: attachment' : ''}), which the browser does not show - nothing is kept. `
+      + 'Fetch it with --transport http-keyless, which reads the response itself.' });
   const result = render(binary, browserArgs(target, { ...(uid === undefined ? {} : { uid }), timeout }), { url: target, env, timeout, allowInternalRedirects, ...(allowMadeUpAddresses ? { allowMadeUpAddresses } : {}) });
   // Why the browser stopped, in its own words: the last FATAL line, else the last ERROR line,
   // else the last line. Learned from live runs on 2026-09-29: a crash ends its stderr with a
@@ -434,10 +437,7 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
   if (result.download) {
     const { statusCode, contentType, contentDisposition } = result.download;
     const type = contentType.split(';')[0].trim();
-    if (bodyKind(contentType) === 'binary') return notText(type, statusCode);
-    return { ok: false, url: target, transport: name, cmd, statusCode,
-      error: `the response is a download (${type || 'no Content-Type'}${isAttachment(contentDisposition) ? ', Content-Disposition: attachment' : ''}), which the browser does not show - nothing is kept. `
-        + 'Fetch it with --transport http-keyless, which reads the response itself.' };
+    return bodyKind(contentType) === 'binary' ? notText(type, statusCode) : aDownload(type, contentDisposition, statusCode);
   }
   if (result.truncated) {
     return { ok: false, url: target, transport: name, cmd, error: `the rendered page is larger than ${MAX_PAGE_BYTES / (1024 * 1024)} MiB - not kept (ADR-0082)` };
@@ -559,6 +559,9 @@ export function scrape(url, { render = renderGuarded, browserPath = null, env = 
       }
       return notText(type, shown.statusCode);
     }
+    // The page asked for is a download, and the browser ended by itself, with an empty document, before the guard child had
+    // read the answer: the same refusal as when the child ended the render (ADR-0185, amended 2026-12-27).
+    if (!moved && isAttachment(observed.contentDisposition)) return aDownload(observed.contentType.split(';')[0].trim(), observed.contentDisposition, observed.statusCode);
     // A text file the page moved itself to with `Content-Disposition: attachment` is a download, which never commits: the
     // dump is the page asked for, judged by its own type below, graded partial with the download named. It had been read
     // as the file rendered as a document - its title dropped, its scripts kept as text (round 4, F8). A binary one is

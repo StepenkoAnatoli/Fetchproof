@@ -145,3 +145,16 @@ as partial, as it was. A policy of the machine on downloads outranks a profile's
 folder of its own, as one packaged as a snap has, sees neither the profile nor the log (neither was tried). The two
 refusals are new: the freeze (ADR-0117) is lifted for them by the owner's decision of 2026-12-24
 (`fetchproof-audit-rest-owner-decisions.md`). Revisit when a Chromium saves a page's file on this profile.
+
+## Amendment, 2026-12-27 - a browser that ends by itself on a page that is a file
+
+Chrome does not always wait after it gave a file up: at times it prints an empty document and ends, before the guard child has
+read the answer from the log. The transport then said of a CSV that "it may be a file", and read an HTML attachment as an empty
+page. Two of four Linux legs of CI met it in one run, on code that had passed all four that morning. The LIVE test found it.
+
+The transport now reads `Content-Disposition: attachment` of the page asked for in the finished log as well, and refuses it in
+the same words as when the child ended the render. A file of a type that is not text keeps ADR-0105's words. A page that moved
+itself to a file is judged as before. A file with no attachment header, which the browser gave up by its type, keeps the older
+words in that case: the log does not say that it was given up.
+
+Rejected: a test that takes either wording. The reader would still be told less than the log holds.

@@ -427,6 +427,12 @@ test('a page that is a file is refused as one, and a render the guard child ende
     assert.equal(standingFailure(r.error), null, 'another route reads it');
   }
   for (const code of ['EPROFILE', 'EFBIG']) assert.equal(at(code).error, 'said by the guard child');
+  // A browser that ended by itself, with an empty document, before the guard child had read the answer (two legs of CI, 2026-12-27).
+  const asked = 'https://x.example/q3';
+  for (const type of ['text/csv', 'text/html']) {
+    const ended = scrapeWith(asked, '<html><head></head><body></body></html>\n', netLog([[asked, 200, { headers: [`content-type: ${type}`, 'content-disposition: attachment; filename="q3"'] }]]));
+    assert.deepEqual([ended.ok, ended.statusCode, ended.error], [false, 200, file(type, 'attachment').error]);
+  }
 });
 
 // The same review, F6: Chromium renders whatever bytes come under a text/html label, so on real Chrome 154 random bytes
