@@ -1082,7 +1082,7 @@ const OPERAND_AFTER = new Set(['await', 'case', 'delete', 'do', 'else', 'in', 'i
  * Comments removed, and with `dropStrings` the string, template and regular-expression
  * literals too, keeping the code of each `${...}` substitution. Both halves are load-bearing:
  *
- *   - prose swallows imports. `import of \`release-validator.mjs\`` in a header comment
+ *   - prose swallows imports. `import of \`core.mjs\`` in a header comment
  *     is the first `import` a raw scan meets, and its match runs to the next `from '...'`
  *     - past `import fs from 'node:fs'`, which is then recorded as never imported.
  *   - strings are not code. `https://nodejs.org/api/fs.html` inside a quoted URL is not a
@@ -1493,8 +1493,8 @@ test('deployedDrift walks a folder link that loops back to an ancestor once', ()
   assert.deepEqual(drift.kit.extra, [], `a loop was walked more than once: ${drift.kit.extra.length} extra files`);
 });
 
-// Found 2026-10-04 (break-test pass 4, F1): the conformance runners import
-// `conformance_common.py`, CPython writes `bin/__pycache__/*.pyc`, `.gitignore` hides it from
+// Found 2026-10-04 (break-test pass 4, F1): the kit held Python files then, and one imported
+// `conformance_common.py`; CPython writes `bin/__pycache__/*.pyc`, `.gitignore` hides it from
 // git - and the deploy walk copied it into the installed kit, where `deployedDrift` then
 // counted it as a stale file on every machine that had run the suite before `doctor`.
 test('a Python bytecode cache in the checkout is neither deployed nor counted as drift', () => {

@@ -2179,7 +2179,7 @@ test('every CLI refuses a flag it does not know, before it does anything', () =>
   ];
   // Found 2026-10-11 (#271): four CLIs called refuseUnknownFlags and had no row here, so a new
   // CLI could be forgotten again. Every file under bin/ that refuses unknown flags by that name
-  // must have a row; a CLI with its own refusal (mcp-server, path-authority) is covered by its
+  // must have a row; a CLI with its own refusal (mcp-server) is covered by its
   // own tests.
   const refusing = fs.readdirSync(path.join(KIT_ROOT, 'bin'))
     .filter((name) => name.endsWith('.mjs') && /refuseUnknownFlags\(/.test(fs.readFileSync(path.join(KIT_ROOT, 'bin', name), 'utf8')));
@@ -2931,7 +2931,7 @@ test('preflight\'s closing line does not call every failure an unknown', () => {
 // Found 2026-09-27: five documented commands exited 2 on --help, and `artifact --bogus`
 // printed the help without naming the flag it did not know.
 test('every documented command exits 0 on --help and prints its usage to stdout', () => {
-  for (const bin of ['artifact.mjs', 'fi-sidecar-conformance.mjs', 'ledger-conformance.mjs', 'path-authority.mjs', 'researcher-release.mjs']) {
+  for (const bin of fs.readdirSync(path.join(KIT_ROOT, 'bin')).filter((name) => name.endsWith('.mjs'))) {
     const r = run(bin, ['--help'], { root: project() });
     assert.equal(r.status, 0, `${bin} --help exited ${r.status}`);
     assert.match(r.out, /usage|node /i, `${bin} printed its help somewhere other than stdout`);
@@ -3070,12 +3070,12 @@ test('preflight says when the brief was drafted under the other verdict', () => 
 });
 
 // Found 2026-09-27 (break-test): `selftest.mjs` run from any folder but the repository root
-// crashed at import - fi-validator-conformance reads `fetchproof/schemas/...` relative to
+// crashed at import - a test file read `fetchproof/schemas/...` relative to
 // the cwd - so no test ran and no count was printed. The suite now runs from the repository
 // root whatever the caller's cwd, and a relative result file still lands where it was asked.
 test('the suite runs from any cwd, and a relative result file lands in the caller\'s folder', () => {
   const root = tempDir('fp-suite-cwd-');
-  const r = run('selftest.mjs', ['fi-validator-conformance'], { root, env: { FETCHPROOF_RESULT_FILE: 'result.json' } });
+  const r = run('selftest.mjs', ['json-schema'], { root, env: { FETCHPROOF_RESULT_FILE: 'result.json' } });
   assert.equal(r.status, 0, `the suite failed from another cwd:\n${r.all.slice(0, 600)}`);
   assert.match(r.out, /\d+ passed, 0 failed/);
   const result = JSON.parse(fs.readFileSync(path.join(root, 'result.json'), 'utf8'));

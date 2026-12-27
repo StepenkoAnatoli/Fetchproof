@@ -1,15 +1,12 @@
 // Duplicate-key-safe JSON parsing.
 //
-// Extracted from release-validator.mjs on 2026-09-20. JSON.parse keeps the LAST duplicate
-// key silently; for a hashed record that is the difference between one payload and a
-// different payload with the SAME digest, so every validator in this kit parses through
-// here instead. It also refuses a UTF-8 BOM, which JSON.parse accepts and hashing does not.
+// JSON.parse keeps the LAST duplicate key silently, so one document can say two things. The package
+// validator parses a manifest through here instead, and `duplicateKey` in corpus.mjs names such a key in
+// a file a person wrote. It also refuses a UTF-8 BOM.
 /**
  * The deepest nesting any JSON this kit reads may have (ADR-0083). The reader recurses, so
- * without it a deep document surfaced as "Maximum call stack size exceeded"; and CPython's
- * canonicaliser gives out near 300 levels where Node went on for thousands, so the two
- * conformance runners disagreed on the same packet. 256 is below both; real documents
- * here are a handful of levels deep. `bin/conformance_common.py` enforces the same number.
+ * without it a deep document surfaced as "Maximum call stack size exceeded". Real documents
+ * here are a handful of levels deep.
  */
 export const MAX_JSON_DEPTH = 256;
 
@@ -80,7 +77,7 @@ class JsonReader {
       this.index += 1;
       // A "__proto__" key assigned with `=` runs the prototype setter instead of creating a
       // member: the member vanished from the canonical form, its fields became inherited,
-      // and Node hashed other bytes than JSON.parse and Python do (#336). Every other name,
+      // and Node hashed other bytes than JSON.parse does (#336). Every other name,
       // `constructor` included, is a writable data property and assigns as an own member.
       if (key === '__proto__') Object.defineProperty(result, key, { value: this.value(), enumerable: true, writable: true, configurable: true });
       else result[key] = this.value();

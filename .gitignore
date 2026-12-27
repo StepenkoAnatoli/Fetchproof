@@ -40,11 +40,7 @@ research/overrides.log
 # found un-ignored on 2026-09-29 (break-test PR #140).
 **/research-corpus.warc.gz
 
-# CPython bytecode. New as of 2026-09-20: the three Python conformance runners now
-# IMPORT a shared module (bin/conformance_common.py) instead of each carrying its own
-# copy, and importing a sibling is what makes CPython write a cache directory. Before
-# that they imported nothing local and produced none. Unignored, every conformance run
-# would leave the working tree dirty - the same defect `.diagnostics.jsonl` had above.
+# CPython bytecode: a checkout that ran an older kit's Python files may still hold some.
 __pycache__/
 *.pyc
 

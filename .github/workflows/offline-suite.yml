@@ -55,9 +55,8 @@ jobs:
         # sits under a symlink. Add macos-latest here if that changes.
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # The Windows leg's own time is not known yet, so it has what the commit gate gives the suite (SUITE_TIMEOUT_MS
-    # in fetchproof/lib/gate.mjs; a test holds the two). Then set it from the leg's time, about twice it (ADR-0033, amended).
-    timeout-minutes: ${{ contains(matrix.os, 'windows') && 225 || 60 }}
+    # More than twice what the slowest leg took: Windows 23 minutes, Linux 9 (3511 tests, 2026-12-27; ADR-0033, amended).
+    timeout-minutes: 60
     defaults:
       run:
         # Windows runners default to pwsh. Every step here is POSIX shell, and
@@ -70,8 +69,8 @@ jobs:
         with:
           node-version: '22'
 
-      # Three of the conformance runners ship twice, in Node and in Python, and
-      # must agree per vector. Without Python those tests report UNSUP and block.
+      # Three tests read the kit's packages with Python's zipfile, an independent reader.
+      # Without Python they report UNSUP and block.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0, resolved 2026-09-26
         with:
           python-version: '3.11'
@@ -112,7 +111,7 @@ jobs:
       - name: the checkout is LF, even on Windows
         if: runner.os == 'Windows'
         run: |
-          if git ls-files --eol fetchproof/conformance fetchproof/schemas | grep -v 'w/lf'; then
+          if git ls-files --eol fetchproof/schemas fetchproof/lib | grep -v 'w/lf'; then
             echo "the working tree has non-LF files despite .gitattributes eol=lf"
             exit 1
           fi
@@ -153,55 +152,10 @@ jobs:
       - name: preflight
         run: node fetchproof/bin/preflight.mjs
 
-      - name: release evidence examples
-        run: node fetchproof/examples/release-evidence/run-example.mjs
-
-      - name: cross-language conformance
-        run: |
-          set -e
-          # RUNNER_TEMP, not /tmp: on a Windows runner /tmp is Git Bash's own mount and
-          # the two languages disagree about what that path means.
-          tmp="${RUNNER_TEMP:-/tmp}"
-          # `python` is what setup-python provides; a stock Ubuntu box has only `python3`,
-          # and this step should run there verbatim, as the suite does (2026-09-28).
-          py="$(command -v python || command -v python3)"
-          for pair in \
-            "ledger-conformance.mjs:ledger_conformance.py:qualification-ledger-vectors.json" \
-            "fi-sidecar-conformance.mjs:fi_sidecar_conformance.py:fi-sidecar-evidence-manifest-vectors.json" \
-            "property-vector-conformance.mjs:property_vector_conformance.py:property-graph-hash-vectors.json"
-          do
-            n="${pair%%:*}"; rest="${pair#*:}"; p="${rest%%:*}"; v="${rest##*:}"
-            node "fetchproof/bin/$n" --vectors "fetchproof/conformance/$v" --json > "$tmp/node.json"
-            "$py" "fetchproof/bin/$p" --vectors "fetchproof/conformance/$v" --json > "$tmp/py.json"
-            node -e '
-              const fs = require("fs");
-              const rows = (f) => {
-                const r = JSON.parse(fs.readFileSync(f, "utf8"));
-                return JSON.stringify((r.vectors ?? r.rows ?? []).map((x) => [x.vectorId ?? x.id, x.result]));
-              };
-              // Report hashes are NOT compared: reportSha256 covers implementation.runtime,
-              // so it differs between languages by design. Equivalence is per vector.
-              if (rows(process.argv[2] + "/node.json") !== rows(process.argv[2] + "/py.json")) {
-                console.error("node and python disagree for " + process.argv[1]);
-                process.exit(1);
-              }
-              console.log("agree: " + process.argv[1]);
-            ' "$v" "$tmp"
-          done
-
-      - name: validator inputs are unchanged
-        run: |
-          if ! git diff --quiet -- fetchproof/conformance fetchproof/schemas; then
-            echo "a validator mutated its own inputs"
-            git --no-pager diff --stat -- fetchproof/conformance fetchproof/schemas
-            exit 1
-          fi
-          echo "conformance/ and schemas/ are byte-for-byte unchanged"
-
       # The whole suite is read-only. A check that dirties the tree it is checking is a
       # contradiction, and this repository has shipped that defect twice: a tracked
-      # .diagnostics.jsonl, and __pycache__ appearing the moment the Python runners began
-      # importing a shared module. Both were invisible until someone looked at git.
+      # .diagnostics.jsonl, and a __pycache__ folder. Both were invisible until someone
+      # looked at git.
       # Found 2026-09-29 (break-test PR #140): running the command research/TIMELINE.md names
       # rewrote it with the machine's absolute path, and export-warc dropped an un-ignored
       # 400 KB file in the root. Both are fixed; this proves it on every platform. The step
@@ -239,8 +193,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # The conformance runners ship in Node and Python and must agree; without Python
-      # those tests report UNSUP and block, exactly as on the platform legs.
+      # Without Python the tests that read a package with its zipfile report UNSUP and block,
+      # exactly as on the platform legs.
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0, resolved 2026-09-26
         with:
           python-version: '3.11'

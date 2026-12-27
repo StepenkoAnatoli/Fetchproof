@@ -108,7 +108,7 @@ test('an old Node is reported as a prerequisite, not as a syntax error', () => {
 });
 
 test('python is checked only when a command actually uses it', () => {
-  // Python is needed by the cross-language conformance runners and by nothing else. A
+  // Python is needed by the tests that read a package with its zipfile and by nothing else. A
   // command that reads the corpus has no business refusing to run because a language it
   // never calls is missing.
   let exited = null;

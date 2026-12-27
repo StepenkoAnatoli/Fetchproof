@@ -1,7 +1,7 @@
 # ADR-0022 — Phase 2 builds the protocol kit first; the release-evidence validators are deferred
 
 - **Date:** 2026-09-17
-- **Status:** accepted
+- **Status:** accepted; the layer it defers was built under ADR-0029 and removed by ADR-0310
 - **Area:** build scope, `fetchproof/`, the superpowers specs
 
 ## Context
@@ -56,6 +56,11 @@ Deferred, with nothing pretending to stand in for it: no stub modules, no empty 
 CLI that accepts the flags and answers nothing. A validator that returns `PASS` because it
 was not finished is worse than an absent one — it is the self-deception the gate-hardening
 design was written against, wearing the vocabulary of the thing that prevents it.
+
+## Status update, 2026-12-27 — the layer is removed
+
+What the update below calls built is out of the kit again: [ADR-0310](0310-the-release-evidence-tool-is-removed.md).
+The text below is left as written.
 
 ## Status update, 2026-09-20 — the deferral is discharged
 

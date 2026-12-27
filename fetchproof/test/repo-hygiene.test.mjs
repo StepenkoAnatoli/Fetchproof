@@ -552,7 +552,7 @@ test('every lib/ export is referenced somewhere besides its own definition', () 
       }
     }
   };
-  for (const part of ['lib', 'bin', 'hooks', 'githooks', 'test', 'panel', 'conformance']) walk(path.join(KIT_ROOT, part));
+  for (const part of ['lib', 'bin', 'hooks', 'githooks', 'test', 'panel']) walk(path.join(KIT_ROOT, part));
   walk(path.join(REPO, '.github'));
 
   const lib = path.join(KIT_ROOT, 'lib');

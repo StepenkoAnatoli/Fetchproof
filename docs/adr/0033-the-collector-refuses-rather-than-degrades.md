@@ -353,3 +353,5 @@ The phase-2 review of the pages, the skills and the tests (2026-12-27), findings
 2. **The suite's Windows leg has the commit gate's own limit,** `SUITE_TIMEOUT_MS`, until its own time is known, and a test holds the
    two together. Item 4 above gave it 90 minutes by "up to 30" for the suite alone. The commit hook had taken a two-core Windows PC
    up to 112 (ADR-0142, amended the same day).
+3. **Measured, the same day:** the first run of the suite on GitHub took the Windows leg 23 minutes and the Linux legs 8 to 11, with
+   3511 tests. Every leg has 60 minutes, more than twice the slowest, and a test holds that; item 2's rule is over.

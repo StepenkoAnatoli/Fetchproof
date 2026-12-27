@@ -17,7 +17,6 @@
 import { test, describe, assert, fs, path, KIT_ROOT, tempDir } from './harness.mjs';
 import { spawnSync } from 'node:child_process';
 import { DEPTH_SCRAPES } from '../lib/research-run.mjs';
-import { SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
 
 describe('collector-workflow');
 
@@ -786,16 +785,15 @@ test('every job in every workflow has its own time limit', () => {
     const jobs = jobsOf(executable(fs.readFileSync(path.join(WORKFLOWS, name), 'utf8')));
     assert.ok(jobs.length > 0, `${name}: no jobs were found, so this test would prove nothing`);
     for (const job of jobs) {
-      assert.ok(/^ {4}timeout-minutes:\s*(?:\d+|\$\{\{ contains\(matrix\.os, 'windows'\) && \d+ \|\| \d+ \}\})\s*$/m.test(job.body),
+      assert.ok(/^ {4}timeout-minutes:\s*\d+\s*$/m.test(job.body),
         `${name}: job "${job.name}" has no timeout-minutes, so it may run for GitHub's default six hours`);
     }
   }
-  // A Windows leg no faster than the two-core PC the gate's own limit was measured on is cancelled with no test failing, so it has that
-  // limit until its own time is known. It had 30 minutes, then 90 by a figure the measure had passed (the review from six points of view,
-  // 2026-12-24, F-124; the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 19).
-  const [, windows, others] = jobsOf(fs.readFileSync(path.join(WORKFLOWS, 'offline-suite.yml'), 'utf8')).find(({ name }) => name === 'platform').body
-    .match(/^ {4}timeout-minutes: \$\{\{ contains\(matrix\.os, 'windows'\) && (\d+) \|\| (\d+) \}\}$/m) ?? [];
-  assert.ok(Number(windows) >= SUITE_TIMEOUT_MS / 60_000 && Number(others) >= 60, `the platform legs have ${windows} and ${others} minutes, and the gate gives the suite ${SUITE_TIMEOUT_MS / 60_000}`);
+  // The Windows leg had 30 minutes, then 90 by a figure the measure had passed, then the commit gate's own limit until its time was
+  // known: 23 minutes on GitHub's machine, where the operator's PC takes up to 112 (the review from six points of view, 2026-12-24,
+  // F-124; ADR-0033, amended 2026-12-27). A leg with less than twice its time is cancelled on a slow day with no test failing.
+  const platform = jobsOf(fs.readFileSync(path.join(WORKFLOWS, 'offline-suite.yml'), 'utf8')).find(({ name }) => name === 'platform').body;
+  assert.ok(Number(platform.match(/^ {4}timeout-minutes: (\d+)$/m)?.[1]) >= 2 * 23, 'the platform legs have less than twice the slowest one measured');
 });
 
 test('no failure elsewhere can cancel a platform leg, the Windows one included', () => {

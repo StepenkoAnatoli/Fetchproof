@@ -266,47 +266,6 @@ test('the onboarding path installs the kit first, and runs project commands from
   }
 });
 
-test('every subcommand reports a usage error the same way', () => {
-  // `fi-validate` returned 4 for a missing flag while `validate` and `conform` returned 2,
-  // so the same mistake reported a different code depending on which subcommand you
-  // typed. Worse, 4 is this CLI's "unrecognised status" fallback - a caller branching on
-  // it was told the validator produced something unknown, when it had never run.
-  //
-  // Asserted by RUNNING the CLI rather than reading it, because the question is what a
-  // caller observes.
-  const cli = path.join(KIT_ROOT, 'bin', 'researcher-release.mjs');
-  const cases = [
-    ['validate', ['validate']],
-    ['conform', ['conform']],
-    ['fi-validate', ['fi-validate']],
-    ['unknown subcommand', ['not-a-subcommand']],
-  ];
-  for (const [name, argv] of cases) {
-    const run = spawnSync(process.execPath, [cli, ...argv], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
-    assertEqual(run.status, 2, `${name} exits ${run.status} on a usage error; every subcommand must use 2`);
-    assert(/Usage:/.test(run.stderr), `${name} did not print usage on a usage error`);
-  }
-});
-
-test('the documented exit codes are the ones the release CLI returns', () => {
-  // The verdict table tells readers to branch on these. If the CLI's mapping changes and
-  // the table does not, every script written from this README misreads a result.
-  const readme = fs.readFileSync(ROOT_README, 'utf8');
-  const cli = fs.readFileSync(path.join(KIT_ROOT, 'bin', 'researcher-release.mjs'), 'utf8');
-  // Matched per LINE rather than per condition, because FAIL and REOPEN deliberately
-  // share one: `if (status === 'FAIL' || status === 'REOPEN') return 1;`. An earlier
-  // version of this test assumed one status per branch and failed on that line - the
-  // test was wrong, not the CLI.
-  const lines = cli.split('\n');
-  for (const [status, code] of [['PASS', '0'], ['FAIL', '1'], ['REOPEN', '1'], ['INCOMPLETE', '2'], ['BLOCKED', '3']]) {
-    const line = lines.find((text) => text.includes(`'${status}'`) && /return\s+\d/.test(text));
-    assert(line, `researcher-release.mjs no longer maps ${status} to an exit code at all`);
-    assertEqual(line.match(/return\s+(\d)/)[1], code,
-      `researcher-release.mjs maps ${status} to a different exit code than the README documents`);
-    assert(new RegExp(`\`${status}\``).test(readme), `the README's verdict table no longer lists ${status}`);
-  }
-});
-
 // The README names the Firecrawl CLI install command (added 2026-09-27, when nothing said how).
 // A pinned version in prose drifts the day the tested version moves; this holds them together.
 test('the README installs the Firecrawl CLI version the adapter was tested against', async () => {
@@ -419,7 +378,7 @@ test('every command these pages print is one line, with no comment after it', ()
   const offenders = [];
   let seen = 0;
   for (const rel of ['README.md', 'QUICKSTART.md', 'START_HERE.md', 'AGENTS.md', 'fetchproof/README.md', 'fetchproof/START_HERE.md',
-    'fetchproof/template/START_HERE.md', 'fetchproof/template/AGENTS.md', 'fetchproof/examples/release-evidence/README.md',
+    'fetchproof/template/START_HERE.md', 'fetchproof/template/AGENTS.md',
     'fetchproof/skills/gap-audit/SKILL.md', 'fetchproof/skills/subproject-discovery/SKILL.md']) {
     let fence = null;
     for (const [n, line] of readDoc(rel).split(/\r?\n/).entries()) {
@@ -683,7 +642,7 @@ test('a child runner of these tests gets neither CI, the unsupported opt-in nor 
 test('FETCHPROOF_ALLOW_UNSUP lets a local run without Python pass, says so, and is ignored in CI', () => {
   const selftest = path.join(KIT_ROOT, 'bin', 'selftest.mjs');
   const base = runnerEnv();
-  const suite = (extra) => spawnSync(process.execPath, [selftest, 'canonical-float-policy'], {
+  const suite = (extra) => spawnSync(process.execPath, [selftest, 'artifact-python'], {
     cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 120_000,
     env: { ...base, FETCHPROOF_TEST_NO_PYTHON: '1', ...extra },
   });

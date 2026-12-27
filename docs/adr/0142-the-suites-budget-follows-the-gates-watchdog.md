@@ -169,6 +169,6 @@ been measured, and the Windows leg's limit rested on that.
 2. **The measure stands in one place**, beside the test that guards the budget. That test holds AGENTS.md and CONTRIBUTING.md to it, in
    minutes rounded up to five; the other pages name this record and give no figure.
 3. **The Windows CI leg has what the gate gives the suite** until its own time is known (ADR-0033, amended the same day), held to it by a
-   test.
+   test. It was measured that day, 23 minutes, and the leg has 60 now (ADR-0033).
 
 Rejected: **leave the budget until a run passes it**, since no commit is blocked by it today. The rule measures again at half so that none is.
