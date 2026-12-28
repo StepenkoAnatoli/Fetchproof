@@ -39,6 +39,10 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Tested: a collection killed at any of its writes** (the independent audit 2026-11-04, E3). A process is killed at each write of a page,
+  and half-way through one, and the collection is run again. It ends with one row and one ledger entry for each page, and it pays again
+  only for a page whose entry had not been written. A ledger line cut in half is refused, with the repair named. No code changed. Two
+  tests more, offline.
 - **Documented: a first refused commit with no account and no install, what each state of a research means, and one screen for agents**
   (the independent audits, 2026-11-04, FP-027, FP-076 and FP-080). README has "See it refuse a commit first", which changes nothing
   outside one new folder and which the suite runs as it is printed, and a table that says what `READY`, `FAIL`, `PASS` and
