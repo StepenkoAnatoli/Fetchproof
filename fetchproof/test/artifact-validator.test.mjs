@@ -1324,11 +1324,14 @@ test('an approved package carrying another spelling of a packaged or forbidden p
     ['the gate override as an empty folder entry', { name: 'project/research/GATE_OFF/', data: Buffer.alloc(0) }, /must never be packaged/, { recomputeFiles: false }],
   ];
   for (const [label, entry, expected, options] of variants) {
-    const result = run(label, [...copyPayload(approved.payload), entry], options);
-    const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
-    assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
-    assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
-    assert.match(said, expected, `${label}: refused for the wrong reason\n${said}`);
+    // Last in the archive and in the manifest, and first in both: the refusal is by name, whatever the order (the audit's F03).
+    for (const payload of [[...copyPayload(approved.payload), entry], [entry, ...copyPayload(approved.payload)]]) {
+      const result = run(label, payload, options);
+      const said = result.errors.map((e) => `${e.code}: ${e.message}`).join('\n');
+      assert.equal(result.status, 'FAIL', `${label}: expected FAIL, got ${result.status}\n${said}`);
+      assert.equal(result.buildAuthorized, false, `${label}: must not authorize a build`);
+      assert.match(said, expected, `${label}: refused for the wrong reason\n${said}`);
+    }
   }
 });
 

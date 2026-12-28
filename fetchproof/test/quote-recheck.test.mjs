@@ -10,8 +10,9 @@
 // writes (an error page kept as a capture, before 2026-09-28) is written the way it was then.
 
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { test, describe, assert, makePassingProject, corrupt, fs, tempDir, KIT_ROOT } from './harness.mjs';
+import { test, describe, assert, makePassingProject, corrupt, fs, tempDir, KIT_ROOT, CHILD_TIMEOUT } from './harness.mjs';
 import { PATHS, resolve, readText } from '../lib/core.mjs';
 import { renderBrief, briefState, draftStamp, briefInputsHash } from '../lib/brief.mjs';
 import { collectOne, writeRaw } from '../lib/collect.mjs';
@@ -21,7 +22,7 @@ import { runCheck, supersededRows } from '../lib/checks.mjs';
 import { verifyLedger, appendFetch } from '../lib/provenance.mjs';
 import { runPreflight } from '../lib/preflight.mjs';
 import { command as keylessCommand } from '../lib/http-transport.mjs';
-import { quoteAnchors, quoteTooShort, MAX_QUOTE_GAP } from '../lib/quotes.mjs';
+import { quoteAnchors, quoteTooShort, MAX_QUOTE_GAP, MAX_QUOTE_FRAGMENTS } from '../lib/quotes.mjs';
 
 describe('quote-recheck');
 
@@ -1310,4 +1311,36 @@ test('the first real quoted refresh: both quotes survived, so the three citation
   assert.equal(verdict.pass, true);
   assert.deepEqual(fs.readFileSync(resolve(dir, PATHS.discovery)), discovery, 'DISCOVERY.md changed on disk: a citation was moved');
   assert.deepEqual(fs.readFileSync(resolve(dir, PATHS.evidence)), evidence, 'EVIDENCE.md changed on disk');
+});
+
+// The independent audit 2026-11-04, F04, whose repro ran the gate and not the matcher alone: a quote that repeats one phrase the
+// page repeats, and ends in one the page lacks, held preflight for ever (ADR-0202). quotes.test pins the search; this pins the two
+// callers that a commit waits for, at the most fragments a quote may have. In a child, given half the test's watchdog, because a
+// search that does not end is synchronous.
+test('preflight and the recheck answer a quote of repeated fragments in time, found and not found', () => {
+  const PHRASE = '10 requests per minute';
+  const quote = (last) => [...Array(MAX_QUOTE_FRAGMENTS - 1).fill(PHRASE), last].join(' ... ');
+  const page = `# Limits\n\n${`${SENTENCE} `.repeat(200)}`;
+  const project = (last) => {
+    const dir = quotedProject([SENTENCE]);
+    refresh(dir, page);
+    corrupt(dir, PATHS.evidence, (text) => text.replace(/^(\| E-02 \|.*\| )[^|]*( \| [^|]* \|)$/m, `$1${FINDING} [quote: ${quote(last)}]$2`));
+    corrupt(dir, PATHS.discovery, (text) => text.replace('E-01:', 'E-02:'));
+    refresh(dir, `${page}\nAnd one line more.\n`, { date: DAY3 });
+    return dir;
+  };
+  const found = project(PHRASE);
+  const missing = project('a phrase the page does not hold');
+  assert.match(readText(resolve(missing, PATHS.evidence)), /does not hold\]/, 'the fixture did not write the quote, so it proves nothing');
+  const script = [
+    `const { runPreflight } = await import(${JSON.stringify(new URL('../lib/preflight.mjs', import.meta.url).href)});`,
+    `console.log(JSON.stringify(${JSON.stringify([found, missing])}.map((dir) => runPreflight(dir).findings`
+      + ".filter((f) => f.row === 'E-02' || f.cited === 'E-02' || f.superseded === 'E-02').map((f) => f.rule))));",
+  ].join('\n');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: CHILD_TIMEOUT, windowsHide: true });
+  assert.equal(run.error?.code, undefined, `preflight did not finish within ${CHILD_TIMEOUT / 1000} s`);
+  assert.equal(run.status, 0, run.stderr);
+  const [there, lacking] = JSON.parse(run.stdout);
+  assert.ok(there.includes('quote-survived-refresh') && !there.includes('quote-not-found'), JSON.stringify(there));
+  assert.ok(lacking.includes('quote-not-found') && lacking.includes('cites-superseded-row'), JSON.stringify(lacking));
 });

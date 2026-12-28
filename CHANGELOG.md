@@ -41,7 +41,8 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 - **Fixed: with `research/DISCOVERY.md` missing, preflight names that once** (the independent audit 2026-11-04; ADR-0244, amended). Each
   citation in the map failed beside it, 18 times in the kit's own corpus, and hid the one line that said what to do. The commit gate
-  also reads the state of the gate once for a commit, where it read it twice. Two tests more, offline.
+  also reads the state of the gate once for a commit, where it read it twice. Four tests more, offline, two of them on what the audit
+  asked to have held: a watch on GitHub leaves no timer behind, and a quote of repeated phrases does not hold the gate up.
 - **Hardened: the package validator writes no file over another in the copy that it checks** (the independent audit 2026-11-04,
   F03; ADR-0197, amended). Two names in a package that are one file on your machine are refused by name. Of a pair that those
   rules missed, the checks would have read the later one, and nothing would have said so; such a package is `BLOCKED` now, and
