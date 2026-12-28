@@ -312,6 +312,24 @@ jobs:
             exit 1
           fi
 
+      # collect-remote and the MCP server refuse such text before they dispatch (ADR-0301, decision 10). Nothing asked for a run
+      # started on GitHub's own page, which paid for its pages and then ended without a package. The inputs are read from the
+      # event's file, not from this step's environment, which GitHub prints into the log.
+      - name: no input holds text shaped like a key
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            import("./fetchproof/lib/dispatch.mjs").then(({ keyShapedInput }) => {
+              const inputs = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).inputs ?? {};
+              const lines = String(inputs.queries ?? "").split(/\r?\n/).map((line, i) => [`queries, line ${i + 1},`, line.trim()]);
+              const found = keyShapedInput([...["topic", "prior", "prefer", "client_ref"].map((name) => [name, inputs[name]]), ...lines]);
+              if (!found) { console.log("no input holds text shaped like a key"); return; }
+              console.error(`::error::${found.error}`);
+              console.error(`fix: ${found.remedy}. If it is a real key, revoke it: whoever can read this repository can read what a run was given.`);
+              process.exit(1);
+            });
+          '
+
       - name: the client reference is a safe identifier, or absent
         env:
           CLIENT_REF: ${{ inputs.client_ref }}

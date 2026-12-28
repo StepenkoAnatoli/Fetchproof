@@ -122,6 +122,19 @@ export function inProject(cwd, top) {
   }
 }
 
+/**
+ * The project whose `research/` folder `cwd` is, or lies in, or '' - asked where `cwd` is no project itself. The nearest: a decision
+ * project may stand inside another's folder. `path.relative` compares as the platform does, so `Research` is that folder on Windows.
+ */
+export function projectOfResearch(cwd) {
+  if (isProject(cwd)) return '';
+  for (let dir = path.resolve(cwd); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    const above = path.dirname(dir);
+    if (path.relative(path.join(above, 'research'), dir) === '' && isGated(above)) return above;
+  }
+  return '';
+}
+
 /** The marker a gate could not look at, and why, in words: "research/DISCOVERY.md: EACCES: ...". */
 export function unreadableMarker(state) {
   const { marker, error } = state?.unreadable ?? {};

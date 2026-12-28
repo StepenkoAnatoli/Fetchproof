@@ -1,6 +1,6 @@
 # ADR-0301 — A package holds one list of files, a page that prints a key's shape does not fail it, and a run that stops keeps what it collected
 
-- **Date:** 2026-12-25 (amended 2026-12-26, below)
+- **Date:** 2026-12-25 (amended 2026-12-26 and 2026-12-28, below)
 - **Status:** accepted
 - **Area:** `fetchproof/lib/artifact-validator.mjs` (`PACKAGE_HOLDS`, `credentialsIn`), `fetchproof/lib/artifact.mjs`
   (`writePartial`, `packedFolder`), `fetchproof/bin/artifact.mjs` (`partial`), `fetchproof/lib/machine.mjs` (`heldKeys`),
@@ -131,3 +131,14 @@ long text over a page that repeats itself takes the page times the text: a packa
 its title, held `validate`, `create`, `partial` and the MCP server by the minute (the phase-2 review of the collection,
 2026-12-26, F5). Each look is paid from one purse now (`holdsWithin` in `lib/core.mjs`). A text not found by the time it is empty
 counts as one no page prints, and fails the package, as it did past the old bound.
+
+## Amendment, 2026-12-28 - a run started on GitHub's own page is asked too
+
+Decision 10 left it out, as no client of the kit asks there: such a run paid for its pages and ended without a package. The
+workflow asks `keyShapedInput` now of the topic, the prior, the domains to prefer, the reference and each line of the queries,
+before anything else is done with them, and stops. It names the input, and prints none of the text. It reads the inputs from the
+event's file: GitHub prints a step's environment into the log. Whether the text is a key that is in use nobody can tell, so it says
+to revoke it if it is one: who can read the repository can read what a run was given.
+
+Rejected: **comparing the inputs with the keys that the runner holds.** The run does that itself, before it sends a text to anybody
+(ADR-0306), and one more step would be given the keys.
