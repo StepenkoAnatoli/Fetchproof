@@ -2910,7 +2910,9 @@ test('handoff from inside a project\'s research/ names the root and checks nothi
   for (const at of ['research', 'research/raw']) {
     const r = run('handoff.mjs', [], { root: path.join(root, at), env });
     assert.equal(r.status, 1, r.all);
-    assert.ok(r.out.startsWith('handoff: this folder is inside the research/ folder of a project') && r.out.includes(fs.realpathSync.native(root)), r.all);
+    // Which folder it names, not how: a temp folder under a short name (C:\Users\RUNNER~1) is printed as the process was given it.
+    const named = /^handoff: this folder is inside the research\/ folder of a project, .* project's root: (.+?)\r?$/m.exec(r.out)?.[1];
+    assert.ok(named && fs.realpathSync.native(named) === fs.realpathSync.native(root), r.all);
     assert.doesNotMatch(r.all, /did not travel|nothing has been collected|FAILED/, r.all);
   }
   const { ok, findings, projectRoot } = JSON.parse(run('handoff.mjs', ['--json'], { root: path.join(root, 'research'), env }).out);
