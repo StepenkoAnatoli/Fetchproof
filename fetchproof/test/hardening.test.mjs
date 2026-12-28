@@ -1543,18 +1543,44 @@ const WRITERS = ['writeText', 'writeBytes', 'writeJson', 'appendLine', 'appendFe
 const OWN_HANDLER = {
   'collect-remote.mjs': 'every step, the download included, is caught and reported by die() with a named exit code',
 };
+/**
+ * The writers of lib/ a command takes. A command that names what it takes in `import { ... } from '../lib/x.mjs'` is read by
+ * those names. One that loads lib/ another way - by import(), as bin/gate.mjs does (ADR-0214), or as a namespace - is read by
+ * its code: a writer named anywhere in it counts, so that the rule errs towards asking. Only the first form was read, and
+ * gate.mjs was not looked at from the day it stopped using it.
+ */
+function writersTaken(code) {
+  const named = /^import \{([^}]*)\} from '\.\.\/lib\/[\w/-]+\.mjs'/gm;
+  const taken = [...code.matchAll(named)].flatMap((m) => m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0]));
+  const rest = code.replace(named, '').replace(/^import '\.\.\/lib\/[\w/-]+\.mjs';$/gm, '');
+  const another = /\bimport\s*\(|\.\.\/lib\//.test(rest);
+  return WRITERS.filter((n) => taken.includes(n) || (another && new RegExp(`\\b${n}\\b`).test(rest)));
+}
+/** A command's text without its comment lines, which name writers it does not call. */
+const codeOf = (name) => fs.readFileSync(path.join(KIT_ROOT, 'bin', name), 'utf8').replace(/^\s*(?:\/\/|\/?\*).*$/gm, '');
+
 test('every command that writes names a refused write through writeFailure, or says why it need not', () => {
-  const bin = path.join(KIT_ROOT, 'bin');
   const missing = [];
-  for (const name of fs.readdirSync(bin).filter((f) => f.endsWith('.mjs'))) {
-    const text = fs.readFileSync(path.join(bin, name), 'utf8');
-    const imported = [...text.matchAll(/^import \{([^}]*)\} from '\.\.\/lib\/[\w-]+\.mjs'/gm)]
-      .flatMap((m) => m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0]));
-    const writes = imported.filter((n) => WRITERS.includes(n));
+  for (const name of fs.readdirSync(path.join(KIT_ROOT, 'bin')).filter((f) => f.endsWith('.mjs'))) {
+    const code = codeOf(name);
+    const writes = writersTaken(code);
     if (!writes.length || OWN_HANDLER[name]) continue;
-    if (!/\bwriteFailure\(/.test(text)) missing.push(`${name} (imports ${writes.join(', ')})`);
+    if (!/\bwriteFailure\(/.test(code)) missing.push(`${name} (takes ${writes.join(', ')})`);
   }
   assert.deepEqual(missing, [], `these commands write and never call writeFailure:\n  ${missing.join('\n  ')}`);
+});
+
+test('a writer a command takes from lib/ is seen however the command loads it, bin/gate.mjs\'s list of modules included', () => {
+  const gate = codeOf('gate.mjs');
+  assert.deepEqual(writersTaken(gate), [], 'the gate takes no writer today');
+  const planted = gate.replace('exists, isDirectory }', 'exists, isDirectory, writeText }');
+  assert.notEqual(planted, gate, 'the names gate.mjs takes from core.mjs moved: plant the writer where they are now');
+  assert.deepEqual(writersTaken(planted), ['writeText']);
+  assert.deepEqual(writersTaken("const { writeBytes: put } = await import('../lib/core.mjs');\n"), ['writeBytes']);
+  assert.deepEqual(writersTaken("import * as core from '../lib/core.mjs';\ncore.writeJson(file, {});\n"), ['writeJson']);
+  assert.deepEqual(writersTaken("import { exists, writeText as put } from '../lib/core.mjs';\n"), ['writeText']);
+  assert.deepEqual(writersTaken("import { exists } from '../lib/core.mjs';\nif (flags.uninstall) exists('x');\n"), [],
+    'a word that is a flag here is no writer where the names taken are listed');
 });
 
 // One rule for reading a path a corpus RECORDS (a ledger raw, a Raw cell): inside the

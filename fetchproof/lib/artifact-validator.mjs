@@ -1128,7 +1128,11 @@ function belowBaseline(manifest, derived) {
 
 // ---------------------------------------------------------------- provenance
 
-/** Write `project/` out of the buffers, and nothing else. */
+/**
+ * Write `project/` out of the buffers, and nothing else. Each file is made, never written over: two names that are one file
+ * on this machine are refused by name before this (`pathKey`, ADR-0197), and of a pair those rules miss, the later entry
+ * would otherwise be the one the checks read. It is an error here, which blocks the package.
+ */
 function materializeProject(workdir, bodies) {
   const projectRoot = path.join(workdir, 'project');
   for (const [name, body] of bodies) {
@@ -1143,7 +1147,13 @@ function materializeProject(workdir, bodies) {
       throw new Error(`refusing to write ${name} outside the temporary project directory`);
     }
     fs.mkdirSync(path.dirname(resolved), { recursive: true });
-    fs.writeFileSync(resolved, body);
+    try {
+      fs.writeFileSync(resolved, body, { flag: 'wx' });
+    } catch (err) {
+      if (err?.code !== 'EEXIST') throw err;
+      // In words, without the temporary path node's own message names.
+      throw new Error(`on this machine ${name} is the same file or folder as another entry of the package, so it was not written over it`);
+    }
   }
   return projectRoot;
 }

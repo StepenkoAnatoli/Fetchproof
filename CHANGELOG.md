@@ -39,6 +39,11 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Hardened: the package validator writes no file over another in the copy that it checks** (the independent audit 2026-11-04,
+  F03; ADR-0197, amended). Two names in a package that are one file on your machine are refused by name. Of a pair that those
+  rules missed, the checks would have read the later one, and nothing would have said so; such a package is `BLOCKED` now, and
+  the entry is named. No such pair is known. The test that every command names a write it was refused looks at `gate.mjs` again.
+  Two tests more, offline.
 - **Removed: the release-evidence tool** (Fable's review, 2026-12-24, 18 findings; ADR-0310, which reverses ADR-0029).
   - The commands `researcher-release`, `path-authority`, `property-replay`, `ledger-conformance`, `fi-sidecar-conformance` and
     `property-vector-conformance` are gone, with their Python twins, eleven schemas, the vector packets and the worked examples.
