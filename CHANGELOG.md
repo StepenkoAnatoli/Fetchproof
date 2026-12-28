@@ -43,6 +43,14 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
   some** (ADR-0112, amended). It did where a kit of 0.9.5 or older had been installed from one of those repositories first. The folder is
   left to your include, and the uninstall names both. If you had set that folder for every repository too, set `core.hooksPath` in your
   `~/.gitconfig` again. One test more, offline.
+- **Documented: what the kit takes for granted, and three things nobody could look up** (the independent audits, 2026-11-04). The
+  README has one list of the limits that were decided: your folders and account, a local disk, a lock whose process runs, your proxy, an
+  address typed as numbers. It says what an empty `codePaths` means. `brief-writer` says that `agent` is the one word `Reviewed by:` is read
+  for, and that the line vouches for the work and not for the claims. The next install brings that skill up to date.
+- **Fixed: with `research/DISCOVERY.md` missing, preflight names that once** (the independent audit 2026-11-04; ADR-0244, amended). Each
+  citation in the map failed beside it, 18 times in the kit's own corpus, and hid the one line that said what to do. The commit gate
+  also reads the state of the gate once for a commit, where it read it twice. Four tests more, offline, two of them on what the audit
+  asked to have held: a watch on GitHub leaves no timer behind, and a quote of repeated phrases does not hold the gate up.
 - **Hardened: the package validator writes no file over another in the copy that it checks** (the independent audit 2026-11-04,
   F03; ADR-0197, amended). Two names in a package that are one file on your machine are refused by name. Of a pair that those
   rules missed, the checks would have read the later one, and nothing would have said so; such a package is `BLOCKED` now, and
@@ -3299,7 +3307,7 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 - **Added: `measure.mjs` reports quote coverage.** It counts how many CLOSED unknowns cite at least
   one row with a usable quote found in its capture (`quoteCoverage` in `--json`). A report line; it
-  never gates. Across the 41 baseline corpora it is 108 / 183 (ADR-0195).
+  never gates. Across the 41 baseline corpora, which are private, it was 108 / 183 on 2026-10-25 (ADR-0195).
 
 - **Fixed: a quoted `>` in an attribute no longer ends a tag in keyless captures** (plan B3). A `>`
   inside a quoted attribute value (`title="Tier 3 > unlimited API requests"`) no longer ends a tag.

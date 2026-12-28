@@ -1,6 +1,6 @@
 # ADR-0244 — A split row folds where its Status reads and is refused where GitHub shows another ID or Status, a near-miss ID is named and not read, and a retrieval date is an ISO day
 
-- **Date:** 2026-11-09 (amended 2026-12-24 and 2026-12-26, below); decision 1 reworked 2026-11-10, before it merged, on the reader gate's first
+- **Date:** 2026-11-09 (amended 2026-12-24, 2026-12-26 and 2026-12-28, below); decision 1 reworked 2026-11-10, before it merged, on the reader gate's first
   batch of random pages
 - **Status:** accepted
 - **Area:** `fetchproof/lib/corpus.mjs` (`foldColumn`, `STATUS_WORDS` and `unshownCell`, asked by the
@@ -290,3 +290,21 @@ cites nothing.
 None of the 204 unknowns and 470 map rows of the 45 corpora moves. The freeze (ADR-0117) is lifted for the cells that fail
 now by the owner's decision of 2026-12-24 that everything the review found is fixed
 (`fetchproof-audit-rest-owner-decisions.md`).
+
+## Amendment, 2026-12-28 - where no unknown is read, the map's citations are one finding
+
+The independent audit, 2026-11-04, sections 4 and 7. This record holds that one typing error is one finding. A contract that is
+gone was not: with `research/DISCOVERY.md` away, the kit's own map failed 18 times as `covered-by-unknown-that-does-not-exist`,
+once for each citation, beside the one finding that says why (run 2026-12-28).
+
+Where no unknown is read from the contract - it is missing, or its table is lost or empty - `subtopic-coverage` gives one such
+finding: how many COVERED rows cite unknowns, and that `discovery-contract` names what is wrong. It still fails, since a pass
+would vouch for rows that nobody looked up. Where hygiene names a near miss of an unknown's ID there, each citation stands alone
+as before. A map that cites one unknown too many beside a contract that is read is judged as before.
+
+**Freeze (ADR-0117).** Words and number of findings; no rule, check or verdict is new.
+
+Rejected: **no finding at all from `subtopic-coverage`.** `preflight --check subtopic-coverage` would then say `PARTIAL` with
+nothing failed, of a map it could not judge.
+
+Trigger to revisit: as above. The rest of this record stands.

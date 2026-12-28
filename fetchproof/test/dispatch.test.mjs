@@ -5,6 +5,7 @@
 // sent, that a token never appears in an error, that a 204 is diagnosed rather than
 // swallowed. The live path is verified separately, by running it.
 
+import { getEventListeners } from 'node:events';
 import { test, describe, assert, tempDir, cleanup, fs, path, requireSymlink, KIT_ROOT } from './harness.mjs';
 import { tempBase } from '../lib/core.mjs';
 import {
@@ -603,6 +604,36 @@ test('a timeout says the run is still going, not that it failed', async () => {
       return true;
     },
   );
+});
+
+// The independent audit 2026-11-04, F06: "no leftover operations". A watch arms one timer and puts a listener on its signal for
+// each answer it waits for (ADR-0201); what it left behind would hold the MCP server, which watches again and again.
+test('a watch leaves no timer and no abort listener behind, whichever way it ends', async () => {
+  const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout').length;
+  // The runner arms this test's watchdog once the test has started: it is counted from the first look on.
+  await new Promise((resolve) => { setImmediate(resolve); });
+  const ends = {
+    'a completed run': { answer: async () => jsonResponse(200, { id: 1, status: 'completed', conclusion: 'success' }) },
+    'a refusal': { answer: async () => jsonResponse(404, {}), code: 'HTTP' },
+    'the deadline, a poll unanswered': { answer: () => new Promise(() => {}), timeoutMs: 20, code: 'TIMEOUT' },
+    'the deadline, a body unread': { answer: async () => ({ ok: true, status: 200, json: () => new Promise(() => {}), text: () => new Promise(() => {}) }), timeoutMs: 20, code: 'TIMEOUT' },
+  };
+  for (const [how, { answer, timeoutMs = 60_000, code }] of Object.entries(ends)) {
+    const signals = new Set();
+    let listening = 0;
+    const before = timers();
+    const watched = waitForRun({
+      repository: REPO, runId: 1, token: TOKEN, intervalMs: 1, timeoutMs,
+      fetch: (url, init) => { signals.add(init.signal); setImmediate(() => { listening += getEventListeners(init.signal, 'abort').length; }); return answer(); },
+    });
+    const ended = await watched.then(() => 'completed', (err) => err.code);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(ended, code ?? 'completed', how);
+    assert.equal(signals.size, 1, `${how}: the poll was given the watch's one signal`);
+    if (code === 'TIMEOUT') assert.ok(listening > 0, `${how}: nothing listened while it waited, so this asks nothing`);
+    for (const signal of signals) assert.equal(getEventListeners(signal, 'abort').length, 0, `${how}: a listener is left on the signal`);
+    assert.equal(timers(), before, `${how}: a timer is left`);
+  }
 });
 
 // Found 2026-10-01 (break-test, PR #182): every failed poll was fatal. A watch can last 30 minutes
