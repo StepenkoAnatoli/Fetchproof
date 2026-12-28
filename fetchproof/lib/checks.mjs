@@ -705,6 +705,12 @@ function subtopicCoverage(corpus) {
   // FP-037 (B-7), its case T10). Those rows are judged once the ID is written as the table's are.
   const misspelt = new Set(corpus.problems.filter((p) => p.kind === 'malformed-id' && p.artifact === PATHS.discovery)
     .flatMap((p) => nearMissIds(p.row).filter((m) => m.text === p.row).map((m) => m.id)));
+  // A contract that holds no unknown - missing, unread, its table lost - is one cause, which discovery-contract fails by its
+  // name. Each citation in the map failed again under it as naming an unknown that does not exist, 18 of them for the kit's
+  // own corpus with its DISCOVERY.md away (independent audit 2026-11-04, sections 4 and 7). They are one finding then. Where
+  // hygiene names a near miss of an ID there, the unknowns are read once it is written right, and each citation stands alone.
+  const noneRead = !unknownIds.size && !misspelt.size;
+  const uncheckable = [];
   for (const row of corpus.subtopics) {
     if (row.status === 'GAP' || !row.status) {
       out.push(finding('fail', 'subtopic-coverage', 'gap',
@@ -726,8 +732,12 @@ function subtopicCoverage(corpus) {
         out.push(finding('fail', 'subtopic-coverage', 'covered-without-citation',
           `${row.id} is COVERED but cites no U-## unknown${nearMissNote(row.coveredBy, 'U', 'Covered by')}`, { row: row.id, line: row.line }));
       }
-      for (const id of cited) {
-        if (unknownIds.has(id.toUpperCase()) || misspelt.has(id.toUpperCase())) continue;
+      const unknown = cited.filter((id) => !unknownIds.has(id.toUpperCase()) && !misspelt.has(id.toUpperCase()));
+      if (noneRead) {
+        if (unknown.length) uncheckable.push(row);
+        continue;
+      }
+      for (const id of unknown) {
         out.push(finding('fail', 'subtopic-coverage', 'covered-by-unknown-that-does-not-exist',
           `${row.id} cites ${id}, which is not a row in ${PATHS.discovery}`, { row: row.id, line: row.line }));
       }
@@ -742,6 +752,11 @@ function subtopicCoverage(corpus) {
       `the universal dimension "${dimension.name}" (${dimension.id}) appears nowhere in ${PATHS.map} - dismissing is fine, omitting is not`));
   }
 
+  if (uncheckable.length) {
+    out.push(finding('fail', 'subtopic-coverage', 'covered-by-unknown-that-does-not-exist',
+      `${uncheckable.length} COVERED row${uncheckable.length === 1 ? '' : 's'} of ${PATHS.map} cite${uncheckable.length === 1 ? 's' : ''} unknowns, and no unknown is read from ${PATHS.discovery}, so none can be looked up - `
+      + 'discovery-contract names what is wrong there; put that right first', { row: uncheckable[0].id, line: uncheckable[0].line }));
+  }
   if (!out.length) out.push(finding('pass', 'subtopic-coverage', 'coverage', `${corpus.subtopics.length} subtopics, every universal dimension present`));
   return out;
 }

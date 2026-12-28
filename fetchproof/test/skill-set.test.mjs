@@ -116,7 +116,7 @@ test('whatever an install or a new project writes says what licence it is under,
 test('SKILLS_REVISION is raised with every change to a shipped skill', () => {
   const files = ['skill', 'skills'].flatMap((dir) => listTree(path.join(KIT_ROOT, dir)).map((rel) => `${dir}/${rel}`)).sort();
   const digest = sha256(files.map((rel) => `${rel}\n${fs.readFileSync(path.join(KIT_ROOT, ...rel.split('/')), 'latin1').replaceAll('\r\n', '\n')}`).join('\n')).slice(0, 16);
-  assert.deepEqual([SKILLS_REVISION, digest], [6, '5c6c528eb79fdd7d'], `a shipped skill changed: raise SKILLS_REVISION in lib/shipped.mjs by one, and write [${SKILLS_REVISION + 1}, '${digest}'] here`);
+  assert.deepEqual([SKILLS_REVISION, digest], [7, '8ff7512fb325c98f'], `a shipped skill changed: raise SKILLS_REVISION in lib/shipped.mjs by one, and write [${SKILLS_REVISION + 1}, '${digest}'] here`);
 });
 
 test('the router never sends a builder to a skill that collects', () => {

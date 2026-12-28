@@ -38,18 +38,20 @@ export function readGateState(root, env = process.env) {
  * The corpus, the gate state, and the operator's evidence policy, read TOGETHER.
  * A caller that injects a corpus gets its gate state from the snapshot's own root -
  * never the process cwd - so the working folder cannot change a snapshot's verdict.
+ * `gateRoot` names another folder for it: the commit gate judges a copy of the index, and
+ * GATE_OFF and a hooks folder of the repository's own are facts about the repository.
  * The machine config is read once, for the policy and the freshness horizon both;
  * `refreshLastGood: false` reads it without refreshing its last-good snapshot, for a
  * caller that only judges - the package verdict (ADR-0221).
  */
-export function verdictContext(root, { corpus = null, env = process.env, refreshLastGood = true } = {}) {
+export function verdictContext(root, { corpus = null, env = process.env, refreshLastGood = true, gateRoot = null } = {}) {
   const snapshot = corpus ?? readCorpus(root);
   if (!snapshot.chain) snapshot.chain = verifyLedger(snapshot.root, { corpus: snapshot });
   const config = loadConfig(env, { refreshLastGood });
   return {
     root: snapshot.root,
     corpus: snapshot,
-    gate: readGateState(snapshot.root, env),
+    gate: readGateState(gateRoot ?? snapshot.root, env),
     evidencePolicy: config.evidencePolicy,
     maxAgeDays: config.maxAgeDays,
   };

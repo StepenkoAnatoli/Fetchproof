@@ -832,6 +832,10 @@ Other commands have codes of their own: `collect-remote`'s are under
 [Run the collector on GitHub](#run-the-collector-on-github), and `artifact`'s in the
 [kit reference](fetchproof/README.md#the-portable-artifact).
 
+A project has a file of its own beside its corpus, `research/kit.json`. Its `architecture.codePaths` lists the folders and files
+whose change needs `docs/ARCHITECTURE.md` in the same commit. A list that is missing or empty means the defaults: `src`, `lib`,
+`bin`, `scripts` and `app` (ADR-0008). To watch other paths, name them; no value turns the rule off.
+
 ## Machine configuration
 
 `~/.agents/fetchproof.config.json`, or the file `FETCHPROOF_CONFIG` names (below), read by
@@ -915,6 +919,22 @@ intends to fix teaches people to ignore red. Requirements: Node 22.22.1+ or 24.1
 Python 3.11+ for three tests of the suite. Node 22.13.0 to 22.22.0 and 24.0.0 to
 24.13.0 decode windows-1252 pages as Latin-1 (ADR-0159), and behind an HTTPS proxy the kit's own requests
 need Node 22.21+ or 24+; `doctor` says so when yours cannot do either.
+
+### What the kit takes for granted
+
+Each of these is a limit that was decided, not a fault that waits to be found:
+
+- **The folders you install into are yours.** The kit runs what stands in its own folder, and in the one `FETCHPROOF_HOME` names.
+- **Your account is not in other hands.** Who can write your files can change the hooks, the settings and the ledger with its hashes
+  ([How it works](#how-it-works)).
+- **A project is on a local disk.** The lock that keeps two collectors apart is not promised on a network drive, NFS or SMB, and
+  nothing warns you there ([why](docs/decisions/2026-09-22-wx-lock/research/BRIEF.md)).
+- **A lock whose process runs is held.** When a collector died and its number went to another program, the lock stays; the message
+  after the wait says how to tell, and you remove the file (ADR-0025).
+- **Your proxy resolves the names that it is given.** Behind one, a name this machine cannot resolve is the proxy's to judge, and it may
+  reach addresses that this machine cannot (ADR-0118).
+- **An address you type as numbers is meant.** The kit fetches a first URL that spells out an address of your own network, with
+  redirects held to your settings (ADR-0110, ADR-0155).
 
 ## Repository layout
 

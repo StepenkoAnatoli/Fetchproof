@@ -259,6 +259,20 @@ test("an injected corpus takes its gate state from the SNAPSHOT'S root, never th
   assert.notEqual(context.root, process.cwd(), 'the same snapshot cannot yield a different verdict elsewhere');
 });
 
+// Independent audit 2026-11-04, FP-061 (A-13) and its open question 31: the commit gate, which judges a copy of the index, had the
+// gate state read of the copy, threw it away and read it again of the repository, two `git config` for each verdict.
+test('the gate state is read once, of the folder the caller names, where the corpus is a copy of it', () => {
+  const repository = makePassingProject();
+  const copy = makePassingProject();
+  writeText(resolve(repository, PATHS.gateOff), '');
+  const context = verdictContext(repository, { corpus: readCorpus(copy), gateRoot: repository });
+  assert.equal(context.root, copy, 'the corpus judged is the copy');
+  assert.equal(context.gate.gateOff, true, 'the gate state is the copy\'s, not the repository\'s');
+  const gate = fs.readFileSync(path.join(KIT_ROOT, 'lib', 'gate.mjs'), 'utf8');
+  assert.match(gate, /verdictContext\(root, \{ corpus: snapshot, env, gateRoot: root \}\)/);
+  assert.doesNotMatch(gate, /\breadGateState\(/, 'the commit gate reads the gate state a second time');
+});
+
 test('readGateState sees GATE_OFF', () => {
   const dir = makePassingProject();
   assert.equal(readGateState(dir).gateOff, false);
