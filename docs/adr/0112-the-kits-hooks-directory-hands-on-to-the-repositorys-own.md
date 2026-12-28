@@ -1,6 +1,6 @@
 # ADR-0112 — The kit's hooks directory hands every hook on to the repository's own
 
-- **Date:** 2026-10-01 (amended 2026-11-15 and 2026-12-25, below)
+- **Date:** 2026-10-01 (amended 2026-11-15, 2026-12-25 and 2026-12-28, below)
 - **Status:** accepted; superseded in part by ADR-0113 (the "global hooks directory" bullet: the hooks folder the install replaced runs)
 - **Area:** `githooks/` (`pre-commit` and one pass-on file per git hook name)
 
@@ -139,3 +139,24 @@ Consequences:
 Rejected: **no say for a folder that only a conditional include names** (item 1, last sentence). No record would be needed, and an install
 typed in a repository it covers would stop that folder's hooks there without a word. **Asking git with `GIT_DIR` set to a folder that is
 not there.** git holds that path against the conditions of `includeIf`, and dies on one it cannot resolve. **A record for each conditional include.** The hooks would have to judge git's conditions themselves.
+
+## Amendment, 2026-12-28 - an uninstall over an older kit's record sets no folder for the machine that a conditional include names
+
+Item 5 above ends so: where an older kit had recorded a folder that a conditional include alone named, the uninstall set it for the whole
+machine, "as that kit set it". That kit had not set it. It had recorded it, and its hooks handed on to it. The uninstall wrote it into
+`~/.gitconfig` in the gate's place, so the hooks of one client's repositories ran in all others after the kit was gone. Reproduced on
+Linux: the kit of 74b9885 installed from a repository that an `includeIf` covers, then this kit, then `install-hooks.mjs --uninstall`. An
+install of this kit in between does not help, as it keeps the record and what it does not say.
+
+1. **An uninstall whose record does not say what the install wrote over (`wroteOver` is missing) looks at the conditional includes**
+   (`conditionalHooks`): the files that the `includeIf` lines of the machine's own files name, and those that these include in turn,
+   whichever repositories they are for. Where one of them names the recorded folder, it is left to that file. The uninstall takes out the
+   gate's line, and says the folder, the file, and what to do if every repository had it.
+2. **Every other record is restored as before**: one that says what it wrote over, and an older one whose folder no such file names.
+
+Consequence: whoever had one folder in a line of his own and in a conditional include as well, and lets an older kit's install be taken
+out, has to write his line again. The two records are the same, and a folder that no longer runs, with a sentence that says so, is
+better than one that runs where nobody set it.
+
+Rejected: **refusing the uninstall where an older record leaves it open.** Every older record does, and most name a folder that was the
+machine's. **Asking git which conditions hold.** git answers for the repository it stands in alone.

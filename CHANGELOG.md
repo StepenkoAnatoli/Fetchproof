@@ -39,6 +39,10 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Fixed: `install-hooks.mjs --uninstall` no longer sets a hooks folder for every repository that an `includeIf` of yours names for
+  some** (ADR-0112, amended). It did where a kit of 0.9.5 or older had been installed from one of those repositories first. The folder is
+  left to your include, and the uninstall names both. If you had set that folder for every repository too, set `core.hooksPath` in your
+  `~/.gitconfig` again. One test more, offline.
 - **Removed: the release-evidence tool** (Fable's review, 2026-12-24, 18 findings; ADR-0310, which reverses ADR-0029).
   - The commands `researcher-release`, `path-authority`, `property-replay`, `ledger-conformance`, `fi-sidecar-conformance` and
     `property-vector-conformance` are gone, with their Python twins, eleven schemas, the vector packets and the worked examples.

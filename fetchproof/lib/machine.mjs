@@ -735,6 +735,32 @@ export function machineHooks(opts = {}, but = () => false) {
 }
 
 /**
+ * Every hooks folder that a conditional include (`includeIf`) of the machine's own files names, whichever repositories it is for: `{ file,
+ * value }`, the file it names and the folder set there, `~` read as git reads it. The files are followed, not the conditions, which only git
+ * can judge, and only for the repository it stands in.
+ */
+export function conditionalHooks({ env = process.env, ...opts } = {}) {
+  const at = { ...opts, cwd: IN_NO_REPOSITORY, env: envWithout(REPOSITORY_NAMES, env) };
+  const read = (from) => {
+    const said = runGit(['config', ...from, '--type=path', '--show-origin', '-z', '--get-regexp', '^(core[.]hookspath|includeif[.].*[.]path)$'], at);
+    const parts = said.ok ? said.out.split('\0') : [];
+    return Array.from({ length: Math.floor(parts.length / 2) }, (_, i) => {
+      const [key, ...value] = parts[2 * i + 1].split('\n');
+      return { file: parts[2 * i].replace(/^file:/, ''), key, value: value.join('\n') };
+    });
+  };
+  const included = (lines) => lines.filter(({ key }) => key !== HOOKS_KEY).map(({ file, value }) => path.resolve(path.dirname(file), value));
+  const found = [];
+  const files = included(read([]));
+  for (let i = 0; i < files.length; i += 1) {
+    const lines = read(['--file', files[i], '--includes']);
+    found.push(...lines.filter(({ key }) => key === HOOKS_KEY).map(({ file, value }) => ({ file: path.normalize(file), value })));
+    files.push(...included(lines).filter((file) => !files.includes(file)));
+  }
+  return found;
+}
+
+/**
  * The core.hooksPath line git reads after the one an install writes, and so runs in its place, or null. `git config --global` writes over its
  * file's own line, else at the end of its last [core] section, else at its end, and a file included below that is read later. With
  * `here`, for the repository of `opts.cwd`, which a conditional include may cover. `into` is the file the install writes.

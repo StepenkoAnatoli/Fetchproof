@@ -111,6 +111,11 @@ try {
       process.stdout.write(`commit gate: ${would}leave core.hooksPath as ${printableLine(result.commit.left ?? '(unset)')} - the kit did not set it, or it was changed since\n`);
     } else {
       process.stdout.write(`commit gate: ${would}restore${dryRun ? '' : 'd'} core.hooksPath to ${printableLine(shownHooksPath(result.commit.restored ?? '(unset)'))}\n`);
+      if (result.commit.notSet) {
+        const { folder, file } = result.commit.notSet;
+        process.stdout.write(`  the older kit's record names ${printableLine(shownHooksPath(folder))}, which ${printableLine(file)} sets for the repositories of an includeIf of yours: `
+          + 'it is left to that file. If you had it set for every repository too, set core.hooksPath in your ~/.gitconfig again\n');
+      }
     }
     process.stdout.write(`edit gate: ${would}remove${dryRun ? '' : 'd'} ${result.edit.removed ?? 0} registration(s)${result.edit.ok ? '' : ` - ${printableLine(result.edit.reason)}`}\n`);
     if (result.edit.left) process.stdout.write(`  ${printableLine(result.edit.left)}\n`);
