@@ -15,7 +15,7 @@ import {
 } from './core.mjs';
 import {
   KIT_HOME, EDIT_GATE_HOOK, RETIRED_EDIT_GATE_HOOKS, SKILL_NAME,
-  RUNTIME_ANCHORS, movedRuntimeFolder, machineHooks, hooksReadAfter, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, sameHooksFolder, shownHooksPath, runtimePaths, skillRoots, readInstallState, installingInto, writeInstallState,
+  RUNTIME_ANCHORS, movedRuntimeFolder, machineHooks, conditionalHooks, hooksReadAfter, setHooksPath, setPreviousHooksPath, PREVIOUS_HOOKS_KEY, repositoryHooksPath, sameHooksFolder, shownHooksPath, runtimePaths, skillRoots, readInstallState, installingInto, writeInstallState,
   loadConfig, ROLES, namesHook, repoTopLevel, runGit, gitFailure, INSTALL_STATE_PATH, askedOf, configPath,
 } from './machine.mjs';
 import { KIT_ROOT, HOOK_MODE, hookExecutability } from './scaffold.mjs';
@@ -291,7 +291,6 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
     return { ok: true, restored: undefined, left: current ?? null };
   }
   const previous = replacedFolder(read.lines, state, { own, gitPaths });
-  if (dryRun) return { ok: true, dryRun: true, restored: previous };
   // The folder takes the gate's place where the install wrote over a line of the operator's own, and else where git does not run it once the
   // gate's line is gone. What a conditional include says of the place this is typed in counts there only where the install is known to have
   // written over none: taken for the machine's, it left the folder set in no other repository, and the uninstall said "restored" (the last
@@ -299,14 +298,20 @@ export function removeCommitGate({ kitHome = KIT_HOME, env = process.env, gitPat
   const others = read.lines.filter((line) => !ours(line));
   const then = (others.length || state.wroteOver !== false ? others : machineHooks(gitPaths, ours).lines).at(-1)?.value;
   const still = then === previous || (then && ownGate(then, asGitReads(previous, gitPaths), gitPaths));
-  const back = previous === null || (still && !state.wroteOver) ? null : previous;
+  // An older kit's record does not say whether the install wrote over a line, and that kit took a conditional include's folder for the
+  // machine's: set in the gate's place, it ran in every repository. One such an include names is left to it, and the caller says so.
+  const include = previous !== null && !still && state.wroteOver === undefined
+    ? conditionalHooks(gitPaths).find(({ value }) => sameHooksFolder(value, asGitReads(previous, gitPaths), gitPaths)) : undefined;
+  const back = previous === null || include || (still && !state.wroteOver) ? null : previous;
+  const answer = include ? { restored: then ?? null, notSet: { folder: previous, file: include.file } } : { restored: previous };
+  if (dryRun) return { ok: true, dryRun: true, ...answer };
   for (const { file } of gates) {
     const set = setHooksPath(file === gates.at(-1).file ? back : null, { file, ...gitPaths });
     if (!set.ok) return { ok: false, reason: `git config --global failed: ${set.message} - core.hooksPath still names the kit's gate, and the install state is unchanged` };
   }
   setPreviousHooksPath(null, gitPaths);
   writeInstallState({ ...state, hooksPath: null, previousHooksPath: null, wroteOver: undefined }, env);
-  return { ok: true, restored: previous };
+  return { ok: true, ...answer };
 }
 
 // ---------------------------------------------------------------- the edit-time gate

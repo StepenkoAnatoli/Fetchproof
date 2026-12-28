@@ -135,7 +135,7 @@ test('the hooks folder git runs is the one an install records and an uninstall g
 test('an uninstall typed in a repository that a conditional include covers leaves the hooks folder set where it was, there and elsewhere', () => {
   requireGit('the files a machine names its hooks folder in');
   for (const [name, elsewhere, files, older] of [
-    ['his own line too', 'theirs', ({ own, works }) => own + works('theirs')], ['his own line too, the gate an older kit\'s', 'theirs', ({ own, works }) => own + works('theirs'), true],
+    ['his own line too', 'theirs', ({ own, works }) => own + works('theirs')], ['his own line, the gate an older kit\'s', 'theirs', ({ own, works }) => own + works('others'), true],
     ['the include alone', '', ({ works }) => works('theirs')], ['turned off in a shared file', '', ({ shared, works }) => shared('') + works('theirs')],
     ['his own line below the include it overrules', 'theirs', ({ own, shared, works }) => shared('theirs') + works('others') + own],
   ]) {
@@ -150,13 +150,50 @@ test('an uninstall typed in a repository that a conditional include covers leave
     git(at('work'), ...fixtureInitArgs());
     const runs = () => [dir, at('work')].map((cwd) => git(cwd, 'config', 'core.hooksPath'));
     const before = runs();
-    assert.deepEqual(before, [elsewhere && at('theirs'), at('theirs')], `${name}: the premise`);
+    assert.deepEqual(before, [elsewhere && at('theirs'), at(older ? 'others' : 'theirs')], `${name}: the premise`);
     for (const time of ['first', 'again']) assert.equal(installCommitGate({ kitHome: KIT_ROOT, env, gitPaths, cwd: at('work') }).ok, true, `${name}, ${time}`);
     if (older) writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify({ ...readJson(env.FETCHPROOF_INSTALL_STATE), wroteOver: undefined }));
     assert.equal(removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths }).restored, name.startsWith('turned off') ? '' : at('theirs'), name);
     assert.deepEqual(runs(), before, name);
   }
 }, { periods: 2 });
+
+// Found 2026-12-27 by the lead, reproduced 2026-12-28 with the kit of 74b9885 installed first: that kit, typed in a repository a conditional
+// include covers, recorded the include's folder as the machine's, and the uninstall set it in ~/.gitconfig, for every repository. The two
+// records are the same where he had such a line of his own too, so there it is left to the include as well, and said (ADR-0112, amended).
+test('an uninstall over an older kit\'s record sets no hooks folder for the machine that a conditional include names', () => {
+  requireGit('the files a machine names its hooks folder in');
+  const { env, dir } = machine();
+  const at = (...names) => path.join(dir, ...names).split(path.sep).join('/');
+  const gitconfig = at('home', '.gitconfig');
+  const gitPaths = { cwd: dir, env: { ...process.env, HOME: at('home'), USERPROFILE: at('home'), GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_NOSYSTEM: '1' } };
+  const gate = path.join(KIT_ROOT, 'githooks');
+  const line = (folder) => `[core]\n\thooksPath = ${folder}\n`;
+  const include = (file, when = 'gitdir:/nowhere/') => `[includeIf "${when}"]\n\tpath = ${file}\n`;
+  for (const folder of ['theirs', 'home/hooks', 'other']) fs.mkdirSync(at(folder), { recursive: true });
+  for (const [name, recorded, files, kept] of [
+    ['by its full path', at('theirs'), { works: line(at('theirs')) }, 'works'],
+    ['by a file beside the one that names it, the folder by ~', at('home', 'hooks'), { works: line('~/hooks') }, 'works'],
+    ['through a second conditional include', at('theirs'), { works: include('second', 'onbranch:main'), second: line(at('theirs')) }, 'second'],
+    ['through an include in the file', at('theirs'), { works: '[include]\n\tpath = second\n', second: line(at('theirs')) }, 'second'],
+    ['another folder in the include', at('theirs'), { works: line(at('other')) }, null],
+    ['a file that is not there', at('theirs'), {}, null],
+    ['two files that name each other', at('theirs'), { works: include('second'), second: include('works') }, null],
+  ]) {
+    for (const file of ['works', 'second']) fs.rmSync(at('home', file), { force: true });
+    for (const [file, text] of Object.entries(files)) writeText(at('home', file), text);
+    const user = include('works') + '[user]\n\tname = a\n';
+    writeText(gitconfig, user + line(gate.split(path.sep).join('/')));
+    writeText(env.FETCHPROOF_INSTALL_STATE, JSON.stringify({ kitHome: KIT_ROOT, hooksPath: gate, previousHooksPath: recorded }));
+    const expected = kept ? { restored: null, notSet: { folder: recorded, file: path.join(dir, 'home', kept) } } : { restored: recorded };
+    assert.deepEqual(removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths, dryRun: true }), { ok: true, dryRun: true, ...expected }, `${name}, dry run`);
+    assert.ok(readText(gitconfig).includes('githooks'), `${name}: a dry run changes nothing`);
+    assert.deepEqual(removeCommitGate({ kitHome: KIT_ROOT, env, gitPaths }), { ok: true, ...expected }, name);
+    assert.equal(hooksPath('global', gitPaths), kept ? null : recorded, name);
+    assert.ok(readText(gitconfig).startsWith(user), `${name}: the include stands`);
+    assert.equal(readJson(env.FETCHPROOF_INSTALL_STATE).previousHooksPath, null, name);
+  }
+});
 
 // The same review, finding 18: a file included below the [core] section an install writes in is read after its line, so git ran the folder that
 // file names; the install said "installed", doctor's fix was that install, and an uninstall left the gate's line there for good. The install and
