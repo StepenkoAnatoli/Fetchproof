@@ -21,6 +21,8 @@ describe('crash-recovery');
 const [FIRST, SECOND] = ['https://example.invalid/first', 'https://example.invalid/second'];
 const PLAN = { topic: 'Fixture', queries: [], urls: [FIRST, SECOND].map((url) => ({ url, type: 'P', why: 'U-01' })) };
 const DATE = '2026-12-28';
+/** The run's own time as well as the captures' day: a run judged by the real clock would find these pages stale 30 days on, and pay again. */
+const NOW = `${DATE}T12:00:00Z`;
 
 /** What a fetch answers, in the child and here: a page of its own for each address, with its source beside it. */
 const answer = (url) => ({
@@ -33,7 +35,7 @@ const answer = (url) => ({
 const CHILD = `
 import fs from 'node:fs';
 import path from 'node:path';
-const [kit, project, at, torn, plan, date] = process.argv.slice(1);
+const [kit, project, at, torn, plan, date, now] = process.argv.slice(1);
 const { runResearch } = await import(new URL('lib/research-run.mjs', kit));
 const answer = ${answer};
 let seen = 0;
@@ -56,7 +58,7 @@ for (const name of ['openSync', 'writeFileSync', 'appendFileSync', 'renameSync',
     } finally { inside = false; }
   };
 }
-runResearch(project, { plan: JSON.parse(plan), date, adapter: { name: 'stub', runScrape: answer, search: () => ({ ok: true, results: [] }) }, sleep: () => {} });
+runResearch(project, { plan: JSON.parse(plan), date, now: new Date(now), adapter: { name: 'stub', runScrape: answer, search: () => ({ ok: true, results: [] }) }, sleep: () => {} });
 fs.writeSync(1, 'the run ended\\n');
 `;
 
@@ -65,7 +67,7 @@ function killedAt(at, torn = '') {
   const dir = fs.realpathSync(tempDir('fp-crash-'));
   scaffoldProject(dir, { topic: 'Fixture' });
   const kit = new URL('../', import.meta.url).href;
-  const run = spawnSync(process.execPath, ['--input-type=module', '-e', CHILD, kit, dir, String(at), torn, JSON.stringify(PLAN), DATE], { encoding: 'utf8', windowsHide: true });
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', CHILD, kit, dir, String(at), torn, JSON.stringify(PLAN), DATE, NOW], { encoding: 'utf8', windowsHide: true });
   const writes = run.stdout.trim().split('\n');
   if (at) assert.ok(run.status !== 0 && writes.length === at, `the child was to die at write ${at}: ${run.stdout}${run.stderr}`);
   return { dir, writes, stderr: run.stderr };
@@ -74,7 +76,7 @@ function killedAt(at, torn = '') {
 /** The run after: which pages it fetched. */
 function runAgain(dir) {
   const fetched = [];
-  runResearch(dir, { plan: PLAN, date: DATE, adapter: { name: 'stub', runScrape: (url) => { fetched.push(url); return answer(url); }, search: () => ({ ok: true, results: [] }) }, sleep: () => {} });
+  runResearch(dir, { plan: PLAN, date: DATE, now: new Date(NOW), adapter: { name: 'stub', runScrape: (url) => { fetched.push(url); return answer(url); }, search: () => ({ ok: true, results: [] }) }, sleep: () => {} });
   return fetched;
 }
 
