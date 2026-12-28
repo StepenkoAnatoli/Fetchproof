@@ -15,7 +15,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from './programs.mjs';
 import { PATHS, resolve, exists, isRegularFile, presence, readJson, readText, readTextOrAbsent, sha256File, tempBase, foldLineEndings, envWithout, askingGit, PATHSPEC_SWITCHES, REPOSITORY_NAMES, removeFile, removeTree, emptyOrLink, gitsShellMisreads } from './core.mjs';
 import { AGENTS_MARK, GATE_MARKERS, TEMPLATE_DIR } from './scaffold.mjs';
-import { runPreflight, verdictContext, readGateState, fixCommand } from './preflight.mjs';
+import { runPreflight, verdictContext, fixCommand } from './preflight.mjs';
 import { readCorpus, ledgerOf, traceOf, rawPath } from './corpus.mjs';
 import { isGitRepo } from './machine.mjs';
 import { recordOverride, chainProblems } from './provenance.mjs';
@@ -1211,8 +1211,7 @@ export function evaluate(root, { gate = 'commit', stagedPaths = undefined, corpu
   function commitVerdict() {
   // The corpus may come from the scratch index, but the GATE STATE is the machine's and
   // the repository's - GATE_OFF and a repository-local hooksPath are facts about here.
-  const context = verdictContext(root, { corpus: snapshot, env });
-  context.gate = readGateState(root, env);
+  const context = verdictContext(root, { corpus: snapshot, env, gateRoot: root });
   const preflight = runPreflight(root, { context, env, only: integrity ? ['provenance'] : [] });
   base.judged = judged;
   if (indexNote) base.indexNote = indexNote;

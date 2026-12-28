@@ -347,6 +347,27 @@ test('subtopic-coverage: an unknown whose row ID is a near miss is named once, b
   assert.match(coverage[0].detail, /D-9 cites U-42,/, coverage[0].detail);
 });
 
+// Independent audit 2026-11-04, sections 4 and 7: with DISCOVERY.md away, each citation in the map failed as naming an unknown
+// that does not exist, beside the one finding that says why.
+test('subtopic-coverage: a contract no unknown is read from is one finding, not one for each citation in the map', () => {
+  const lose = {
+    missing: (dir) => fs.rmSync(resolve(dir, PATHS.discovery)),
+    'without its table': (dir) => corrupt(dir, PATHS.discovery, (text) => text.replace(/^\|.*\n/gm, '')),
+  };
+  for (const [name, change] of Object.entries(lose)) {
+    const dir = makePassingProject();
+    corrupt(dir, PATHS.map, (text) => text.replace('| COVERED | U-1 |', '| COVERED | U-1, U-42 |'));
+    const citing = snapshot(dir).subtopics.filter((row) => row.status === 'COVERED').length;
+    assert.ok(citing > 1, 'the fixture needs more than one COVERED row for this to ask anything');
+    change(dir);
+    const corpus = snapshot(dir);
+    assert.equal(failures(runCheck('discovery-contract', corpus)).length > 0, true, `${name}: the cause is named`);
+    const coverage = failures(runCheck('subtopic-coverage', corpus));
+    assert.deepEqual(coverage.map((f) => f.rule), ['covered-by-unknown-that-does-not-exist'], `${name}: ${JSON.stringify(coverage)}`);
+    assert.ok(coverage[0].detail.startsWith(`${citing} COVERED rows of `) && /discovery-contract/.test(coverage[0].detail), coverage[0].detail);
+  }
+});
+
 test('subtopic-coverage: omitting a universal dimension fails; dismissing it does not', () => {
   const dir = makePassingProject();
   corrupt(dir, PATHS.map, (text) => text.split('\n').filter((line) => !line.startsWith('| D-4 ')).join('\n'));
