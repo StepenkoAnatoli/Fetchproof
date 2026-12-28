@@ -39,6 +39,11 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Documented: a first refused commit with no account and no install, what each state of a research means, and one screen for agents**
+  (the independent audits, 2026-11-04, FP-027, FP-076 and FP-080). README has "See it refuse a commit first", which changes nothing
+  outside one new folder and which the suite runs as it is printed, and a table that says what `READY`, `FAIL`, `PASS` and
+  `buildAuthorized` stand for and what comes next. The repository's `AGENTS.md` opens with five commands and the four conditions of an
+  approved build. One test more, offline.
 - **Documented: what the kit takes for granted, and three things nobody could look up** (the independent audits, 2026-11-04). The
   README has one list of the limits that were decided: your folders and account, a local disk, a lock whose process runs, your proxy, an
   address typed as numbers. It says what an empty `codePaths` means. `brief-writer` says that `agent` is the one word `Reviewed by:` is read

@@ -10,6 +10,9 @@ you: "research X"  ──►  agent calls collect  ──►  GitHub runs the co
          brief for you  ◄──  agent reviews; for a missing fact, one run of all pages  ◄──┘
 ```
 
+To see what the gate does before you set anything up, with no account and no install:
+[See it refuse a commit first](README.md#see-it-refuse-a-commit-first).
+
 The full guide is [`README.md`](README.md). Nothing here replaces it; this page is the
 subset you need to get the first result back.
 

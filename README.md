@@ -44,6 +44,7 @@ until it is migrated. See [Upgrading from Research-Kit](#upgrading-from-research
 
 - [How it works](#how-it-works)
 - [Requirements](#requirements)
+- [See it refuse a commit first](#see-it-refuse-a-commit-first)
 - [Install](#install)
 - [Try it in five minutes](#try-it-in-five-minutes)
 - [Run it on a real project](#run-it-on-a-real-project)
@@ -179,6 +180,56 @@ bound or more, and names the value to set (ADR-0220).
 | SerpAPI key or a SearXNG instance | searching, optional | a second search provider. With a SerpAPI key and no search transport chosen, each search is asked on SerpAPI and on the fetch transport both, so the fetch side still pays for its search; `searchTransport: serpapi` or `searxng` moves searches off it |
 
 Nothing is required beyond Node and Git to run the kit with the free keyless transport.
+
+## See it refuse a commit first
+
+No install, no account and no key. Everything happens in one new folder, and nothing outside it is changed. You need Git and Node
+([Requirements](#requirements)).
+
+```bash
+mkdir fetchproof-trial
+cd fetchproof-trial
+git clone https://github.com/StepenkoAnatoli/Fetchproof.git
+mkdir app
+cd app
+git init -q
+git config core.hooksPath ../Fetchproof/fetchproof/githooks
+node ../Fetchproof/fetchproof/bin/new-project.mjs . --topic "Is fetch a global in Node.js?"
+```
+
+**Name the kit** that this repository's hook is to run. It holds for this terminal alone:
+
+| Shell | Line |
+|---|---|
+| bash, zsh, Git Bash | `export FETCHPROOF_HOME="$PWD/../Fetchproof/fetchproof"` |
+| PowerShell | `$env:FETCHPROOF_HOME = "$PWD/../Fetchproof/fetchproof"` |
+| cmd.exe | `set "FETCHPROOF_HOME=%CD%/../Fetchproof/fetchproof"` |
+
+**Commit the empty research project.** It goes through: unfinished research may be committed.
+
+```bash
+git add -A
+git commit -m "The research project"
+```
+
+**Now write code before the research is done.** Make a file `app.js` with the line `console.log(typeof fetch);` and commit it:
+
+```bash
+git add app.js
+git commit -m "The first code"
+```
+
+It prints `research gate: BLOCKED` and why: nobody said what is being built, no question was written down, and no page was
+fetched. `git log` shows the first commit alone.
+
+**To get it through,** answer the question. Follow [Try it in five minutes](#try-it-in-five-minutes) from "Name the page to read" on,
+and write `../Fetchproof/fetchproof/bin/` where a command there says `$HOME/.agents/fetchproof/bin/`. When `preflight` prints
+`PASS`, run `git add -A` and commit again. It gives one warning more than that section names: this repository has a hooks folder of
+its own.
+
+**What the trial leaves out.** It guards one repository, and only where the variable is set: in another terminal the hook finds no
+kit and lets a commit through, with a line that says so. The [install](#install) guards every repository on the machine, for every
+agent and every person, and Claude Code's edits as well. To end the trial, delete the folder.
 
 ## Install
 
@@ -606,6 +657,17 @@ machine config, default `collector`).
 | runs | `decompose.mjs`, `research.mjs` | `handoff.mjs`, `preflight.mjs`, then the build |
 | `doctor` says | absent Firecrawl CLI/auth fails for an unchosen or Firecrawl route; a chosen keyless route passes those findings (ADR-0095) | absent Firecrawl CLI/auth is expected |
 | must | push `research/` including the ledger, and the files the scaffold wrote beside it (`.gitattributes`, `.gitignore`, `AGENTS.md`, `START_HERE.md`, `docs/ARCHITECTURE.md`) | not collect; `research.mjs` and `decompose.mjs` refuse there |
+
+**What each state means, and what comes next:**
+
+| You see | It means | Next |
+|---|---|---|
+| `doctor` ends with `READY` | no check of the machine, its gates or this project's files failed; it says nothing of the research | collect |
+| `fetch_corpus` says `ready: false` | the run on GitHub goes on | ask again in a minute or two |
+| `preflight` prints `FAIL` | each line names what is unproven, and where | collect or write what it names |
+| a package is valid and says `buildAuthorized: false` | the pages arrived as they were fetched, and nobody has judged them yet | review it: the map, the Findings, the brief |
+| `preflight` prints `PASS` and the brief is not written | each claim points at a page that was fetched | write `research/BRIEF.md` |
+| a package says `buildAuthorized: true` | the gate passes, the map is classified, the Findings are rewritten and the brief is answered | build |
 
 The corpus travels through git. The builder's first command, inside the project:
 
