@@ -3,7 +3,11 @@
 Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 `fetchproof/lib/core.mjs`; a release is tagged `v<version>` (ADR-0116).
 
-## Unreleased
+## 0.10.0 — 2026-12-28
+
+The first release under the name Fetchproof. The kit's folder, its variables and its files were renamed, the release-evidence tool is
+out, and `research.mjs` exits 1 when nothing to read came of a run. If you have an
+older version, do the steps below first.
 
 ### Upgrading from 0.9.5
 
@@ -30,6 +34,7 @@ What an update from 0.9.5 asks of you; the entries below give the reasons and th
     install again.
 11. If a script of yours calls `researcher-release`, `path-authority`, `property-replay` or a conformance runner, keep a checkout of
     commit 872b4e1 for it: they are no longer in the kit.
+12. If a script of yours runs `research.mjs`, it now meets exit 1 where a page or a search failed and nothing to read came of the run.
 
 **A project that passed can fail now.** Run `preflight` in each; a finding names the file, the line and the step that ends it. The
 usual causes: a Build intent that is still the scaffold's words or opens with `TODO`; a quote that is part of a longer word or
@@ -39,6 +44,12 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Changed: a project that you made with the kit may drop the two licence lines at the end of its `AGENTS.md`** (ADR-0130, amended).
+  `LICENSE` gives that permission, and the lines say so in a new project. The kit itself, and the skills that `--into` puts into a
+  project, keep their notices. `NOTICE` says who wrote the eight skills that follow nobody else's.
+- **Documented: what "reviewed" shows** (the independent audit, 2026-11-04, FP-021; ADR-0074, amended). An approved package, its summary
+  and `fetch_corpus` say what was checked, and that nobody checked that the findings are true. And the README says what `--uninstall` still
+  does after you deleted the kit by hand, and what it cannot bring back.
 - **Changed: `research.mjs` exits 1 when nothing to read came of a run and a page or a search failed** (ADR-0311). It exited 0, and a
   script or an agent that reads the code alone went on with nothing. It is still 0 when a page was collected or was captured before,
   when only some failed, and when the searches were answered and found nothing. 2 stays for a refusal and for an empty account. A

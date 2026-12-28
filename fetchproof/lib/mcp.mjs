@@ -49,6 +49,7 @@ import { pathToFileURL } from 'node:url';
 import { dispatchCollection, getRunSummary, fetchCorpus, tokenFromEnv, namingToken, redact, DispatchError, queriesInput, keyShapedInput, usableOutDir, savedNote, PARTIAL_KEPT, NOT_THE_COLLECTORS } from './dispatch.mjs';
 import { KIT_VERSION, tempBase } from './core.mjs';
 import { checkClientRef } from './artifact.mjs';
+import { REVIEWED_MEANS } from './artifact-state.mjs';
 import { heldKeys } from './machine.mjs';
 import { printable, printableJson, cleanStrings } from './render.mjs';
 
@@ -476,7 +477,7 @@ async function callTool(message, deps) {
       structuredContent,
       content: [
         text(`${validation.buildAuthorized
-          ? `This package is an APPROVED brief: the gate passed, and the brief declares it was reviewed by: ${validation.reviewedBy}. `
+          ? `This package is an APPROVED brief: the gate passed, and the brief declares it was reviewed by: ${validation.reviewedBy}. ${REVIEWED_MEANS} `
             + `Read README-FIRST.md and project/research/BRIEF.md for gate warnings and known unknowns before building. ${NOT_THE_COLLECTORS}`
           : `${what} buildAuthorized is false: do not build from it. ${whatRemains(validation.state)}`}\n\n${selfAttested}${notes.length ? `\n\n${notes.join('\n')}` : ''}`),
         resourceLink(file, {

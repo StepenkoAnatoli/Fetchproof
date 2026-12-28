@@ -134,6 +134,13 @@ const BACKSLASH = String.fromCharCode(92);
 const LONE_URL = /^https?:\/\/\S+$/i;
 
 /**
+ * What "reviewed" shows and what it does not, for whoever reads a package: README-FIRST, the collection summary and the MCP
+ * server's answer say it in these words (the independent audit, 2026-11-04, FP-021; ADR-0074, amended). On one line.
+ */
+export const REVIEWED_MEANS = 'Reviewed means that every map row has a status, that each finding differs from the text the kit '
+  + 'extracted, and that the brief is answered. Nobody checked that the findings are true: open the captures behind what matters to you.';
+
+/**
  * A Finding cell identical to what the extractor produces from the same capture was
  * never rewritten. Negative evidence only, and that is stated rather than implied: this
  * cannot tell a good claim from a bad one, and does not try.

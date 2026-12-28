@@ -1,7 +1,7 @@
 # ADR-0074 — The reviewer may be an agent, and the package says who declared it
 
 - **Date:** 2026-09-27
-- **Status:** superseded in part by ADR-0107 (the `human` reviewer is retired, and the state is renamed REVIEW_REQUIRED)
+- **Status:** superseded in part by ADR-0107 (the `human` reviewer is retired, and the state is renamed REVIEW_REQUIRED); amended 2026-12-28, below
 - **Area:** `lib/brief.mjs` (`reviewedBy`), `lib/artifact.mjs`, `lib/artifact-validator.mjs`,
   `lib/mcp.mjs`, `bin/collect-remote.mjs`, `schemas/artifact-manifest.schema.json`
 - **Amends:** ADR-0032 (the artifact contract; format 1.0.0 → 1.1.0)
@@ -65,3 +65,17 @@ what the code did.
 
 A signed package (ADR-0032's "obvious next version"), which could bind the declaration to an
 identity, or a format major, which could rename the state.
+
+## Amendment, 2026-12-28 - the package says what "reviewed" shows
+
+The independent audit of 2026-11-04, FP-021 (F-2). The last consequence above stood here and in the kit's README alone. Whoever opened
+an approved package read "reviewed by an agent" and "the gate passed", and `fetch_corpus` answered "This package is an APPROVED brief",
+with no word on what that rests on. What is checked is that every map row has a status, that each finding differs in its letters or
+digits from the text the kit extracted (ADR-0208), and that the brief's two judged sections are answered.
+
+`README-FIRST.md` of an approved package, the collection summary and the MCP server's answer say it now, in one sentence they share
+(`REVIEWED_MEANS` in `lib/artifact-state.mjs`), and that nobody checked that the findings are true. The approval, the manifest and its
+format are as they were.
+
+Rejected: a field in the manifest. It would hold the same words in every package, and a validator pinned to an older kit refuses a field
+that it does not know.

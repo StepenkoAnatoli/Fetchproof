@@ -332,7 +332,11 @@ brief.
 classified map, rewritten findings, an authored brief), and the agent declares them done
 with the line `Reviewed by: agent` in `BRIEF.md`; the manifest carries it as `review.by`
 (`agent` or `undeclared`), and `validate --json` reports it as `reviewedBy`. It is a
-declaration nothing verifies, and not an approval condition (ADR-0074). There is no human
+declaration nothing verifies, and not an approval condition (ADR-0074). "Reviewed" says that
+every map row has a status, that each finding differs in its letters or digits from the text the
+kit extracted, and that the brief's two judged sections are answered. It does not say that a
+finding is true or that the review was a good one; the package, its summary and `fetch_corpus`
+say so too. There is no human
 review step (ADR-0107): format 2.0.0 renamed the state `HUMAN_REVIEW_REQUIRED` to
 `REVIEW_REQUIRED` and retired `review.by: "human"`. The validator still reads 1.x packages,
 and reports their `HUMAN_REVIEW_REQUIRED` as `REVIEW_REQUIRED`, so a consumer switches on

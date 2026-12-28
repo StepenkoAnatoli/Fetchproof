@@ -2,6 +2,13 @@ Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/
 
 Third-party pages cached under every `research/raw/` directory are not covered by this licence; see [NOTICE](NOTICE).
 
+Additional permission by the licensor. Notwithstanding the Notices provision of the PolyForm
+Shield License 1.0.0, recipients may remove the Fetchproof licence statement and Required
+Notice from project files generated through ordinary use of Fetchproof, and distribute those
+project files without providing those notices solely because they contain such generated
+material. All other applicable licence terms remain unchanged. This permission does not extend
+to redistribution of the Fetchproof kit itself or third-party material.
+
 # PolyForm Shield License 1.0.0
 
 https://polyformproject.org/licenses/shield/1.0.0

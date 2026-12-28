@@ -16,6 +16,7 @@ import {
   END_GRACE_MS, MAX_LINE,
   TOOLS, ERRORS, SUPPORTED_VERSIONS, SERVER_INFO, MODERN_VERSION, LEGACY_VERSION,
 } from '../lib/mcp.mjs';
+import { REVIEWED_MEANS } from '../lib/artifact-state.mjs';
 import { DispatchError, fetchCorpus, getRunSummary, dispatchCollection } from '../lib/dispatch.mjs';
 
 describe('mcp');
@@ -536,6 +537,7 @@ test('an approved corpus says so instead, and the two texts cannot both appear',
   assert.match(r.result.content[0].text, /README-FIRST\.md/);
   assert.match(r.result.content[0].text, /warnings/i);
   assert.match(r.result.content[0].text, /APPROVED brief/);
+  assert.ok(r.result.content[0].text.includes(REVIEWED_MEANS) && /Nobody checked that the findings are true/.test(REVIEWED_MEANS), 'what "reviewed" does not show');
   assert.ok(!/do not build/i.test(r.result.content[0].text));
 });
 

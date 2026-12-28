@@ -99,6 +99,11 @@ test('whatever an install or a new project writes says what licence it is under,
     assert.equal(Object.values(licences).filter((text) => text.includes(`${line}\n\n${permission}`)).length, 1, `${line}: with its permission in the folder of one skill`);
     assert.ok(read('..', 'NOTICE').includes(line), `${line}: in NOTICE`);
   }
+  // GPT's advice of 2026-12-28, items 2 and 3: a project's owner may take the two lines out, and NOTICE says who wrote the eight (ADR-0130, amended).
+  for (const file of [['LICENSE'], ['..', 'LICENSE.md']]) assert.match(read(...file).split('\n# ')[0], /recipients may remove the Fetchproof licence statement and Required\s+Notice from project files generated through ordinary use/, file.join('/'));
+  assert.ok(read('template', 'AGENTS.md').includes('\nYou may delete this line and the next one. The words that Fetchproof'), 'a project is not told that the two lines may go');
+  const [, eight] = read('..', 'NOTICE').match(/^Eight of the ten \(([^)]+)\) were originally\nauthored by Anatoli Stepenko/m);
+  assert.deepEqual(eight.split(/,\s+/).sort(), Object.keys(licences).filter((name) => !followed.some((line) => licences[name].includes(line))).sort());
   // The recorded answers among the tests' fixtures hold whole pages of others, an install copies them, and the licence beside them claimed the
   // tests (the phase-2 review of the pages, the skills and the tests, 2026-12-27, finding 6). Nor does that licence name a file that is not there.
   const answers = fs.readdirSync(path.join(KIT_ROOT, 'test', 'fixtures')).filter((name) => name.endsWith('.json')).map((name) => `fetchproof/test/fixtures/${name}`);
