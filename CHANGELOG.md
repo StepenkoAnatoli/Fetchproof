@@ -39,6 +39,10 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Fixed: `install-hooks.mjs --uninstall` no longer sets a hooks folder for every repository that an `includeIf` of yours names for
+  some** (ADR-0112, amended). It did where a kit of 0.9.5 or older had been installed from one of those repositories first. The folder is
+  left to your include, and the uninstall names both. If you had set that folder for every repository too, set `core.hooksPath` in your
+  `~/.gitconfig` again. One test more, offline.
 - **Documented: what the kit takes for granted, and three things nobody could look up** (the independent audits, 2026-11-04). The
   README has one list of the limits that were decided: your folders and account, a local disk, a lock whose process runs, your proxy, an
   address typed as numbers. It says what an empty `codePaths` means. `brief-writer` says that `agent` is the one word `Reviewed by:` is read
