@@ -20,7 +20,9 @@ The brief is phase 1's deliverable and the only file phase 2 is required to read
    - **Decision** - what to build first, concretely enough to start from this file
      alone, and what is explicitly out of scope.
 4. Replace the `Reviewed by:` placeholder with `Reviewed by: agent` - a declaration of who
-   did the review steps (ADR-0074, ADR-0107).
+   did the review steps (ADR-0074, ADR-0107). `agent` is the word the kit reads: a model's or a
+   person's name reads as undeclared. The line says that you did the three steps. It does not
+   say that the claims are true, and nothing checks it.
 5. `node "$HOME/.agents/fetchproof/bin/brief.mjs" --state` - `authored`.
 6. `node "$HOME/.agents/fetchproof/bin/handoff.mjs"` - exit 0 - then commit the corpus
    **with** `research/raw/.fetches.jsonl` (`git add -f` it by name if a dotfile rule hides it)
