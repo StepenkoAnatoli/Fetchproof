@@ -1017,8 +1017,27 @@ ${compatibility.remedy}`);
     // { reason, provider, during, uncollected, skippedSearches } once exhaustion stopped the
     // run (ADR-0129), else null.
     stopped: credits.stopped,
+    // Pages the searches found that this project already holds: nothing to fetch, and there to read.
+    held: new Set(searchOutcomes.flatMap((outcome) => outcome.held ?? []).map((url) => urlKey(url))).size,
     results, discovered,
   };
+}
+
+/**
+ * Why a run gave nothing to read, in words, or '' (ADR-0311): it collected no page, met none already captured, and a page or a
+ * search of it failed. A page not asked for again, as its last fetch failed for good, counts as failed: the same plan run twice
+ * would say failure and then success. A run whose searches were answered and found nothing did not fail. A page left for the
+ * budget changes nothing: what was tried gave nothing.
+ */
+export function cameToNothing(run) {
+  if (run.collected || run.cached || run.held) return '';
+  const notAgain = run.results.filter((page) => page.status === 'gone' || page.status === 'refused').length;
+  return [
+    run.failed && `${run.failed} page(s) failed`,
+    notAgain && `${notAgain} page(s) were not asked for again, as their last fetch failed`,
+    run.rest.failed && `${run.rest.failed} search(es) failed`,
+    run.rest.refused.length && `${run.rest.refused.length} search(es) cannot be asked as written`,
+  ].filter(Boolean).join(', ');
 }
 
 /**

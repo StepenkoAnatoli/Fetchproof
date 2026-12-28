@@ -7,8 +7,9 @@
 import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, kitCommand, exitAfterFlush } from '../lib/core.mjs';
 import { verifyHandoff, handoffRemedy, CORPUS_ADD } from '../lib/handoff.mjs';
+import { projectOfResearch } from '../lib/gate.mjs';
 import { machineRole } from '../lib/machine.mjs';
-import { heading, printableLine, printableLines, printableJson } from '../lib/render.mjs';
+import { heading, printableLine, printableLines, printableJson, printsAsTyped } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
 refuseUnknownFlags(flags, ['help', 'json']);
@@ -24,13 +25,24 @@ if (flags.help) {
 Checks that research/raw/.fetches.jsonl is present and non-empty, that research/EVIDENCE.md
 is here with its table, and with rows where the ledger records captures, that every capture a
 row names is on disk, and that the chain verifies. Exit 1 names what is missing, and the
-remedy depends on the cause.
+remedy depends on the cause. Run it from the project's root: from inside research/ it names that
+root, checks nothing and exits 1.
 
 It checks integrity, not currency: OK means the corpus arrived as it was fetched, not that
 the pages still say the same today. The OK line ends with the days the captures were
 fetched and the oldest one's age.
 `);
   process.exit(0);
+}
+
+// From a project's own research/ every check looked for research/ below it, and the answer was that nothing had been collected, or
+// had not travelled. The root is named and not gone to: OK would be said of a folder nobody asked about (ADR-0057, amended).
+const above = projectOfResearch(root);
+if (above) {
+  const detail = `this folder is inside the research/ folder of a project, and nothing was checked. Run handoff from the project's root: ${above}`;
+  if (flags.json) process.stdout.write(`${printableJson(JSON.stringify({ ok: false, findings: [{ name: 'handoff-wrong-folder', severity: 'fail', detail }], projectRoot: above }, null, 2))}\n`);
+  else process.stdout.write(`handoff: ${printableLines(detail, { asGiven: printsAsTyped(above) ? [above] : [] })}\n`);
+  await exitAfterFlush(1);
 }
 
 const report = verifyHandoff(root);

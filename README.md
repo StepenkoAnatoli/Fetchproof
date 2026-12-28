@@ -896,6 +896,7 @@ about the hooks installed for you. `FETCHPROOF_GITHUB_TOKEN` belongs to the coll
 | `preflight` fails with `discovery-contract/build-intent` or `no-unknowns` | the contract does not say yet what is being built, or lists no unknowns | write the intent, or add `U-` rows, in `research/DISCOVERY.md` |
 | `research.mjs` refuses the plan | `research/plan.json` has neither queries nor urls | fill it in; the shape is under [Run it on a real project](#run-it-on-a-real-project) |
 | `preflight` or `handoff` fails with `ledger-missing` | `research/raw/.fetches.jsonl` did not travel; zip and sync tools drop dotfiles | on the collector: `git add -f research/raw/.fetches.jsonl` and push |
+| `research.mjs` ends with `Nothing to read came of this run` and exits 1 | every page or search of the plan failed; the lines above say why | correct the address or the words in `research/plan.json`, or wait for the service, and run it again; `--force` asks again for a page that answered 404 |
 | the run stops with `credits ran out` and exits 2 | the account it names is empty; `doctor` shows Firecrawl's balance | top up, or add `--fallback` to finish on the free transports, and do the run that the stopped one names |
 | `research.mjs` or `decompose.mjs` exits 2 with "builder" | this machine is declared a builder | collect on the collector, or `install-hooks.mjs --role collector` |
 | tests print `UNSUP PYTHON-NOT-FOUND` and block | no Python 3.11+ | install it; a green suite without it would claim another ZIP reader agrees and ask none |

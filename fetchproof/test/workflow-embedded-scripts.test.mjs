@@ -330,6 +330,35 @@ test('the collector\'s integrity step says that a run collected no page, and sti
   assert.doesNotMatch(failed.out, /collected no page/, failed.out);
 });
 
+// ADR-0301, amended 2026-12-28: the two clients refuse such text before they dispatch, and GitHub's own page asked nothing.
+test('the collector refuses an input that holds text shaped like a key before the inputs reach a step, and prints none of it', () => {
+  const file = 'collect.yml';
+  const [script] = all.filter((one) => one.file === file && one.body.includes('keyShapedInput'));
+  const key = `ghp_${'a1B2'.repeat(9)}`;
+  const asked = (inputs) => {
+    const event = path.join(tempDir('fp-event-'), 'event.json');
+    fs.writeFileSync(event, JSON.stringify({ inputs }));
+    const r = spawnSync(process.execPath, ['-e', script.body], { cwd: path.resolve(KIT_ROOT, '..'), encoding: 'utf8', timeout: 60_000, windowsHide: true, env: { ...process.env, GITHUB_EVENT_PATH: event } });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  const clean = { topic: 'Access keys and their limits', prior: 'I expect a limit.', prefer: 'docs.github.com', client_ref: 'job-1', queries: 'rate limits\r\nhttps://keys.example/access?page=2' };
+  assert.deepEqual(asked(clean).status, 0, asked(clean).out);
+  assert.equal(asked({ topic: 'a topic alone' }).status, 0);
+  for (const [name, inputs] of [
+    ...['topic', 'prior', 'prefer', 'client_ref'].map((input) => [input, { [input]: `x ${key}` }]),
+    ['queries, line 1,', { queries: `why does ${key} fail` }], ['queries, line 2,', { queries: `rate limits\nhttps://a.example/x?token=${key}` }],
+  ]) {
+    const r = asked({ ...clean, ...inputs });
+    assert.equal(r.status, 1, `${name}: ${r.out}`);
+    assert.ok(new RegExp(`^::error::${name} `, 'm').test(r.out) && !r.out.includes(key), `${name}: ${r.out}`);
+  }
+  const steps = fs.readFileSync(path.join(WORKFLOWS, file), 'utf8').split(/^ {6}- /m);
+  const at = steps.findIndex((step) => step.includes('keyShapedInput'));
+  assert.doesNotMatch(steps[at], /\binputs\.\w+ *\}\}/, 'the step\'s own environment would print the text');
+  const first = steps.findIndex((step) => /inputs\.(?:topic|prior|prefer|queries|client_ref) *\}\}/.test(step.replace(/^ *#.*$/gm, '')) && /^name: /.test(step));
+  assert.ok(at > 0 && at < first, `step ${at} asks, and step ${first} is the first given one of them`);
+});
+
 test('the run-block check catches a real shell syntax error, so it is not vacuously green', () => {
   requireCapability(BASH, 'BASH-NOT-FOUND', 'no bash on this host to parse the workflow run blocks with');
   const yaml = [
