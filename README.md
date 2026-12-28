@@ -302,7 +302,7 @@ hand, is forgotten; one on a drive that is not there is kept and skipped.
 **Update.** Pull and deploy again; that also refreshes every bound project. `doctor` reports
 when the deployed copy no longer matches the checkout - and, run inside a bound project,
 when that project's copy does not - and its last line names the version of the copy `doctor`
-ran from (`kit 0.9.5`): run the deployed `~/.agents/fetchproof/bin/doctor.mjs` to see the one
+ran from (`kit 0.10.0`): run the deployed `~/.agents/fetchproof/bin/doctor.mjs` to see the one
 this machine runs.
 Each release is tagged `v<version>` and has its entry in [`CHANGELOG.md`](CHANGELOG.md).
 What an update from 0.9.5 asks of you stands at its top, under
@@ -328,6 +328,11 @@ a machine set to fail closed it blocks each one. To remove the rest too, run
 `.claude/skills` of each project bound with `--into`, and then everything under `~/.agents`
 whose name starts with `fetchproof`.
 
+If you deleted the deployed kit first, or all of `~/.agents`, run the same `--uninstall` from a
+clone: it still takes both gates out and sets `core.hooksPath` back to your own folder. It cannot
+bring back what stood in the deleted files: this machine's settings, and which projects and other
+Claude Code folders the kit was installed into. Look in those yourself for its skills and edit gate.
+
 **Windows.** The commands in this file work as written in Git Bash and, with two exceptions, in
 PowerShell; in both, `$HOME` is your `C:\Users\<you>` folder. The token step under
 [Run the collector on GitHub](#run-the-collector-on-github) gives each shell its own line. And if
@@ -343,7 +348,7 @@ the path, and it leaves `$HOME` as written.
 Pulling is not enough. The kit's folder, its deployed copy (`~/.agents/research-kit`), its
 files beside it and the `RESEARCH_KIT_*` variables were all renamed, and the new kit reads
 none of the old names. Follow the six steps under "the kit is renamed Fetchproof" in
-[`CHANGELOG.md`](CHANGELOG.md#unreleased) once, in order. The first step removes the old gates
+[`CHANGELOG.md`](CHANGELOG.md#upgrading-from-095) once, in order. The first step removes the old gates
 with the old kit, before the new one is installed. A clone made under the old name can point at
 the new address with
 `git remote set-url origin https://github.com/StepenkoAnatoli/Fetchproof.git`.
@@ -643,7 +648,8 @@ GitHub section.
 **What every agent must do with a result:** read `buildAuthorized` and stop if it is
 `false`. It is `false` for every freshly collected corpus, because nobody has reviewed it
 yet. The review does not change that package: after it, the project is packaged again with the
-line `README-FIRST.md` prints, and the new package says `true`. Exit 0 means the package is
+line `README-FIRST.md` prints, and the new package says `true`. That shows that the review was
+done, not that it was done well: open the captures behind what matters to you. Exit 0 means the package is
 intact, never that building may start.
 
 ## Hand the research to a builder
@@ -1068,7 +1074,10 @@ and check for an existing fix PR before starting.
 The code, tests and documentation are licensed under the
 [PolyForm Shield License 1.0.0](LICENSE): you may install, run, modify and distribute the
 kit for any purpose, commercial use included, except providing a product that competes
-with it. Keep the required notice line with any copy. The reasoning, and the alternatives
+with it. Keep the required notice line with any copy. The one exception is a project that you
+made with the kit: you may delete the two licence lines at the end of its `AGENTS.md` and pass
+the project on without them. The skills that `--into` puts into it are copies of the kit's and
+keep theirs. The reasoning, and the alternatives
 weighed, are in [ADR-0130](docs/adr/0130-the-kit-is-licensed-under-polyform-shield-and-its-captures-are-not.md)
 and the decision project behind it.
 

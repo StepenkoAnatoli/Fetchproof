@@ -53,6 +53,11 @@ break-test's SKILL.md and references/probe-recipes.md took one lesson, a sentenc
 table row, from the owner's claude.ai account copy of break-test, and auto-build's SKILL.md
 again names lead-orchestrator's references/run-ledger.md for the run ledger, as received.
 
+Eight of the ten (architecture-pass, auto-build, break-test, careful-coding,
+four-dimension-audit, gap-audit, lead-orchestrator, subproject-discovery) were originally
+authored by Anatoli Stepenko, with subsequent improvements assisted by Anthropic's Claude; the
+other two incorporate MIT-licensed work credited below.
+
 Two of the ten follow other people's skills of the same name, in places word for word. Both
 are under the MIT License, whose text is in LICENSES/MIT.txt:
 

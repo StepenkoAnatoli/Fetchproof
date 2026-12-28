@@ -1,6 +1,6 @@
 # ADR-0130: The kit is licensed under PolyForm Shield 1.0.0; its captured pages are not
 
-Date: 2026-10-02 (amended 2026-12-25 and 2026-12-27, below)
+Date: 2026-10-02 (amended 2026-12-25, 2026-12-27 and 2026-12-28, below)
 Status: accepted
 Evidence: `docs/decisions/2026-10-02-licence-and-captured-pages/` (U-01..U-07)
 
@@ -95,3 +95,21 @@ tests, and it, `NOTICE` and `REUSE.toml` excepted `research/raw/` alone.
 - A test holds that every recorded answer among the fixtures is named in the three.
 
 Rejected: cutting the fixtures to the lines the tests read. The adapters are then tested on a text that no vendor sent.
+
+## Amendment, 2026-12-28 - a project made with the kit may drop the two licence lines, and NOTICE says who wrote the skills
+
+The owner's decisions of 2026-12-28. The amendment of 2026-12-25 put the licence's address and the required notice at the end of the
+scaffold's `AGENTS.md`. The licence asks whoever passes on a copy to keep that notice, so whoever made a project with the kit had to
+carry it in a project of their own.
+
+- `LICENSE`, its copy in `fetchproof/` and `LICENSE.md` give one more permission, above the licence's text, which stays as PolyForm wrote
+  it: whoever has such a project may remove the statement and the notice from the files that ordinary use of the kit wrote, and pass them
+  on without. Nothing else changes. The kit itself, the skills it installs and the pages of others are not covered.
+- The line in `AGENTS.md` says so where it stands, and so does the README.
+- `NOTICE` names the eight received skills that Anatoli Stepenko wrote, with later improvements assisted by Claude. This rests on the
+  owner's word. The two that follow another author's skill are credited as before.
+
+A lawyer has not read the wording.
+
+Rejected: a sentence in `NOTICE` alone, which no install copies and which grants nothing; and leaving the two lines out of the scaffold,
+since the words are the kit's and a reader should learn under what terms they stand.
