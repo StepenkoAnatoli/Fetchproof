@@ -607,6 +607,49 @@ for (const [name, fixture] of Object.entries(FIXTURES)) {
   });
 }
 
+// ---------------------------------------------------------------- the copy written out
+
+// Two names that are one file on the machine that validates are refused by name, before anything is written out (ADR-0197).
+// Of a pair those rules miss, the later entry was written over the earlier in the copy the checks read, and nothing said so
+// (the independent audit 2026-11-04, F03's defence in depth). The pair is played here by a copy whose folder already holds
+// one of the package's files: whatever the reason, a file that is there is not the one this entry is to become.
+test('an entry whose file the written-out copy already holds is not written over it: nothing is judged or authorized', () => {
+  const file = writeFixture(scratch, 'copy-taken', seal(copyPayload(approved.payload), clone(approved.manifest)));
+  assert.equal(validateArtifact({ file, tempRoot: scratch }).buildAuthorized, true, 'the control: the package itself is approved');
+
+  // The file there is a second name of one kept here, so what became of it is read after the copy is removed.
+  const kept = path.join(scratch, 'copy-taken-kept.md');
+  writeBytes(kept, text('another entry\n'));
+  const taken = {
+    'a file at the path of the brief': ['project/research/BRIEF.md', (at) => fs.linkSync(kept, at)],
+    'a folder at the path of the brief': ['project/research/BRIEF.md', (at) => fs.mkdirSync(at)],
+    'a file where the captures\' folder is to be': ['project/research/raw', (at) => fs.linkSync(kept, at)],
+  };
+  for (const [what, [entry, put]] of Object.entries(taken)) {
+    const real = fs.mkdtempSync;
+    let played = false;
+    fs.mkdtempSync = (...args) => {
+      const dir = real(...args);
+      if (path.basename(dir).startsWith('fp-artifact-')) {
+        fs.mkdirSync(path.join(dir, 'project', 'research'), { recursive: true });
+        put(path.join(dir, ...entry.split('/')));
+        played = true;
+      }
+      return dir;
+    };
+    let result;
+    try { result = validateArtifact({ file, tempRoot: scratch }); } finally { fs.mkdtempSync = real; }
+
+    assert.ok(played, `${what}: the package was never written out, so this asked nothing`);
+    assert.equal(fs.readFileSync(kept, 'utf8'), 'another entry\n', `${what}: the file that was there was written over`);
+    assert.equal(result.status, 'BLOCKED', what);
+    assert.equal(result.buildAuthorized, false, what);
+    const said = result.errors.map((err) => err.message).join('\n');
+    assert.ok(said.includes(entry), `${what}: the entry is not named: ${said}`);
+    assert.ok(!said.includes(scratch) && !/EEXIST|ENOTDIR/.test(said), `${what}: a temporary path is no help to the reader: ${said}`);
+  }
+});
+
 // ---------------------------------------------------------------- the rule itself
 
 test('a valid COLLECTED corpus is PASS and still forbids building', () => {
