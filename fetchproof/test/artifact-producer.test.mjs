@@ -12,6 +12,7 @@ import {
   createArtifact, writeArtifact, deriveState, collectProjectFiles, packageName, checkClientRef,
   findingsReviewState, roleOf, mediaTypeOf, EXCLUDED, GITHUB_API_VERSION,
 } from '../lib/artifact.mjs';
+import { REVIEWED_MEANS } from '../lib/artifact-state.mjs';
 import { validateArtifact, MANIFEST_PATH, MANIFEST_DIGEST_PATH } from '../lib/artifact-validator.mjs';
 import { openZip } from '../lib/artifact-zip.mjs';
 import { readCorpus, appendRow, parseCapture, TWO_SPELLINGS } from '../lib/corpus.mjs';
@@ -1145,6 +1146,8 @@ test('the drafted brief asks who reviewed it, and an answer reaches the manifest
     assert.ok(readme.includes('reviewed by an agent'), readme.slice(0, 300));
     const summary = built.entries.find((e) => e.name === 'reports/collection-summary.md').data.toString('utf8');
     assert.match(summary, new RegExp(`reviewed by: \\*\\*${who}\\*\\*`));
+    // The independent audit 2026-11-04, FP-021 (F-2; ADR-0074, amended): what "reviewed" shows was said to nobody who opens a package.
+    assert.deepEqual([readme, summary].map((text) => text.includes(REVIEWED_MEANS)), [true, true]);
 
     const file = path.join(own, `by-${who}.zip`);
     fs.writeFileSync(file, built.bytes);

@@ -183,5 +183,5 @@ produce.
 4. **One commit per task - the revert test.** `git revert <sha>` undoes it alone.
 5. **A red suite stops work**, reported immediately and alone, **with the cwd recorded**.
 
-The words that Fetchproof's commands wrote into this project's files are part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
+You may delete this line and the next one. The words that Fetchproof's commands wrote into this project's files are part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
 Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

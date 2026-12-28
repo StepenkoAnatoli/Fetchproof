@@ -36,7 +36,7 @@ import {
 import { buildZip } from './archive.mjs';
 import { checkEntryName, pathKey, forbiddenSegment, gitDirectoryNames, gitDirectories, filesBelowFiles } from './artifact-zip.mjs';
 import { readCorpus, unescapeMarkdown, misspellingFix, TWO_SPELLINGS } from './corpus.mjs';
-import { deriveState, findingsReviewState } from './artifact-state.mjs';
+import { deriveState, findingsReviewState, REVIEWED_MEANS } from './artifact-state.mjs';
 export { deriveState, findingsReviewState };
 import { validateJsonSchema } from './release/schema.mjs';
 import {
@@ -316,7 +316,7 @@ function renderReadme(derived, source) {
     return `# APPROVED RESEARCH — BUILDING IS AUTHORIZED
 
 Fetchproof collected this evidence, it was ${REVIEWER_PROSE[derived.review.by]}, and the
-gate passed.
+gate passed. ${REVIEWED_MEANS}
 
 ${renderGateWarnings(derived.verdict)}
 
@@ -511,6 +511,8 @@ function renderSummary(derived, manifestish) {
     `- findings reviewed: **${derived.review.findingsReviewed}**${derived.unrewritten.length ? ` — still carrying the extractor's own words: ${derived.unrewritten.join(', ')}` : ''}`,
     `- brief reviewed: **${derived.review.briefReviewed}**`,
     `- reviewed by: **${derived.review.by}** (the reviewer's declaration in BRIEF.md; not verified)`,
+    '',
+    REVIEWED_MEANS,
     '',
   ];
   if (derived.gate.blockingFindings.length) {
