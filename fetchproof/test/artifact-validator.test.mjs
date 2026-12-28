@@ -620,27 +620,34 @@ test('an entry whose file the written-out copy already holds is not written over
   // The file there is a second name of one kept here, so what became of it is read after the copy is removed.
   const kept = path.join(scratch, 'copy-taken-kept.md');
   writeBytes(kept, text('another entry\n'));
-  const real = fs.mkdtempSync;
-  let played = false;
-  fs.mkdtempSync = (...args) => {
-    const dir = real(...args);
-    if (path.basename(dir).startsWith('fp-artifact-')) {
-      fs.mkdirSync(path.join(dir, 'project', 'research'), { recursive: true });
-      fs.linkSync(kept, path.join(dir, 'project', 'research', 'BRIEF.md'));
-      played = true;
-    }
-    return dir;
+  const taken = {
+    'a file at the path of the brief': ['project/research/BRIEF.md', (at) => fs.linkSync(kept, at)],
+    'a folder at the path of the brief': ['project/research/BRIEF.md', (at) => fs.mkdirSync(at)],
+    'a file where the captures\' folder is to be': ['project/research/raw', (at) => fs.linkSync(kept, at)],
   };
-  let result;
-  try { result = validateArtifact({ file, tempRoot: scratch }); } finally { fs.mkdtempSync = real; }
+  for (const [what, [entry, put]] of Object.entries(taken)) {
+    const real = fs.mkdtempSync;
+    let played = false;
+    fs.mkdtempSync = (...args) => {
+      const dir = real(...args);
+      if (path.basename(dir).startsWith('fp-artifact-')) {
+        fs.mkdirSync(path.join(dir, 'project', 'research'), { recursive: true });
+        put(path.join(dir, ...entry.split('/')));
+        played = true;
+      }
+      return dir;
+    };
+    let result;
+    try { result = validateArtifact({ file, tempRoot: scratch }); } finally { fs.mkdtempSync = real; }
 
-  assert.ok(played, 'the package was never written out, so this asked nothing');
-  assert.equal(fs.readFileSync(kept, 'utf8'), 'another entry\n', 'the file that was there was written over');
-  assert.equal(result.status, 'BLOCKED');
-  assert.equal(result.buildAuthorized, false);
-  const said = result.errors.map((e) => e.message).join('\n');
-  assert.match(said, /project\/research\/BRIEF\.md/, 'the entry is named');
-  assert.ok(!said.includes(scratch) && !/EEXIST/.test(said), `a temporary path is no help to the reader: ${said}`);
+    assert.ok(played, `${what}: the package was never written out, so this asked nothing`);
+    assert.equal(fs.readFileSync(kept, 'utf8'), 'another entry\n', `${what}: the file that was there was written over`);
+    assert.equal(result.status, 'BLOCKED', what);
+    assert.equal(result.buildAuthorized, false, what);
+    const said = result.errors.map((err) => err.message).join('\n');
+    assert.ok(said.includes(entry), `${what}: the entry is not named: ${said}`);
+    assert.ok(!said.includes(scratch) && !/EEXIST|ENOTDIR/.test(said), `${what}: a temporary path is no help to the reader: ${said}`);
+  }
 });
 
 // ---------------------------------------------------------------- the rule itself

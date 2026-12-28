@@ -1146,13 +1146,14 @@ function materializeProject(workdir, bodies) {
     if (resolved !== path.resolve(projectRoot) && !resolved.startsWith(path.resolve(projectRoot) + path.sep)) {
       throw new Error(`refusing to write ${name} outside the temporary project directory`);
     }
-    fs.mkdirSync(path.dirname(resolved), { recursive: true });
     try {
+      fs.mkdirSync(path.dirname(resolved), { recursive: true });
       fs.writeFileSync(resolved, body, { flag: 'wx' });
     } catch (err) {
-      if (err?.code !== 'EEXIST') throw err;
-      // In words, without the temporary path node's own message names.
-      throw new Error(`on this machine ${name} is the same file or folder as another entry of the package, so it was not written over it`);
+      // A file or a folder where this one is to be, or a file where a folder above it is to be. In words, without the
+      // temporary path node's own message names.
+      if (err?.code !== 'EEXIST' && err?.code !== 'ENOTDIR') throw err;
+      throw new Error(`on this machine ${name}, or a folder it is in, is the same file or folder as another entry of the package, so it was not written`);
     }
   }
   return projectRoot;

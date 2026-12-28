@@ -234,9 +234,9 @@ The validator writes `project/` into a temporary folder of its own and runs the 
 names that are one file on that machine are refused by name before this. Of a pair the rules miss, the later entry was
 written over the earlier, the checks read the later, and nothing said so. No such pair is known.
 
-`materializeProject` makes each file now and writes over none (`wx`). Where one is there already the package is `BLOCKED`,
-under the code of every validation that could not complete (`ZIP-READ`), and the message names the entry, not the temporary
-path.
+`materializeProject` makes each file now and writes over none (`wx`). Where a file or a folder is there already, or a file where
+a folder above it is to be, the package is `BLOCKED`, under the code of every validation that could not complete (`ZIP-READ`),
+and the message names the entry, not the temporary path.
 
 **Freeze (ADR-0117).** Hardening of a decision taken: it holds that no entry lands on another. No code, flag, check or format
 is added.
@@ -248,5 +248,5 @@ Rejected:
 - **`FAIL`, `ZIP-PATH`**, as for a pair the rules know. Such a pair is a fault of the kit's rules as much as of the package,
   and the remedy of a validation that could not complete is the right one: report the package and the kit's version.
 
-Consequences: a package that validated is judged as before. A report of this message is
-what the second trigger above waits for: an alias these rules accept. The rest of this record stands.
+Consequences: a package that validated is judged as before. A report of this message is what the second trigger above waits
+for: an alias these rules accept. The rest of this record stands.
