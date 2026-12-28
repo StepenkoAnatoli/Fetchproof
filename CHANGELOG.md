@@ -39,6 +39,15 @@ leaves out a required topic. `preflight --check` says `PARTIAL` where it said `P
 
 ### Changes
 
+- **Changed: `research.mjs` exits 1 when nothing to read came of a run and a page or a search failed** (ADR-0311). It exited 0, and a
+  script or an agent that reads the code alone went on with nothing. It is still 0 when a page was collected or was captured before,
+  when only some failed, and when the searches were answered and found nothing. 2 stays for a refusal and for an empty account. A
+  script with `set -e` stops there now. auto-collect and the collector on GitHub work as before.
+- **Added: the collector on GitHub refuses an input that holds text shaped like a key, before it spends** (ADR-0301, amended). It names
+  the input and prints none of the text. `collect-remote` and the MCP server did so already; a run started on GitHub's own page paid
+  for its pages and ended without a package.
+- **Fixed: `handoff` run from inside a project's `research/` names the project's root** (ADR-0057, amended). It said that nothing had
+  been collected, or had not travelled. It still exits 1. Four tests more for the three, offline.
 - **Tested: a collection killed at any of its writes** (the independent audit 2026-11-04, E3). A process is killed at each write of a page,
   and half-way through one, and the collection is run again. It ends with one row and one ledger entry for each page, and it pays again
   only for a page whose entry had not been written. A ledger line cut in half is refused, with the repair named. No code changed. Two

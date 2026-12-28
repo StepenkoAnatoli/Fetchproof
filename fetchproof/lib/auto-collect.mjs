@@ -1101,7 +1101,7 @@ export function createAutoCollect({
     // read-only ledger, a disk with no room for a capture - reports that page, measured, and pauses the queue too: such a
     // refusal is the collector's, and the next request meets it. Read as the request's own outcome, it paused nothing,
     // and one check failed every queued request on it, for good, each paying its searches and its page (the phase-2
-    // review of the locks, round 7, 2026-11-13, F2). research.mjs exits 0 for a run whose pages failed - that is the
+    // review of the locks, round 7, 2026-11-13, F2). research.mjs exits 0 to this loop for a run whose pages all failed (ADR-0311) - that is the
     // request's own outcome - and reports a failed exit only for its refusals and a credit stop, so every failed exit
     // that reports, nothing stopped or interrupted, is such a refusal. It is settled at what it measured.
     const refused = !stoppedOn && !run.timedOut && !run.signal && run.code !== 0;

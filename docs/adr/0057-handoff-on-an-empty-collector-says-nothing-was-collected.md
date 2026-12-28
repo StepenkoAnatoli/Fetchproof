@@ -1,6 +1,6 @@
 # ADR-0057 — handoff on an empty collector says nothing was collected
 
-- **Date:** 2026-09-27
+- **Date:** 2026-09-27 (amended 2026-12-28, below)
 - **Status:** accepted
 - **Area:** `lib/handoff.mjs` (`nothingCollected`), `bin/handoff.mjs`
 - **Refines:** ADR-0011 and ADR-0020 (the arrival question)
@@ -34,3 +34,12 @@ On a builder the output is unchanged.
 
 `handoff.mjs` gaining a use on the collector other than a pre-push check, such as a
 `--json` consumer that needs the role in the report.
+
+## Amendment, 2026-12-28 - run from inside the project's own `research/`
+
+There every check looked for `research/` one folder too low, and the answer was that nothing had been collected or, on a builder, that
+it had not travelled (the break-test of 2026-10-11, F1). `handoff` says now that the folder is inside a project's `research/`, names
+the project's root, checks nothing and exits 1 (`projectOfResearch` in `lib/gate.mjs`). With `--json` the one finding is
+`handoff-wrong-folder`, with the root in `projectRoot`.
+
+Rejected: **going to the root and checking there.** `handoff OK` would be said of a folder that nobody asked about.

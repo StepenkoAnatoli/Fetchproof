@@ -140,10 +140,10 @@ node "$HOME/.agents/fetchproof/bin/handoff.mjs"
 | `doctor.mjs` | machine + project + gate + chain health, with the exact fix per problem (`--fix-arity` finishes the ledger's last line: drops a torn one, or adds the newline a whole one lacks) |
 | `preflight.mjs` | the verdict (`--checks`, `--strict`, `--json`; `--check <name>` runs one part of it and says `PARTIAL`, never `PASS`) |
 | `gate.mjs` | the verdict for a hook (`--gate commit\|edit`, `--staged-stdin`, `--posture`) |
-| `research.mjs` | collect (`--depth`, `--refresh-days`, `--force`, `--dry-run`, `--status`, `--transport`, `--fallback`, `--witness`); stops and exits 2 when the account runs out (ADR-0129) |
+| `research.mjs` | collect (`--depth`, `--refresh-days`, `--force`, `--dry-run`, `--status`, `--transport`, `--fallback`, `--witness`); exits 1 when nothing to read came of the run and something failed (ADR-0311); stops and exits 2 when the account runs out (ADR-0129) |
 | `prior.mjs` | register what you expect **before** collecting, chained so it cannot be moved or rewritten afterwards; with no argument, prints the one on record |
 | `decompose.mjs` | phase 0 (`--topic`, `--recipe`, `--recipes`, `--max-scrapes`, `--dry-run`; `--force` to draft over a map you worked on, which is kept beside it); the map shows the section headings of the pages it captured |
-| `handoff.mjs` | the arrival question, with the remedy picked from the cause |
+| `handoff.mjs` | the arrival question, with the remedy picked from the cause; run it from the project's root |
 | `bundle.mjs` | how far this repository has moved from the archive it came from (`--all`, `--json`), read-only |
 | `brief.mjs` | draft the handoff (`--state`, `--force`) |
 | `audit.mjs` | render, `--list`, `--show`, `--zip` |
@@ -557,7 +557,7 @@ node fetchproof/bin/selftest.mjs gate hook
 
 The first runs all of it, the second only the test files whose names hold `gate` or `hook`.
 
-3379 tests, offline, no key and no network. The number is the runner's; a search for `test(` finds fewer, since
+3383 tests, offline, no key and no network. The number is the runner's; a search for `test(` finds fewer, since
 some tests are made in a loop. The runner **awaits** every test, so `ok` means
 the assertions settled (ADR-0021), and each test is raced against a watchdog
 (`FETCHPROOF_TEST_TIMEOUT`, default 60s; a test that says so is given up to ten periods). A
