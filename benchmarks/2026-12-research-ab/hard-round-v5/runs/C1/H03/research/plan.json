@@ -1,0 +1,25 @@
+{
+  "topic": "CPython 3.13 sqlite3 PEP 249 autocommit transaction control and SQLite deferred foreign keys",
+  "notes": "Collect official CPython 3.13 sqlite3 library docs and SQLite foreign keys documentation.",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.python.org",
+    "www.sqlite.org"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.python.org/3.13/library/sqlite3.html",
+      "why": "Closes U-01, U-04"
+    },
+    {
+      "url": "https://www.sqlite.org/foreignkeys.html",
+      "why": "Closes U-02, U-03"
+    }
+  ]
+}

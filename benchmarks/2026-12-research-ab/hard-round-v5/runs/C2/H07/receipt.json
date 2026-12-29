@@ -1,0 +1,17 @@
+{
+  "task": "H07",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798583873,
+  "end_epoch": 1798584012,
+  "elapsed_s": 139,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 4,
+  "firecrawl_searches": 3,
+  "credits_before": 1696,
+  "credits_after": 1674,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Firecrawl markdown conversion omitted collapsed accordion content on support.google.com answer/139628 ('Install-related statistics'), but Fetchproof's cached .source.html in research/raw/ preserved the full accordion HTML so no extra fetches were needed; preflight quote-checking only checks .md, so accordion facts could not use [quote:] tags."
+}

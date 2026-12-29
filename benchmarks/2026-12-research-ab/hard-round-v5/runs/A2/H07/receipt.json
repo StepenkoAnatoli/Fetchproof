@@ -1,0 +1,23 @@
+{
+  "task": "H07",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583347,
+  "end_epoch": 1798583457,
+  "elapsed_s": 110,
+  "firecrawl_commands": [
+    "firecrawl search \"site:support.google.com/googleplay/android-developer \\\"Active devices\\\" \\\"Installed audience\\\" \\\"30 days\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:support.google.com/googleplay/android-developer \\\"pubsite_prod_rev\\\" \\\"stats/installs\\\" \\\"Active Device Installs\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:support.google.com/googleplay/android-developer \\\"Download reports\\\" \\\"Cloud Storage\\\" \\\"country\\\" \\\"gs://\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl scrape \"https://support.google.com/googleplay/android-developer/answer/139628?hl=en\" --only-main-content",
+    "firecrawl scrape \"https://support.google.com/googleplay/android-developer/answer/6135870?hl=en\" --only-main-content",
+    "firecrawl scrape \"https://support.google.com/googleplay/android-developer/answer/9859173?hl=en\" --only-main-content",
+    "firecrawl scrape \"https://support.google.com/googleplay/android-developer/answer/139628?hl=en\" --format rawHtml",
+    "firecrawl search \"site:support.google.com/googleplay/android-developer \\\"Installs on active devices\\\" \\\"Installed audience\\\" OR \\\"Pacific Time\\\" OR \\\"UTC\\\"\" --limit 5 --sources web --no-domain-tools --json"
+  ],
+  "credits_before": 1778,
+  "credits_after": 1758,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "4 firecrawl searches + 4 scrapes (incl. rawHtml of answer/139628 to read collapsed Install-related statistics accordion) of official Google Play Console Help docs."
+}

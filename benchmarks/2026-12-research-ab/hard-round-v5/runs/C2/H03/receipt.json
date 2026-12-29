@@ -1,0 +1,17 @@
+{
+  "task": "H03",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798584409,
+  "end_epoch": 1798584521,
+  "elapsed_s": 112,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 2,
+  "firecrawl_searches": 0,
+  "credits_before": 1634,
+  "credits_after": 1630,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "plan.json validation rejected maxSearches: 0 even when queries is empty (required maxSearches >= 1); once set to 1, collection used 2 direct fetches and 0 searches cleanly."
+}

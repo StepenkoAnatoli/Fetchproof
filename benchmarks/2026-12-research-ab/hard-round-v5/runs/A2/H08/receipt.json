@@ -1,0 +1,22 @@
+{
+  "task": "H08",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583235,
+  "end_epoch": 1798583340,
+  "elapsed_s": 105,
+  "firecrawl_commands": [
+    "firecrawl search \"site:kubernetes.io/docs PodDisruptionBudget \\\"policy/v1beta1\\\" \\\"policy/v1\\\" \\\"empty selector\\\" v1.25\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:kubernetes.io/docs PodDisruptionBudget \\\"maxUnavailable\\\" percentage rounding \\\"single\\\" OR \\\"replicas\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:kubernetes.io/docs PodDisruptionBudget \\\"unhealthyPodEvictionPolicy\\\" \\\"IfHealthyBudget\\\" \\\"AlwaysAllow\\\" \\\"Running\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl scrape \"https://kubernetes.io/docs/reference/using-api/deprecation-guide/\" --only-main-content",
+    "firecrawl scrape \"https://v1-36.docs.kubernetes.io/docs/tasks/run-application/configure-pdb/\" --only-main-content",
+    "firecrawl scrape \"https://v1-36.docs.kubernetes.io/docs/concepts/workloads/pods/disruptions/\" --only-main-content",
+    "firecrawl scrape \"https://v1-36.docs.kubernetes.io/docs/reference/kubernetes-api/policy-resources/pod-disruption-budget-v1/\" --only-main-content"
+  ],
+  "credits_before": 1801,
+  "credits_after": 1782,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "3 firecrawl searches + 4 scrapes of official Kubernetes docs (deprecation-guide + v1.36 docs)."
+}

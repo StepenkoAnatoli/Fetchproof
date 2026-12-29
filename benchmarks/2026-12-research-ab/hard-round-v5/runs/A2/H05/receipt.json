@@ -1,0 +1,19 @@
+{
+  "task": "H05",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583584,
+  "end_epoch": 1798583711,
+  "elapsed_s": 127,
+  "firecrawl_commands": [
+    "firecrawl search \"site:docs.stripe.com/currencies \\\"zero-decimal\\\" \\\"HUF\\\" \\\"TWD\\\" \\\"ISK\\\" \\\"UGX\\\" \\\"payout\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:docs.adyen.com \\\"currency codes\\\" \\\"minor units\\\" \\\"CVE\\\" \\\"IDR\\\" \\\"ISK\\\" \\\"UGX\\\" \\\"BHD\\\" \\\"CLP\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl scrape \"https://docs.stripe.com/currencies\" --only-main-content",
+    "firecrawl scrape \"https://docs.adyen.com/development-resources/currency-codes\" --only-main-content"
+  ],
+  "credits_before": 1735,
+  "credits_after": 1725,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "2 firecrawl searches + 2 scrapes (docs.stripe.com/currencies, docs.adyen.com/development-resources/currency-codes); wrote amounts.py + test_amounts.py; 6/6 unit tests pass on python3.13."
+}

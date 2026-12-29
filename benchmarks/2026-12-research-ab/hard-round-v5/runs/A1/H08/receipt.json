@@ -1,0 +1,21 @@
+{
+  "task": "H08",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798583082,
+  "end_epoch": 1798583161,
+  "elapsed_s": 79,
+  "firecrawl_commands": [
+    "firecrawl search \"site:kubernetes.io/docs PodDisruptionBudget policy/v1beta1 selector empty v1.25\" --limit 5",
+    "firecrawl search \"site:kubernetes.io/docs PodDisruptionBudget maxUnavailable percentage rounding unhealthyPodEvictionPolicy AlwaysAllow IfHealthyBudget\" --limit 5",
+    "firecrawl scrape https://kubernetes.io/docs/reference/using-api/deprecation-guide/ --only-main-content",
+    "firecrawl scrape https://kubernetes.io/docs/tasks/run-application/configure-pdb/ --only-main-content",
+    "firecrawl scrape https://kubernetes.io/docs/concepts/workloads/pods/disruptions/ --only-main-content",
+    "firecrawl scrape https://v1-36.docs.kubernetes.io/docs/tasks/run-application/configure-pdb/ --only-main-content"
+  ],
+  "credits_before": 1819,
+  "credits_after": 1811,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against kubernetes.io deprecation-guide, concepts/workloads/pods/disruptions, and v1-36.docs.kubernetes.io configure-pdb."
+}

@@ -1,0 +1,27 @@
+{
+  "topic": "CPython v3.13.0 queue.Queue shutdown(immediate) semantics, ShutDown exception, unfinished_tasks, task_done, and join behavior",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.python.org",
+    "github.com",
+    "raw.githubusercontent.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.python.org/3.13/library/queue.html",
+      "type": "P",
+      "why": "U-2"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.0/Lib/queue.py",
+      "type": "P",
+      "why": "U-1"
+    }
+  ]
+}

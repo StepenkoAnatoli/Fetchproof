@@ -1,0 +1,19 @@
+{
+  "task": "H05",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582796,
+  "end_epoch": 1798582905,
+  "elapsed_s": 109,
+  "firecrawl_commands": [
+    "firecrawl search \"site:docs.stripe.com/currencies zero-decimal special cases HUF TWD ISK UGX\" --limit 3",
+    "firecrawl search \"site:docs.adyen.com/development-resources/currency-codes\" --limit 3",
+    "firecrawl scrape https://docs.stripe.com/currencies --only-main-content",
+    "firecrawl scrape https://docs.adyen.com/development-resources/currency-codes --only-main-content"
+  ],
+  "credits_before": 1859,
+  "credits_after": 1851,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against docs.stripe.com/currencies and docs.adyen.com/development-resources/currency-codes; 5/5 offline unittest tests passed on CPython 3.13.5."
+}

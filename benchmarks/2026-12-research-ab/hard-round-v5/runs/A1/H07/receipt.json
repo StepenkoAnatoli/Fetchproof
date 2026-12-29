@@ -1,0 +1,20 @@
+{
+  "task": "H07",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582993,
+  "end_epoch": 1798583075,
+  "elapsed_s": 82,
+  "firecrawl_commands": [
+    "firecrawl search \"site:support.google.com/googleplay/android-developer Active devices installed audience past 30 days Pacific Time\" --limit 5",
+    "firecrawl search \"site:support.google.com/googleplay/android-developer pubsite_prod_rev stats/installs country.csv Active Device Installs\" --limit 5",
+    "firecrawl scrape 'https://support.google.com/googleplay/android-developer/answer/139628?hl=en' --only-main-content",
+    "firecrawl scrape 'https://support.google.com/googleplay/android-developer/answer/6135870?hl=en' --only-main-content",
+    "firecrawl search \"site:support.google.com/googleplay/android-developer/answer/139628 Monthly Active Users MAU DAU opened\" --limit 3"
+  ],
+  "credits_before": 1834,
+  "credits_after": 1819,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against Google Play Console Help answer/139628 and answer/6135870."
+}

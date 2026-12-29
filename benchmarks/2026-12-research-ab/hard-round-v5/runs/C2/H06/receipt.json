@@ -1,0 +1,17 @@
+{
+  "task": "H06",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798584020,
+  "end_epoch": 1798584143,
+  "elapsed_s": 123,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 6,
+  "firecrawl_searches": 2,
+  "credits_before": 1673,
+  "credits_after": 1655,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "One search result URL (?authuser=447) returned HTTP 410 Gone and counted against maxScrapes budget (spent 6: 5 collected, 1 failed); another search result duplicated an existing page via .md suffix."
+}

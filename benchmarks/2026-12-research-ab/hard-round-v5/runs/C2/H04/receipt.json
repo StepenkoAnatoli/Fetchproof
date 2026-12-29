@@ -1,0 +1,17 @@
+{
+  "task": "H04",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798584308,
+  "end_epoch": 1798584401,
+  "elapsed_s": 93,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 2,
+  "firecrawl_searches": 0,
+  "credits_before": 1642,
+  "credits_after": 1634,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Smooth run: direct official URLs (docs.python.org/3.13 + raw.githubusercontent.com v3.13.0) collected in 2 credits with 0 searches and passed preflight on the first attempt."
+}

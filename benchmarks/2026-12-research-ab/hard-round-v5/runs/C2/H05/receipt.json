@@ -1,0 +1,17 @@
+{
+  "task": "H05",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798584150,
+  "end_epoch": 1798584300,
+  "elapsed_s": 150,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 5,
+  "firecrawl_searches": 2,
+  "credits_before": 1655,
+  "credits_after": 1642,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Search returned an Italian locale duplicate (?locale=it-IT) of docs.stripe.com/currencies and a .json index of Adyen currency-codes, consuming 2 of 5 scrapes, though both canonical English docs were captured cleanly."
+}

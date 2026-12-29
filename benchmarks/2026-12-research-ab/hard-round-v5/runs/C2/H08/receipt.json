@@ -1,0 +1,17 @@
+{
+  "task": "H08",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798583716,
+  "end_epoch": 1798583864,
+  "elapsed_s": 148,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 7,
+  "firecrawl_searches": 4,
+  "credits_before": 1725,
+  "credits_after": 1696,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "decompose.mjs --dry-run seeded MAP.md without spending 4 generic searches; plain string URLs in plan.json triggered 'names no unknown' notes (object form {url,type,why} needed); search returned 2 non-English localized docs (es, zh-cn) that consumed 2 of 7 scrapes."
+}

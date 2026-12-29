@@ -1,0 +1,17 @@
+{
+  "task": "H02",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798582641,
+  "end_epoch": 1798582796,
+  "elapsed_s": 155,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 7,
+  "firecrawl_searches": 2,
+  "credits_before": 1879,
+  "credits_after": 1859,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Needed a second research.mjs pass to fetch azure.microsoft.com/en-us/pricing/details/functions/ for exact free grant numbers; had to clear plan.json queries[] before the second pass to avoid re-spending search credits."
+}

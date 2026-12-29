@@ -1,5 +1,7 @@
 # Fetchproof Research A/B Benchmark (December 2026)
 
+**Latest: [Hard round v5 — preregistered keep/drop benchmark](hard-round-v5/REPORT.md).** Fetchproof scored 79/80 correct and supported items versus 76/80 with a regular prompt. Verdict: drop the full research workflow as a default step (borderline on time; inconclusive under the alternate time pairing). Owner spot-check is pending.
+
 ## Research Question
 
 Does an AI coding agent produce more accurate, better-supported engineering research **with Fetchproof** (Arm C) than **with a regular prompt and the same web search/retrieval backend** (Arm A), when tested under realistic agent conditions on Linux?
@@ -124,6 +126,7 @@ Both arms ran `claude -p` with `--model anthropic/claude-sonnet-4.6` routed thro
 ## Contents
 
 - `pack/` — v0.4 benchmark harness (`pilot.py`, `grade.py`, `bridge.mjs`, `prepare_cards.py`, `prompts.json`, `tasks.json`, `selftest.py`, `simulated.py`) and `pack/private/` (`key.md`, `grader.txt`, `sources.json`, `tests.mjs`)
+- `hard-round-v5/` — [hard-round report](hard-round-v5/REPORT.md), preregistration, owner answer key, all 32 runs, blind grading, and planted gate checks
 - `results/source-manifest.json` — URLs, timestamps, and SHA256 hashes of the 10 frozen primary sources
 - `results/cost-ledger.json` — complete OpenRouter USD and Firecrawl credit ledger
 - `results/smokes.json` — smoke test records (`S00-C`, `S00-C2`, `S00-C3`)
@@ -235,3 +238,7 @@ To complete a full 6-task A/C comparison without exceeding the OpenRouter budget
 ## Independent Dot run (December 29, 2026; ungraded)
 
 See [the independent paired-run report and artifacts](results/exp4-dot-independent-2026-12-29/README.md). Twelve answers were submitted, all six Fetchproof runs reached preflight PASS with warnings, and the Firecrawl balance decreased by 57 credits (1,972 to 1,915). This separate exploratory run used ordinary web search for A and Firecrawl for C; the exact serving model and token counts are unavailable. The T04 prompt covers Apache-2.0 only. It is not pooled into the controlled benchmark or its provisional grades. The public artifact retains authored evidence and original ledger metadata/hashes, not third-party raw captures; the full original corpus was delivered privately to the owner. Independent grading is pending.
+
+## Hard round v5 (December 30, 2026)
+
+See the [hard-round v5 report](hard-round-v5/REPORT.md). This separate preregistered round used eight harder tasks and two replicates per arm. It is not pooled with the earlier experiments above.

@@ -1,0 +1,40 @@
+{
+  "topic": "Azure Functions Flex Consumption scaling groups, regional memory quota, zone redundancy always-ready minimum, monthly free grants, and on-demand GB-s billing rounding",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 6,
+  "maxSearches": 2,
+  "prefer": [
+    "learn.microsoft.com"
+  ],
+  "queries": [
+    {
+      "q": "site:learn.microsoft.com \"Flex Consumption\" \"memory\" quota \"always-ready\" \"zone redundancy\"",
+      "why": "U-1",
+      "prefer": [
+        "learn.microsoft.com"
+      ]
+    },
+    {
+      "q": "site:learn.microsoft.com \"Flex Consumption\" \"free grant\" \"GB-s\" \"1,000 ms\" OR \"minimum\" billing",
+      "why": "U-3",
+      "prefer": [
+        "learn.microsoft.com"
+      ]
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan",
+      "type": "P",
+      "why": "U-1"
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to",
+      "type": "P",
+      "why": "U-2"
+    }
+  ]
+}

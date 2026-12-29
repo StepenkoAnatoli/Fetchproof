@@ -14,6 +14,8 @@ path = [
   "benchmarks/**/sources/**",
   "benchmarks/**/research/raw/**",
   "benchmarks/**/masked/**",
+  "benchmarks/2026-12-research-ab/hard-round-v5/runs/C[12]/*/research/raw/**",
+  "benchmarks/2026-12-research-ab/hard-round-v5/masked/**",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "the owner of each captured page - see NOTICE"

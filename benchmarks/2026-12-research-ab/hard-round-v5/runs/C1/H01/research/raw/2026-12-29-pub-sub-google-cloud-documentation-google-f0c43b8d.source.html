@@ -1,0 +1,3175 @@
+<!DOCTYPE html><html lang="zh-CN-x-mtfrom-en" dir="ltr"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><style rel="stylesheet" type="text/css">@charset "utf-8";
+
+</style>
+    <meta name="google-signin-client-id" content="721724668570-nbkv1cfusk7kk4eni4pjvepaus73b13t.apps.googleusercontent.com"><meta name="google-signin-scope" content="profile email https://www.googleapis.com/auth/developerprofiles https://www.googleapis.com/auth/developerprofiles.award https://www.googleapis.com/auth/devprofiles.full_control.firstparty"><meta property="og:site_name" content="Google Cloud Documentation">
+    <meta property="og:type" content="website"><meta name="theme-color" content="#1a73e8">
+    <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    
+
+    <link rel="manifest" href="https://docs.cloud.google.com/_pwa/clouddocs/manifest.json" crossorigin="use-credentials">
+    <link rel="preconnect" href="https://www.gstatic.com/" crossorigin="">
+    <link rel="preconnect" href="https://fonts.googleapis.com/" crossorigin="">
+    <link rel="preconnect" href="https://www.google-analytics.com/" crossorigin=""><link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Google+Sans+Flex:400,500|Roboto:400,400italic,500,500italic,700,700italic|Roboto+Mono:400,500,700&amp;display=swap">
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Icons&amp;family=Material+Symbols+Outlined&amp;display=block"><link rel="stylesheet" href="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/css/app.css">
+      
+        
+      <link rel="shortcut icon" href="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/favicons/onecloud/favicon.ico">
+    <link rel="apple-touch-icon" href="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/favicons/onecloud/super_cloud.png"><link rel="canonical" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn"><link rel="search" type="application/opensearchdescription+xml" title="Google Cloud Documentation" href="https://docs.cloud.google.com/s/opensearch.xml?hl=zh-cn">
+      <link rel="alternate" hreflang="en" href="https://docs.cloud.google.com/pubsub/quotas"><link rel="alternate" hreflang="x-default" href="https://docs.cloud.google.com/pubsub/quotas"><link rel="alternate" hreflang="zh-Hans" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn"><link rel="alternate" hreflang="zh-Hant" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-tw"><link rel="alternate" hreflang="fr" href="https://docs.cloud.google.com/pubsub/quotas?hl=fr"><link rel="alternate" hreflang="de" href="https://docs.cloud.google.com/pubsub/quotas?hl=de"><link rel="alternate" hreflang="he" href="https://docs.cloud.google.com/pubsub/quotas?hl=he"><link rel="alternate" hreflang="id" href="https://docs.cloud.google.com/pubsub/quotas?hl=id"><link rel="alternate" hreflang="it" href="https://docs.cloud.google.com/pubsub/quotas?hl=it"><link rel="alternate" hreflang="ja" href="https://docs.cloud.google.com/pubsub/quotas?hl=ja"><link rel="alternate" hreflang="ko" href="https://docs.cloud.google.com/pubsub/quotas?hl=ko"><link rel="alternate" hreflang="pt-BR" href="https://docs.cloud.google.com/pubsub/quotas?hl=pt-br"><link rel="alternate" hreflang="pt" href="https://docs.cloud.google.com/pubsub/quotas?hl=pt"><link rel="alternate" hreflang="es" href="https://docs.cloud.google.com/pubsub/quotas?hl=es"><link rel="alternate" hreflang="es-419" href="https://docs.cloud.google.com/pubsub/quotas?hl=es-419"><link rel="alternate" hreflang="en" href="https://berlin.devsitetest.how/pubsub/quotas"><link rel="alternate" hreflang="x-default" href="https://berlin.devsitetest.how/pubsub/quotas"><link rel="alternate" hreflang="zh-Hans" href="https://berlin.devsitetest.how/pubsub/quotas?hl=zh-cn"><link rel="alternate" hreflang="zh-Hant" href="https://berlin.devsitetest.how/pubsub/quotas?hl=zh-tw"><link rel="alternate" hreflang="fr" href="https://berlin.devsitetest.how/pubsub/quotas?hl=fr"><link rel="alternate" hreflang="de" href="https://berlin.devsitetest.how/pubsub/quotas?hl=de"><link rel="alternate" hreflang="he" href="https://berlin.devsitetest.how/pubsub/quotas?hl=he"><link rel="alternate" hreflang="id" href="https://berlin.devsitetest.how/pubsub/quotas?hl=id"><link rel="alternate" hreflang="it" href="https://berlin.devsitetest.how/pubsub/quotas?hl=it"><link rel="alternate" hreflang="ja" href="https://berlin.devsitetest.how/pubsub/quotas?hl=ja"><link rel="alternate" hreflang="ko" href="https://berlin.devsitetest.how/pubsub/quotas?hl=ko"><link rel="alternate" hreflang="pt-BR" href="https://berlin.devsitetest.how/pubsub/quotas?hl=pt-br"><link rel="alternate" hreflang="pt" href="https://berlin.devsitetest.how/pubsub/quotas?hl=pt"><link rel="alternate" hreflang="es" href="https://berlin.devsitetest.how/pubsub/quotas?hl=es"><link rel="alternate" hreflang="es-419" href="https://berlin.devsitetest.how/pubsub/quotas?hl=es-419"><link rel="alternate" type="text/markdown" href="https://docs.cloud.google.com/pubsub/quotas.md"><title>Pub/Sub 配额和限制 &nbsp;|&nbsp; Google Cloud Documentation</title>
+
+<meta property="og:title" content="Pub/Sub 配额和限制 &nbsp;|&nbsp; Google Cloud Documentation"><meta property="og:url" content="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn"><meta property="og:image" content="https://docs.cloud.google.com/_static/cloud/images/social-icon-google-cloud-1200-630.png?hl=zh-cn">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630"><meta property="og:locale" content="zh_cn"><meta name="twitter:card" content="summary_large_image"><script class="all-tenants" async="" src="https://www.googletagmanager.com/gtm.js?id=GTM-NDV7K7V5&amp;l=atDataLayer" nonce=""></script><script async="" src="https://www.googletagmanager.com/gtm.js?id=GTM-5CVQBG" nonce=""></script><script src="https://apis.google.com/_/scs/abc-static/_/js/k=gapi.lb.en.smUXTMp7CeY.O/m=client/rt=j/sv=1/d=1/ed=1/rs=AHpOoo_-UMASGI-dbLvJPxfO6N46l3l46A/cb=gapi.loaded_0?le=scs" nonce="" async=""></script><script async="" src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/app_loader.js"></script><script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Article",
+    
+    "headline": "Pub/Sub 配额和限制"
+  }
+</script><script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [{
+      "@type": "ListItem",
+      "position": 1,
+      "name": "Pub/Sub",
+      "item": "https://docs.cloud.google.com/pubsub/docs"
+    },{
+      "@type": "ListItem",
+      "position": 2,
+      "name": "Pub/Sub 配额和限制",
+      "item": "https://docs.cloud.google.com/pubsub/quotas"
+    }]
+  }
+  </script><link rel="alternate machine-translated-from" hreflang="en" href="https://docs.cloud.google.com/pubsub/quotas?hl=en">
+  
+
+  
+
+  
+
+
+    <script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_app_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_app_custom_elements_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_header_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_cloudx_free_trial_eligible_store_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_a11y_announce_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_actions_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_analytics_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_appearance_selector_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_badger_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_book_nav_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_content_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_cookie_notification_bar_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_feature_tooltip_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_feedback_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_footer_linkboxes_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_footer_promos_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_footer_utility_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_hats_survey_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_heading_link_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_language_selector_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_llm_tools_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_notification_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_panel_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_progress_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_recommendations_sidebar_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_search_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_sitemask_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_snackbar_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_switch_to_english_button_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_tabs_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_toc_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_tooltip_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_user_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_var_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_cloudx_user_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_bookmark_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_code_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_thumb_rating_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_badge_awarded_module__zh_cn.js" nonce=""></script><script async="" src="https://www.gstatic.com/feedback/js/help/prod/service/lazy.min.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_dialog_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_callout_notification_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_callout_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_mwc_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_spinner_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_fast_track_profile_creator_module__zh_cn.js" nonce=""></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_dropdown_list_module__zh_cn.js" nonce=""></script><script type="text/javascript" charset="UTF-8" src="https://apis.google.com/js/client.js" nonce="" gapi_processed="true"></script><script src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/devsite_devsite_checkbox_module__zh_cn.js" nonce=""></script></head>
+  <body class="color-scheme--light viewport--desktop tenant--clouddocs" template="page" theme="clouddocs-theme" type="article" appearance="light" layout="docs" free-trial="" display-toc="" touch="" style="--devsite-panel-height: 0px; --devsite-js-header-height: 152px;" ready="">
+  
+    <devsite-progress id="app-progress"></devsite-progress>
+  
+  
+    <a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#main-content" class="skip-link button">
+      
+      跳至主要内容
+    </a>
+    <section class="devsite-wrapper">
+      <devsite-cookie-notification-bar><!----></devsite-cookie-notification-bar>
+        <devsite-header role="banner" keep-tabs-visible="" fixed="" top-row--height="48" bottom-row--height="104" bottom-tabs--height="48" style="--devsite-js-top-row--height: 48px; --devsite-js-bottom-row--height: 104px; --devsite-js-bottom-tabs--height: 48px;">
+  
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="devsite-header--inner" data-nosnippet="">
+  <div class="devsite-top-logo-row-wrapper-wrapper">
+    <div class="devsite-top-logo-row-wrapper">
+      <div class="devsite-top-logo-row">
+        <button type="button" id="devsite-hamburger-menu" class="devsite-header-icon-button button-flat material-icons gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Navigation menu button" aria-label="打开菜单">
+        </button>
+        
+<div class="devsite-product-name-wrapper">
+
+  <a href="https://docs.cloud.google.com/" class="devsite-site-logo-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Site logo" track-type="globalNav" track-name="googleCloudDocumentation" track-metadata-position="nav" track-metadata-eventdetail="nav">
+  
+  <picture>
+    
+    <source srcset="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup_dark_theme.svg" media="(prefers-color-scheme: none)" class="devsite-dark-theme">
+    
+    <img src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup_full_color.svg" class="devsite-site-logo" alt="Google Cloud Documentation" width="300" height="32">
+  </picture>
+  
+</a>
+
+
+
+</div>
+        <div class="devsite-top-logo-row-middle">
+          <div class="devsite-header-upper-tabs">
+            
+              
+              
+  <devsite-tabs class="upper-tabs" connected="">
+
+    <nav class="devsite-tabs-wrapper" aria-label="上面的标签页">
+      
+        
+          
+        
+      
+    <tab class="devsite-dropdown
+    devsite-dropdown-full
+    devsite-active
+    devsite-clickable
+    ">
+  
+    <a href="https://docs.cloud.google.com/docs?hl=zh-cn" class="devsite-tabs-content gc-analytics-event " track-metadata-eventdetail="https://docs.cloud.google.com/docs?hl=zh-cn" track-type="nav" track-metadata-position="nav - docs-home" track-metadata-module="primary nav" aria-label="文档, selected" data-category="Site-Wide Custom Events" data-label="Tab: 文档" track-name="docs-home" track-link-column-type="single-column">
+    文档
+  
+    </a>
+    
+      <button aria-haspopup="menu" aria-expanded="false" aria-label="以下项的下拉菜单 文档" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="primary nav" data-category="Site-Wide Custom Events" data-label="Tab: 文档" track-name="docs-home" track-link-column-type="single-column" class="devsite-tabs-dropdown-toggle devsite-icon devsite-icon-arrow-drop-down"></button>
+    
+  
+  <div class="devsite-tabs-dropdown" role="menu" aria-label="submenu">
+    <div class="devsite-tabs-dropdown-content">
+      
+        <button class="devsite-tabs-close-button material-icons button-flat gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Close dropdown menu" aria-label="关闭下拉菜单" track-type="nav" track-name="close" track-metadata-eventdetail="#" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav">close</button>
+      
+      
+        <div class="devsite-tabs-dropdown-column
+                    ">
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+                <li class="devsite-nav-title" role="heading" tooltip="">开始使用</li>
+              
+              
+              
+            </ul>
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+              
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/get-started?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/get-started?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="开始使用" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Google Cloud 使用入门
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/product-list?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/product-list?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="开始使用" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      商品列表
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/support/docs?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/support/docs?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="开始使用" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Cloud Customer Care
+                    </div>
+                    
+                  </a>
+                </li>
+              
+            </ul>
+          
+        </div>
+      
+        <div class="devsite-tabs-dropdown-column
+                    ">
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+                <li class="devsite-nav-title" role="heading" tooltip="">精选产品</li>
+              
+              
+              
+            </ul>
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+              
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/products/gemini-enterprise-agent-platform?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/products/gemini-enterprise-agent-platform?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Agent Platform
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/apigee?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/apigee?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Apigee API Management
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/bigquery?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/bigquery?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      BigQuery
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/products/compute?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/products/compute?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Compute Engine
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/cdn?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/cdn?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Cloud CDN
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/run?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/run?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Cloud Run
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/storage?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/storage?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Cloud Storage
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/sql?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/sql?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Cloud SQL
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/gemini/enterprise/docs?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/gemini/enterprise/docs?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Gemini Enterprise
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/kubernetes-engine?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/kubernetes-engine?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      交互的能力
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/looker?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/looker?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="精选产品" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Looker
+                    </div>
+                    
+                  </a>
+                </li>
+              
+            </ul>
+          
+        </div>
+      
+        <div class="devsite-tabs-dropdown-column
+                    ">
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+                <li class="devsite-nav-title" role="heading" tooltip="">跨产品工具</li>
+              
+              
+              
+            </ul>
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+              
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/access-resources?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/access-resources?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="跨产品工具" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      访问权限和资源管理
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/costs-usage?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/costs-usage?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="跨产品工具" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      费用和用量管理
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/iac?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/iac?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="跨产品工具" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      基础设施即代码
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/devtools?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/devtools?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="跨产品工具" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      SDK、语言、框架和工具
+                    </div>
+                    
+                  </a>
+                </li>
+              
+            </ul>
+          
+        </div>
+      
+        <div class="devsite-tabs-dropdown-column
+                    ">
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+                <li class="devsite-nav-title" role="heading" tooltip="">技术领域</li>
+              
+              
+              
+            </ul>
+          
+            <ul class="devsite-tabs-dropdown-section
+                       ">
+              
+              
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/ai-ml?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/ai-ml?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      AI 和机器学习
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/application-development?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/application-development?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      应用开发
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/application-hosting?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/application-hosting?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      应用托管
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/compute-area?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/compute-area?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      计算
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/data?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/data?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      数据分析和流水线
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/databases?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/databases?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      数据库
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/dhm-cloud?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/dhm-cloud?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      分布式云、混合云和多云
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/industry?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/industry?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      行业解决方案
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/migration?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/migration?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      迁移
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/networking?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/networking?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      网络
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/observability?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/observability?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      可观测性和监控
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/security?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/security?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      安全
+                    </div>
+                    
+                  </a>
+                </li>
+              
+                <li class="devsite-nav-item">
+                  <a href="https://docs.cloud.google.com/docs/storage?hl=zh-cn" track-type="nav" track-metadata-eventdetail="https://docs.cloud.google.com/docs/storage?hl=zh-cn" track-metadata-position="nav - docs-home" track-metadata-module="tertiary nav" track-metadata-module_headline="技术领域" tooltip="">
+                    
+                    <div class="devsite-nav-item-title">
+                      Storage
+                    </div>
+                    
+                  </a>
+                </li>
+              
+            </ul>
+          
+        </div>
+      
+    </div>
+  </div>
+</tab><tab class="devsite-overflow-tab"><!---->
+          <button class="devsite-tabs-overflow-button devsite-icon devsite-icon-arrow-drop-down" aria-haspopup="menu" aria-expanded="false" id="tab-overflow-button-J5oE" aria-label="扩展导航的下拉菜单" aria-controls="tab-overflow-menu-tana"><!--?lit$244925974$-->更多</button>
+          <div class="devsite-tabs-overflow-menu" scrollbars="" role="menu" id="tab-overflow-menu-tana" aria-labelledby="tab-overflow-button-J5oE">
+          </div>
+        </tab></nav>
+
+  <!----></devsite-tabs>
+
+            
+           </div>
+          
+<devsite-search enable-signin="" enable-search="" enable-suggestions="" enable-search-summaries="" project-name="Pub/Sub" tenant-name="Google Cloud Documentation" project-scope="/pubsub/docs" url-scoped="https://docs.cloud.google.com/s/results/pubsub/docs?hl=zh-cn">
+  <form class="devsite-search-form" action="https://docs.cloud.google.com/s/results?hl=zh-cn" method="GET">
+    <div class="devsite-search-container">
+      <button type="button" search-open="" class="devsite-search-button devsite-header-icon-button button-flat material-icons" aria-label="打开搜索框"></button>
+      <div class="devsite-searchbox">
+        <input aria-activedescendant="" aria-autocomplete="list" aria-label="搜索" aria-expanded="false" aria-haspopup="listbox" autocomplete="off" class="devsite-search-field devsite-search-query" name="q" placeholder="搜索" role="combobox" type="text" value="" aria-controls="devsite-search-popout-container-id-1">
+          <div class="devsite-search-image material-icons" aria-hidden="true">
+            
+              <svg class="devsite-search-ai-image" width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <g clip-path="url(#clip0_6641_386)">
+                    <path d="M19.6 21L13.3 14.7C12.8 15.1 12.225 15.4167 11.575 15.65C10.925 15.8833 10.2333 16 9.5 16C7.68333 16 6.14167 15.375 4.875 14.125C3.625 12.8583 3 11.3167 3 9.5C3 7.68333 3.625 6.15 4.875 4.9C6.14167 3.63333 7.68333 3 9.5 3C10.0167 3 10.5167 3.05833 11 3.175C11.4833 3.275 11.9417 3.43333 12.375 3.65L10.825 5.2C10.6083 5.13333 10.3917 5.08333 10.175 5.05C9.95833 5.01667 9.73333 5 9.5 5C8.25 5 7.18333 5.44167 6.3 6.325C5.43333 7.19167 5 8.25 5 9.5C5 10.75 5.43333 11.8167 6.3 12.7C7.18333 13.5667 8.25 14 9.5 14C10.6667 14 11.6667 13.625 12.5 12.875C13.35 12.1083 13.8417 11.15 13.975 10H15.975C15.925 10.6333 15.7833 11.2333 15.55 11.8C15.3333 12.3667 15.05 12.8667 14.7 13.3L21 19.6L19.6 21ZM17.5 12C17.5 10.4667 16.9667 9.16667 15.9 8.1C14.8333 7.03333 13.5333 6.5 12 6.5C13.5333 6.5 14.8333 5.96667 15.9 4.9C16.9667 3.83333 17.5 2.53333 17.5 0.999999C17.5 2.53333 18.0333 3.83333 19.1 4.9C20.1667 5.96667 21.4667 6.5 23 6.5C21.4667 6.5 20.1667 7.03333 19.1 8.1C18.0333 9.16667 17.5 10.4667 17.5 12Z" fill="#5F6368"></path>
+                  </g>
+                <defs>
+                <clipPath id="clip0_6641_386">
+                <rect width="24" height="24" fill="white"></rect>
+                </clipPath>
+                </defs>
+              </svg>
+            
+          </div>
+          <div class="devsite-search-shortcut-icon-container" aria-hidden="true">
+            <kbd class="devsite-search-shortcut-icon">/</kbd>
+          </div>
+      </div>
+    </div>
+  <div class="devsite-popout" id="devsite-search-popout-container-id-1"><div class="devsite-popout-result devsite-suggest-results-container" devsite-hide=""></div></div></form>
+  <button type="button" search-close="" class="devsite-search-button devsite-header-icon-button button-flat material-icons" aria-label="关闭搜索框"></button>
+</devsite-search>
+
+        <div class="devsite-search-background" style="opacity: 1;"></div></div>
+
+        
+
+  
+
+  
+    <a class="devsite-header-link devsite-top-button button gc-analytics-event button-with-icon" href="https://console.cloud.google.com/?hl=zh-cn" data-category="Site-Wide Custom Events" data-label="Site header link: 控制台" track-metadata-eventdetail="nav" track-name="console" track-metadata-position="nav" referrerpolicy="no-referrer-when-downgrade" track-type="globalNav">
+  控制台
+</a>
+  
+
+  
+
+  <devsite-appearance-selector><!----> <button type="button" aria-controls="menu" aria-haspopup="true" class="toggle" aria-label="外观: 浅色主题" data-appearance="light" data-title="外观: 浅色主题"></button>
+      </devsite-appearance-selector>
+
+  
+<devsite-language-selector aria-label="选择您的语言偏好设置。"><!----> <button type="button" aria-controls="language-menu" aria-haspopup="true">
+        <svg aria-hidden="true" class="icon-language" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 22q-2.05 0-3.875-.788-1.825-.787-3.187-2.15-1.363-1.362-2.15-3.187Q2 14.05 2 12q0-2.075.788-3.887.787-1.813 2.15-3.175Q6.3 3.575 8.125 2.787 9.95 2 12 2q2.075 0 3.887.787 1.813.788 3.175 2.151 1.363 1.362 2.15 3.175Q22 9.925 22 12q0 2.05-.788 3.875-.787 1.825-2.15 3.187-1.362 1.363-3.175 2.15Q14.075 22 12 22Zm0-2.05q.65-.9 1.125-1.875T13.9 16h-3.8q.3 1.1.775 2.075.475.975 1.125 1.875Zm-2.6-.4q-.45-.825-.787-1.713Q8.275 16.95 8.05 16H5.1q.725 1.25 1.812 2.175Q8 19.1 9.4 19.55Zm5.2 0q1.4-.45 2.487-1.375Q18.175 17.25 18.9 16h-2.95q-.225.95-.562 1.837-.338.888-.788 1.713ZM4.25 14h3.4q-.075-.5-.113-.988Q7.5 12.525 7.5 12t.037-1.012q.038-.488.113-.988h-3.4q-.125.5-.188.988Q4 11.475 4 12t.062 1.012q.063.488.188.988Zm5.4 0h4.7q.075-.5.113-.988.037-.487.037-1.012t-.037-1.012q-.038-.488-.113-.988h-4.7q-.075.5-.112.988Q9.5 11.475 9.5 12t.038 1.012q.037.488.112.988Zm6.7 0h3.4q.125-.5.188-.988Q20 12.525 20 12t-.062-1.012q-.063-.488-.188-.988h-3.4q.075.5.112.988.038.487.038 1.012t-.038 1.012q-.037.488-.112.988Zm-.4-6h2.95q-.725-1.25-1.813-2.175Q16 4.9 14.6 4.45q.45.825.788 1.712.337.888.562 1.838ZM10.1 8h3.8q-.3-1.1-.775-2.075Q12.65 4.95 12 4.05q-.65.9-1.125 1.875T10.1 8Zm-5 0h2.95q.225-.95.563-1.838.337-.887.787-1.712Q8 4.9 6.912 5.825 5.825 6.75 5.1 8Z"></path>
+        </svg>
+        <span class="label"><!--?lit$244925974$-->Language</span>
+        <svg aria-hidden="true" class="icon-arrow" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="m12 15-5-5h10Z"></path>
+        </svg>
+      </button>
+      
+  <ul role="presentation">
+    
+    
+    <li role="presentation">
+      <a role="menuitem" lang="en" href="https://docs.cloud.google.com/pubsub/quotas" aria-current="true">English</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="de" href="https://docs.cloud.google.com/pubsub/quotas?hl=de">Deutsch</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="es" href="https://docs.cloud.google.com/pubsub/quotas?hl=es">Español</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="es-419" href="https://docs.cloud.google.com/pubsub/quotas?hl=es-419">Español – América Latina</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="fr" href="https://docs.cloud.google.com/pubsub/quotas?hl=fr">Français</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="id" href="https://docs.cloud.google.com/pubsub/quotas?hl=id">Indonesia</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="it" href="https://docs.cloud.google.com/pubsub/quotas?hl=it">Italiano</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="pt" href="https://docs.cloud.google.com/pubsub/quotas?hl=pt">Português</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="pt-br" href="https://docs.cloud.google.com/pubsub/quotas?hl=pt-br">Português – Brasil</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="he" href="https://docs.cloud.google.com/pubsub/quotas?hl=he">עברית</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="zh-cn" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn">中文 – 简体</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="zh-tw" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-tw">中文 – 繁體</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="ja" href="https://docs.cloud.google.com/pubsub/quotas?hl=ja">日本語</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="ko" href="https://docs.cloud.google.com/pubsub/quotas?hl=ko">한국어</a>
+    </li>
+    
+  </ul>
+</devsite-language-selector>
+
+
+
+
+        
+          <devsite-user enable-profiles="" fp-auth="" id="devsite-user" sign-in-url="https://docs.cloud.google.com/_d/signin?continue=https%3A%2F%2Fdocs.cloud.google.com%2Fpubsub%2Fquotas%3Fhl%3Dzh-cn&amp;prompt=select_account" sign-out-url="https://docs.cloud.google.com/_d/signout?continue=https%3A%2F%2Fdocs.cloud.google.com%2Fpubsub%2Fquotas%3Fhl%3Dzh-cn" url="https://docs.cloud.google.com/_d/signout?continue=https%3A%2F%2Fdocs.cloud.google.com%2Fpubsub%2Fquotas%3Fhl%3Dzh-cn"><div class="ogb-wrapper ogb-si"><a href="https://docs.cloud.google.com/_d/signin?continue=https%3A%2F%2Fdocs.cloud.google.com%2Fpubsub%2Fquotas%3Fhl%3Dzh-cn&amp;prompt=select_account" id="devsite-signin-btn" class="devsite-user-signin button devsite-top-button" track-type="globalNav" track-name="signIn" track-metadata-eventdetail="nav" track-metadata-position="nav">
+  登录
+</a></div></devsite-user><div class="devsite-user-callout-container"></div>
+        
+        
+        
+      </div>
+    </div>
+  </div>
+
+
+
+  <div class="devsite-collapsible-section
+    " style="transform: translate3d(0px, 0px, 0px);">
+    <div class="devsite-header-background">
+      
+        
+          <div class="devsite-product-id-row">
+            <div class="devsite-product-description-row">
+              
+                
+                <div class="devsite-product-id">
+                  
+                    
+  
+  <a href="https://docs.cloud.google.com/pubsub/docs?hl=zh-cn">
+    
+  <div class="devsite-product-logo-container" size="medium">
+  
+    <picture>
+      
+      <source class="devsite-dark-theme" media="(prefers-color-scheme: none)" srcset=" /_static/clouddocs/images/icons/categories/data-analytics-white.svg" sizes="64px">
+      
+      <img class="devsite-product-logo" alt="" src="https://docs.cloud.google.com/_static/clouddocs/images/icons/categories/data-analytics-color.svg?hl=zh-cn" loading="lazy" width="32" height="32">
+    </picture>
+  
+  </div>
+  
+  </a>
+  
+
+                  
+                  
+                  
+                    <ul class="devsite-breadcrumb-list">
+  
+  <li class="devsite-breadcrumb-item
+             ">
+    
+    
+    
+      
+        
+  <a href="https://docs.cloud.google.com/pubsub/docs?hl=zh-cn" class="devsite-breadcrumb-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Lower Header" data-value="1" track-type="globalNav" track-name="breadcrumb" track-metadata-position="1" track-metadata-eventdetail="Pub/Sub">
+    
+          Pub/Sub
+        
+  </a>
+  
+      
+    
+  </li>
+  
+</ul>
+                </div>
+                
+              
+              
+            </div>
+            
+              <div class="devsite-product-button-row">
+  
+
+  
+  <a href="https://console.cloud.google.com/freetrial?hl=zh-cn" class="cloud-free-trial-button button button-primary
+      " track-metadata-eventdetail="nav" referrerpolicy="no-referrer-when-downgrade" track-name="gcpCta" track-metadata-position="nav" track-type="freeTrial">免费开始使用吧</a>
+
+</div>
+            
+          </div>
+          
+        
+      
+      
+        <div class="devsite-doc-set-nav-row">
+          
+          
+            
+            
+  <devsite-tabs class="lower-tabs" connected="">
+
+    <nav class="devsite-tabs-wrapper" aria-label="下面的标签页">
+      
+        
+          
+        
+      
+        
+          
+        
+      
+        
+          
+        
+      
+        
+          
+        
+      
+        
+          
+        
+      
+    <tab>
+            
+    <a href="https://docs.cloud.google.com/pubsub/docs?hl=zh-cn" class="devsite-tabs-content gc-analytics-event " track-metadata-eventdetail="https://docs.cloud.google.com/pubsub/docs?hl=zh-cn" track-type="nav" track-metadata-position="nav - 概览" track-metadata-module="primary nav" data-category="Site-Wide Custom Events" data-label="Tab: 概览" track-name="概览">
+    概览
+  
+    </a>
+    
+  
+          </tab><tab>
+            
+    <a href="https://docs.cloud.google.com/pubsub/docs/overview?hl=zh-cn" class="devsite-tabs-content gc-analytics-event " track-metadata-eventdetail="https://docs.cloud.google.com/pubsub/docs/overview?hl=zh-cn" track-type="nav" track-metadata-position="nav - 指南" track-metadata-module="primary nav" data-category="Site-Wide Custom Events" data-label="Tab: 指南" track-name="指南">
+    指南
+  
+    </a>
+    
+  
+          </tab><tab>
+            
+    <a href="https://docs.cloud.google.com/pubsub/docs/apis?hl=zh-cn" class="devsite-tabs-content gc-analytics-event " track-metadata-eventdetail="https://docs.cloud.google.com/pubsub/docs/apis?hl=zh-cn" track-type="nav" track-metadata-position="nav - 参考文档" track-metadata-module="primary nav" data-category="Site-Wide Custom Events" data-label="Tab: 参考文档" track-name="参考文档">
+    参考文档
+  
+    </a>
+    
+  
+          </tab><tab>
+            
+    <a href="https://docs.cloud.google.com/pubsub/docs/samples?hl=zh-cn" class="devsite-tabs-content gc-analytics-event " track-metadata-eventdetail="https://docs.cloud.google.com/pubsub/docs/samples?hl=zh-cn" track-type="nav" track-metadata-position="nav - 示例" track-metadata-module="primary nav" data-category="Site-Wide Custom Events" data-label="Tab: 示例" track-name="示例">
+    示例
+  
+    </a>
+    
+  
+          </tab><tab class="devsite-active">
+            
+    <a href="https://docs.cloud.google.com/pubsub/docs/resources?hl=zh-cn" class="devsite-tabs-content gc-analytics-event " track-metadata-eventdetail="https://docs.cloud.google.com/pubsub/docs/resources?hl=zh-cn" track-type="nav" track-metadata-position="nav - 资源" track-metadata-module="primary nav" aria-label="资源, selected" data-category="Site-Wide Custom Events" data-label="Tab: 资源" track-name="资源">
+    资源
+  
+    </a>
+    
+  
+          </tab><tab class="devsite-overflow-tab"><!---->
+          <button class="devsite-tabs-overflow-button devsite-icon devsite-icon-arrow-drop-down" aria-haspopup="menu" aria-expanded="false" id="tab-overflow-button-29Ju" aria-label="更多选项" aria-controls="tab-overflow-menu-dW6Q"><!--?lit$244925974$-->更多</button>
+          <div class="devsite-tabs-overflow-menu" scrollbars="" role="menu" id="tab-overflow-menu-dW6Q" aria-labelledby="tab-overflow-button-29Ju">
+          </div>
+        </tab></nav>
+
+  <!----></devsite-tabs>
+
+          
+          
+        </div>
+      
+    </div>
+  </div>
+
+</div>
+
+
+
+  
+
+  
+</devsite-header>
+        <div class="devsite-book-nav-bg" fixed=""></div><devsite-book-nav scrollbars="" fixed="" style="--devsite-book-nav-max-height: 99848px; top: 152px;">
+          
+            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<div class="devsite-book-nav-filter">
+  <span class="filter-list-icon material-icons" aria-hidden="true"></span>
+  <input type="text" placeholder="过滤条件" aria-label="输入文本以进行过滤" role="searchbox">
+  
+  <span class="filter-clear-button hidden" data-title="清除过滤条件" aria-label="清除过滤条件" role="button" tabindex="0"></span>
+</div>
+
+<nav class="devsite-book-nav devsite-nav nocontent" aria-label="侧边菜单">
+  <div class="devsite-mobile-header" data-nosnippet="">
+    <button type="button" id="devsite-close-nav" class="devsite-header-icon-button button-flat material-icons gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Close navigation" aria-label="关闭导航栏">
+    </button>
+    <div class="devsite-product-name-wrapper">
+
+  <a href="https://docs.cloud.google.com/" class="devsite-site-logo-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Site logo" track-type="globalNav" track-name="googleCloudDocumentation" track-metadata-position="nav" track-metadata-eventdetail="nav">
+  
+  <picture>
+    
+    <source srcset="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup_dark_theme.svg" media="(prefers-color-scheme: none)" class="devsite-dark-theme">
+    
+    <img src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup_full_color.svg" class="devsite-site-logo" alt="Google Cloud Documentation">
+  </picture>
+  
+</a>
+
+
+</div>
+  </div>
+
+  <div class="devsite-book-nav-wrapper" data-nosnippet="">
+    <div class="devsite-mobile-nav-top">
+      
+        <ul class="devsite-nav-list">
+          
+            <li class="devsite-nav-item">
+              
+  
+  <a href="https://docs.cloud.google.com/docs" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Tab: 文档" track-name="docs-home" track-link-column-type="single-column" track-type="globalNav" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      文档
+   </span>
+    
+  
+  </a>
+  
+
+  
+    <ul class="devsite-nav-responsive-tabs devsite-nav-has-menu
+               ">
+      
+<li class="devsite-nav-item">
+
+  
+  <span class="devsite-nav-title" tooltip="" data-category="Site-Wide Custom Events" data-label="Tab: 文档" track-name="docs-home" track-link-column-type="single-column">
+  
+    <span class="devsite-nav-text" tooltip="" menu="文档">
+      更多
+   </span>
+    
+    <span class="devsite-nav-icon material-icons" data-icon="forward" menu="文档">
+    </span>
+    
+  
+  </span>
+  
+
+</li>
+
+    </ul>
+  
+              
+                <ul class="devsite-nav-responsive-tabs">
+                  
+                    
+                    
+                    
+                    <li class="devsite-nav-item">
+                      
+  
+  <a href="https://docs.cloud.google.com/pubsub/docs" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Tab: 概览" track-name="概览" track-type="globalNav" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      概览
+   </span>
+    
+  
+  </a>
+  
+
+  
+                    </li>
+                  
+                    
+                    
+                    
+                    <li class="devsite-nav-item">
+                      
+  
+  <a href="https://docs.cloud.google.com/pubsub/docs/overview" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Tab: 指南" track-name="指南" track-type="globalNav" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      指南
+   </span>
+    
+  
+  </a>
+  
+
+  
+                    </li>
+                  
+                    
+                    
+                    
+                    <li class="devsite-nav-item">
+                      
+  
+  <a href="https://docs.cloud.google.com/pubsub/docs/apis" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Tab: 参考文档" track-name="参考文档" track-type="globalNav" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      参考文档
+   </span>
+    
+  
+  </a>
+  
+
+  
+                    </li>
+                  
+                    
+                    
+                    
+                    <li class="devsite-nav-item">
+                      
+  
+  <a href="https://docs.cloud.google.com/pubsub/docs/samples" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Tab: 示例" track-name="示例" track-type="globalNav" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      示例
+   </span>
+    
+  
+  </a>
+  
+
+  
+                    </li>
+                  
+                    
+                    
+                    
+                    <li class="devsite-nav-item">
+                      
+  
+  <a href="https://docs.cloud.google.com/pubsub/docs/resources" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Tab: 资源" track-name="资源" track-type="globalNav" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="" menu="_book">
+      资源
+   </span>
+    
+  
+  </a>
+  
+
+  
+                    </li>
+                  
+                </ul>
+              
+            </li>
+          
+          
+    
+    
+<li class="devsite-nav-item">
+
+  
+  <a href="https://console.cloud.google.com/" class="devsite-nav-title gc-analytics-event button-with-icon" track-metadata-eventdetail="nav" track-name="console" track-metadata-position="nav" referrerpolicy="no-referrer-when-downgrade" track-type="globalNav" data-category="Site-Wide Custom Events" data-label="Responsive Tab: 控制台">
+  
+    <span class="devsite-nav-text" tooltip="">
+      控制台
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+  
+          
+        </ul>
+      
+    </div>
+    
+      <div class="devsite-mobile-nav-bottom">
+        
+          
+          <ul class="devsite-nav-list" menu="_book">
+            <li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/docs/media" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">文章、视频和播客</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://cloud.google.com/pubsub/pricing" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">价格</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas" class="devsite-nav-title devsite-nav-active" aria-current="page"><span class="devsite-nav-text" tooltip="">配额和限制</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/docs/release-notes" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">版本说明</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://cloud.google.com/pubsub/sla" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">服务等级协议</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/docs/pubsub-regulatory-compliance" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">法规遵从</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/docs/getting-support" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">获取支持</span></a></li>
+
+  <li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/docs/billing-questions" class="devsite-nav-title"><span class="devsite-nav-text" tooltip="">结算问题</span></a></li>
+          </ul>
+        
+        
+          
+    
+      
+      <ul class="devsite-nav-list" menu="文档" aria-label="侧边菜单">
+        
+          
+            
+              
+<li class="devsite-nav-item devsite-nav-heading">
+
+  
+  <span class="devsite-nav-title" tooltip="">
+  
+    <span class="devsite-nav-text" tooltip="">
+      开始使用
+   </span>
+    
+  
+  </span>
+  
+
+</li>
+
+            
+            
+          
+            
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/get-started" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Google Cloud 使用入门" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Google Cloud 使用入门
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/product-list" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 商品列表" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      商品列表
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/support/docs" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Cloud Customer Care" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Cloud Customer Care
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+          
+        
+          
+            
+              
+<li class="devsite-nav-item devsite-nav-heading">
+
+  
+  <span class="devsite-nav-title" tooltip="">
+  
+    <span class="devsite-nav-text" tooltip="">
+      精选产品
+   </span>
+    
+  
+  </span>
+  
+
+</li>
+
+            
+            
+          
+            
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/products/gemini-enterprise-agent-platform" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Agent Platform" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Agent Platform
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/apigee" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Apigee API Management" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Apigee API Management
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/bigquery" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: BigQuery" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      BigQuery
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/products/compute" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Compute Engine" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Compute Engine
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/cdn" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Cloud CDN" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Cloud CDN
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/run" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Cloud Run" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Cloud Run
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/storage" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Cloud Storage" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Cloud Storage
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/sql" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Cloud SQL" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Cloud SQL
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/gemini/enterprise/docs" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Gemini Enterprise" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Gemini Enterprise
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/kubernetes-engine" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 交互的能力" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      交互的能力
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/looker" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Looker" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Looker
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+          
+        
+          
+            
+              
+<li class="devsite-nav-item devsite-nav-heading">
+
+  
+  <span class="devsite-nav-title" tooltip="">
+  
+    <span class="devsite-nav-text" tooltip="">
+      跨产品工具
+   </span>
+    
+  
+  </span>
+  
+
+</li>
+
+            
+            
+          
+            
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/access-resources" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 访问权限和资源管理" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      访问权限和资源管理
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/costs-usage" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 费用和用量管理" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      费用和用量管理
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/iac" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 基础设施即代码" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      基础设施即代码
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/devtools" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: SDK、语言、框架和工具" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      SDK、语言、框架和工具
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+          
+        
+          
+            
+              
+<li class="devsite-nav-item devsite-nav-heading">
+
+  
+  <span class="devsite-nav-title" tooltip="">
+  
+    <span class="devsite-nav-text" tooltip="">
+      技术领域
+   </span>
+    
+  
+  </span>
+  
+
+</li>
+
+            
+            
+          
+            
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/ai-ml" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: AI 和机器学习" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      AI 和机器学习
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/application-development" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 应用开发" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      应用开发
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/application-hosting" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 应用托管" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      应用托管
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/compute-area" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 计算" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      计算
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/data" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 数据分析和流水线" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      数据分析和流水线
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/databases" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 数据库" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      数据库
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/dhm-cloud" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 分布式云、混合云和多云" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      分布式云、混合云和多云
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/industry" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 行业解决方案" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      行业解决方案
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/migration" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 迁移" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      迁移
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/networking" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 网络" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      网络
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/observability" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 可观测性和监控" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      可观测性和监控
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/security" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: 安全" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      安全
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+              
+<li class="devsite-nav-item">
+
+  
+  <a href="https://docs.cloud.google.com/docs/storage" class="devsite-nav-title gc-analytics-event
+              
+              " data-category="Site-Wide Custom Events" data-label="Responsive Tab: Storage" track-type="navMenu" track-metadata-eventdetail="globalMenu" track-metadata-position="nav">
+  
+    <span class="devsite-nav-text" tooltip="">
+      Storage
+   </span>
+    
+  
+  </a>
+  
+
+</li>
+
+            
+          
+        
+      </ul>
+    
+  
+        
+        
+          
+    
+  
+    
+  
+    
+  
+    
+  
+    
+  
+        
+      </div>
+    
+  </div>
+</nav>
+          
+        </devsite-book-nav><div class="devsite-book-nav-blur" fixed="" style="--devsite-js-book-nav-scrollbar-width: 0px;"></div><button class="devsite-book-nav-toggle" aria-haspopup="menu" fixed="" aria-label="隐藏侧边导航栏" data-title="隐藏侧边导航栏" aria-expanded="true"><span class="material-icons devsite-book-nav-toggle-icon"></span></button>
+      
+      <section id="gc-wrapper" style="margin-top: 152px;">
+        <main role="main" id="main-content" class="devsite-main-content" has-book-nav="" has-sidebar="">
+          <div class="devsite-sidebar" fixed="" style="--devsite-js-sidebar-max-height: 99380px; --devsite-js-sidebar-offset: 0; --devsite-js-sidebar-max-width: 452px;">
+            <div class="devsite-sidebar-content" data-nosnippet="">
+                
+                <devsite-toc class="devsite-nav devsite-toc" role="navigation" aria-label="本页内容" depth="2" scrollbars="" visible=""><ul class="devsite-nav-list"><li class="devsite-nav-item devsite-nav-heading devsite-toc-toggle"><span class="devsite-nav-title" role="heading" aria-level="2"><span class="devsite-nav-text">本页内容</span></span></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#viewing_quota_usage_and_managing_quota_limits" class="devsite-nav-title gc-analytics-event devsite-nav-active" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="0" track-type="navigation" track-name="rightNav" track-metadata-position="0" track-metadata-link-destination="#viewing_quota_usage_and_managing_quota_limits"><span class="devsite-nav-text" tooltip="">查看和管理配额</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#quota_usage_attribution" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="1" track-type="navigation" track-name="rightNav" track-metadata-position="1" track-metadata-link-destination="#quota_usage_attribution"><span class="devsite-nav-text" tooltip="">配额用量归因</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#quotas" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="2" track-type="navigation" track-name="rightNav" track-metadata-position="2" track-metadata-link-destination="#quotas"><span class="devsite-nav-text" tooltip="">Pub/Sub 配额</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#throughput_quota_units" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="3" track-type="navigation" track-name="rightNav" track-metadata-position="3" track-metadata-link-destination="#throughput_quota_units"><span class="devsite-nav-text" tooltip="">吞吐量配额单位</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#resource_limits" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="4" track-type="navigation" track-name="rightNav" track-metadata-position="4" track-metadata-link-destination="#resource_limits"><span class="devsite-nav-text" tooltip="">资源限制</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#high-volume-operations" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="5" track-type="navigation" track-name="rightNav" track-metadata-position="5" track-metadata-link-destination="#high-volume-operations"><span class="devsite-nav-text" tooltip="">使用服务账号可获得更高的配额</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#endpoints" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="6" track-type="navigation" track-name="rightNav" track-metadata-position="6" track-metadata-link-destination="#endpoints"><span class="devsite-nav-text" tooltip="">使用位置端点路由请求</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#quota_mismatches" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Right nav" data-value="7" track-type="navigation" track-name="rightNav" track-metadata-position="7" track-metadata-link-destination="#quota_mismatches"><span class="devsite-nav-text" tooltip="">配额不匹配</span></a></li></ul></devsite-toc>
+                <devsite-recommendations-sidebar class="nocontent devsite-nav">
+                </devsite-recommendations-sidebar>
+            </div>
+          </div>
+          <devsite-content>
+            
+              
+
+
+
+
+
+
+
+
+
+
+<article class="devsite-article">
+  
+  
+  
+  
+  
+    <div class="devsite-banner devsite-banner-translated nocontent">
+      <div class="devsite-banner-message">
+        <div class="devsite-banner-message-text">
+          <img src="https://docs.cloud.google.com/_static/images/translated.svg?hl=zh-cn" class="devsite-banner-translated-image invert" alt="" width="122" height="150">
+          <span class="devsite-banner-translated-text">
+            
+            Google 会使用 AI 技术将内容翻译成您偏好的语言。AI 翻译可能包含错误。
+          </span>
+        </div>
+        <devsite-switch-to-english-button><!----><button type="button" class="button" lang="en">
+      Switch to English
+    </button></devsite-switch-to-english-button>
+      </div>
+    </div>
+  
+
+  <div class="devsite-article-meta nocontent" role="navigation" data-nosnippet="">
+    
+    
+    <ul class="devsite-breadcrumb-list" aria-label="面包屑导航">
+  
+  <li class="devsite-breadcrumb-item
+             ">
+    
+    
+    
+      
+        
+  <a href="https://docs.cloud.google.com/?hl=zh-cn" class="devsite-breadcrumb-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Breadcrumbs" data-value="1" track-type="globalNav" track-name="breadcrumb" track-metadata-position="1" track-metadata-eventdetail="Google Cloud Documentation">
+    
+          Home
+        
+  </a>
+  
+      
+    
+  </li>
+  
+  <li class="devsite-breadcrumb-item
+             ">
+    
+      
+      <div class="devsite-breadcrumb-guillemet material-icons" aria-hidden="true"></div>
+    
+    
+    
+      
+        
+  <a href="https://docs.cloud.google.com/docs?hl=zh-cn" class="devsite-breadcrumb-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Breadcrumbs" data-value="2" track-type="globalNav" track-name="breadcrumb" track-metadata-position="2" track-metadata-eventdetail="Documentation">
+    
+          Documentation
+        
+  </a>
+  
+      
+    
+  </li>
+  
+  <li class="devsite-breadcrumb-item
+             ">
+    
+      
+      <div class="devsite-breadcrumb-guillemet material-icons" aria-hidden="true"></div>
+    
+    
+    
+      
+        
+  <a href="https://docs.cloud.google.com/docs/data?hl=zh-cn" class="devsite-breadcrumb-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Breadcrumbs" data-value="3" track-type="globalNav" track-name="breadcrumb" track-metadata-position="3" track-metadata-eventdetail="Data analytics">
+    
+          Data analytics
+        
+  </a>
+  
+      
+    
+  </li>
+  
+  <li class="devsite-breadcrumb-item
+             ">
+    
+      
+      <div class="devsite-breadcrumb-guillemet material-icons" aria-hidden="true"></div>
+    
+    
+    
+      
+        
+  <a href="https://docs.cloud.google.com/pubsub/docs?hl=zh-cn" class="devsite-breadcrumb-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Breadcrumbs" data-value="4" track-type="globalNav" track-name="breadcrumb" track-metadata-position="4" track-metadata-eventdetail="Pub/Sub">
+    
+          Pub/Sub
+        
+  </a>
+  
+      
+    
+  </li>
+  
+  <li class="devsite-breadcrumb-item
+             ">
+    
+      
+      <div class="devsite-breadcrumb-guillemet material-icons" aria-hidden="true"></div>
+    
+    
+    
+      
+        
+  <a href="https://docs.cloud.google.com/pubsub/docs/resources?hl=zh-cn" class="devsite-breadcrumb-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Breadcrumbs" data-value="5" track-type="globalNav" track-name="breadcrumb" track-metadata-position="5" track-metadata-eventdetail="">
+    
+          资源
+        
+  </a>
+  
+      
+    
+  </li>
+  
+</ul>
+    
+      
+    <devsite-thumb-rating position="header"><div class="devsite-thumb-rating" role="form" aria-labelledby="devsite-thumb-label-header"><div class="devsite-thumb-label" id="devsite-thumb-label-header">该内容对您有帮助吗？</div><div class="devsite-thumbs"><button class="devsite-thumb devsite-thumb-up" data-title="有帮助" aria-label="有帮助"><svg class="devsite-thumb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21,7h-6.31l0.95-4.57l0.03-0.32c0-0.41-0.17-0.79-0.44-1.06L14.17,0c0,0-7.09,6.85-7.17,7H2v13h16 c0.83,0,1.54-0.5,1.84-1.22l3.02-7.05C22.95,11.5,23,11.26,23,11V9C23,7.9,22.1,7,21,7z M7,18H4V9h3V18z M21,11l-3,7H9V8l4.34-4.34 L12,9h9V11z"></path></svg></button><button class="devsite-thumb devsite-thumb-down" data-title="没有帮助" aria-label="没有帮助"><svg class="devsite-thumb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3,17h6.31l-0.95,4.57l-0.03,0.32c0,0.41,0.17,0.79,0.44,1.06L9.83,24c0,0,7.09-6.85,7.17-7h5V4H6 C5.17,4,4.46,4.5,4.16,5.22l-3.02,7.05C1.05,12.5,1,12.74,1,13v2C1,16.1,1.9,17,3,17z M17,6h3v9h-3V6z M3,13l3-7h9v10l-4.34,4.34 L12,15H3V13z"></path></svg></button></div></div></devsite-thumb-rating>
+  
+    
+  </div>
+  
+    <devsite-feedback position="header" project-name="Pub/Sub" product-id="96707" bucket="documentation" context="" version="t-devsite-webserver-20261215-r00-rc00.482513704899142834" data-label="Send Feedback Button" track-type="feedback" track-name="sendFeedbackLink" track-metadata-position="header" class="nocontent" project-feedback-url="https://issuetracker.google.com/issues/new?component=187173&amp;template=0" project-icon="https://docs.cloud.google.com/_static/clouddocs/images/icons/categories/data-analytics-color.svg?hl=zh-cn">
+
+  <button>
+    <span data-nosnippet="">
+    
+      
+      发送反馈
+    
+    </span>
+  </button>
+</devsite-feedback>
+  
+    <h1 class="devsite-page-title" tabindex="-1">
+      Pub/<wbr>Sub 配额和限制<span data-nosnippet="">
+    <devsite-actions><devsite-feature-tooltip ack-key="AckCollectionsBookmarkTooltipDismiss" analytics-category="Site-Wide Custom Events" analytics-action-show="Callout Profile displayed" analytics-action-close="Callout Profile dismissed" analytics-label="Create Collection Callout" class="devsite-page-bookmark-tooltip nocontent inline-block" dismiss-button="true" id="devsite-collections-dropdown" dismiss-button-text="关闭" close-button-text="知道了" rendered="" current-step="0" style="--devsite-popout-offset-x: 32px;"><!---->
+      <!--?lit$244925974$-->
+      <slot></slot>
+      
+
+    
+    
+      <devsite-bookmark class="show"><devsite-dropdown-list aria-label="Bookmark collections drop down" role="listbox" ellipsis="" checkboxes="" fetchingitems="true" writable="" additemtext="新集合" rendered=""><!----> <button class="toggle-button button" aria-haspopup="menu" id="dropdown-list-0-toggle" aria-controls="dropdown-list-0-dropdown" aria-expanded="false" aria-label="打开下拉菜单">
+        <slot name="toggle"></slot>
+      </button>
+      <!--?lit$244925974$--><!--?--><span data-label="devsite-bookmark-direct-action" data-title="保存网页" class="material-icons bookmark-icon bookmark-action" slot="toggle"></span><span data-label="devsite-bookmark-direct-action" data-title="取消保存网页" class="material-icons bookmark-icon unbookmark-action toggled" slot="toggle"></span></devsite-dropdown-list></devsite-bookmark>
+    
+
+    <span slot="popout-heading" data-nosnippet="">
+      
+      使用集合让一切井井有条
+    </span>
+    <span slot="popout-contents" data-nosnippet="">
+      
+      根据您的偏好保存内容并对其进行分类。
+    </span>
+  </devsite-feature-tooltip>
+      <devsite-llm-tools><!---->
+      <div class="devsite-llm-tools-container" role="group" aria-label="LLM 工具">
+        <div class="devsite-llm-tools-button-container">
+          <button type="button" class="button button-white devsite-llm-tools-button" aria-label="将页面复制为 Markdown" data-title="将页面复制为 Markdown">
+            <span class="material-icons icon-copy" aria-hidden="true"></span>
+          </button>
+        </div>
+        <div class="devsite-llm-tools-dropdown-container">
+          <devsite-dropdown-list open-dropdown-aria-label="更多 LLM 工具选项" close-dropdown-aria-label="关闭 LLM 工具选项菜单" rendered=""><!----> <button class="toggle-button button" aria-haspopup="menu" id="dropdown-list-1-toggle" aria-controls="dropdown-list-1-dropdown" aria-expanded="false" aria-label="更多 LLM 工具选项">
+        <slot name="toggle"></slot>
+      </button>
+      <!--?lit$244925974$--><!--?-->
+          </devsite-dropdown-list>
+        </div>
+      </div>
+    </devsite-llm-tools><!----></devsite-actions>
+  </span>
+  
+      
+    </h1>
+  
+
+  <devsite-toc class="devsite-nav devsite-toc-embedded" depth="2" devsite-toc-embedded="" expandable="" visible=""><ul class="devsite-nav-list"><li class="devsite-nav-item devsite-nav-heading devsite-toc-toggle"><span class="devsite-nav-title" role="heading" aria-level="2"><span class="devsite-nav-text">本页内容</span></span><button type="button" title="展开/收起内容" class="devsite-nav-show-all button-transparent material-icons"></button></li><li class="devsite-nav-item" visible=""><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#viewing_quota_usage_and_managing_quota_limits" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="0" track-type="navigation" track-name="embeddedNav" track-metadata-position="0" track-metadata-link-destination="#viewing_quota_usage_and_managing_quota_limits"><span class="devsite-nav-text" tooltip="">查看和管理配额</span></a></li><li class="devsite-nav-item" visible=""><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#quota_usage_attribution" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="1" track-type="navigation" track-name="embeddedNav" track-metadata-position="1" track-metadata-link-destination="#quota_usage_attribution"><span class="devsite-nav-text" tooltip="">配额用量归因</span></a></li><li class="devsite-nav-item" visible=""><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#quotas" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="2" track-type="navigation" track-name="embeddedNav" track-metadata-position="2" track-metadata-link-destination="#quotas"><span class="devsite-nav-text" tooltip="">Pub/Sub 配额</span></a></li><li class="devsite-nav-item" visible=""><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#throughput_quota_units" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="3" track-type="navigation" track-name="embeddedNav" track-metadata-position="3" track-metadata-link-destination="#throughput_quota_units"><span class="devsite-nav-text" tooltip="">吞吐量配额单位</span></a></li><li class="devsite-nav-item" visible=""><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#resource_limits" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="4" track-type="navigation" track-name="embeddedNav" track-metadata-position="4" track-metadata-link-destination="#resource_limits"><span class="devsite-nav-text" tooltip="">资源限制</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#high-volume-operations" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="5" track-type="navigation" track-name="embeddedNav" track-metadata-position="5" track-metadata-link-destination="#high-volume-operations"><span class="devsite-nav-text" tooltip="">使用服务账号可获得更高的配额</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#endpoints" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="6" track-type="navigation" track-name="embeddedNav" track-metadata-position="6" track-metadata-link-destination="#endpoints"><span class="devsite-nav-text" tooltip="">使用位置端点路由请求</span></a></li><li class="devsite-nav-item"><a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#quota_mismatches" class="devsite-nav-title gc-analytics-event" data-category="Site-Wide Custom Events" data-action="click" data-label="Embedded nav" data-value="7" track-type="navigation" track-name="embeddedNav" track-metadata-position="7" track-metadata-link-destination="#quota_mismatches"><span class="devsite-nav-text" tooltip="">配额不匹配</span></a></li><li class="devsite-toc-toggle"><button type="button" class="button-flat devsite-nav-more-items material-icons" track-type="navigation" track-name="embeddedNavExpand" title="展开/收起内容"></button></li></ul></devsite-toc>
+  
+    
+  <div class="devsite-article-body clearfix
+  ">
+
+  
+    
+    
+    
+    
+
+  
+
+
+
+
+
+  
+
+
+
+
+  
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  
+
+
+  
+
+
+  
+
+
+  
+
+
+  
+
+
+
+
+
+
+
+
+
+
+
+
+  
+  
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<p>Pub/Sub 使用配额和系统限制来帮助确保公平性并减少资源使用量激增。配额和系统限制会限制您的 Google Cloud 项目、文件夹和组织可以使用的资源量。</p>
+
+<p><em></em>配额具有默认值，但您通常可以申请调整。系统限制<em></em>是无法更改的固定值。</p>
+
+<p>在大多数情况下，如果您尝试使用的资源超出其配额或系统限制允许的范围，系统会阻止访问，并且您的任务会失败。</p>
+
+
+
+<p>如需详细了解配额和系统限制，请参阅 <a href="https://docs.cloud.google.com/docs/quotas/overview?hl=zh-cn">Cloud 配额概览</a>。</p>
+
+
+<h2 id="viewing_quota_usage_and_managing_quota_limits" data-text="查看和管理配额" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">查看和管理配额</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：查看和管理配额" data-title="复制指向此部分的链接：查看和管理配额" data-id="viewing_quota_usage_and_managing_quota_limits"></button></h2>
+
+<p>对于给定项目，您可以使用 <a href="https://console.cloud.google.com/iam-admin/quotas?project=_&amp;%3Bservice=pubsub.googleapis.com&amp;hl=zh-cn">IAM 和管理配额信息中心</a>来查看当前配额限制和用量。您还可以使用此信息中心执行以下操作：</p>
+
+<ul>
+<li>降低配额限制</li>
+<li>申请更高配额限制</li>
+</ul>
+
+<p>如需详细了解如何监控配额使用情况并发出提醒，请参阅<a href="https://docs.cloud.google.com/pubsub/docs/monitoring?hl=zh-cn#quota">监控</a>。</p>
+
+<h2 id="quota_usage_attribution" data-text="配额用量归因" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">配额用量归因</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：配额用量归因" data-title="复制指向此部分的链接：配额用量归因" data-id="quota_usage_attribution"></button></h2>
+
+<p>对于推送订阅者吞吐量，系统会针对包含推送订阅的项目收取配额用量费用。这是显示在订阅名称中的项目。</p>
+
+<p>对于所有其他配额，用量会计入与请求中指定的凭据关联的项目。配额用量不会计入包含所请求资源的项目。</p>
+
+<p>例如：如果项目 A 中的服务账号发送一个发布请求，发布到项目 B 中的主题，系统会将此请求计入项目 A 的配额。
+在某些情况下，您可能希望将配额用量计入另一个项目。您可以使用 <code dir="ltr" translate="no">X-Goog-User-Project</code> 系统参数更改配额归因的项目。如需详细了解 <code dir="ltr" translate="no">X-Goog-User-Project</code>，请参阅<a href="https://docs.cloud.google.com/apis/docs/system-parameters?hl=zh-cn#definitions">系统参数</a>。</p>
+
+<p>您可以使用 gcloud CLI 为特定请求设置配额归因项目。gcloud CLI 会发送 <code dir="ltr" translate="no">X-Goog-User-Project</code> 请求标头。</p>
+
+<p>您必须在要用于配额归因的项目中拥有 <code dir="ltr" translate="no">roles/serviceusage.serviceUsageConsumer</code> 角色或具有 <code dir="ltr" translate="no">serviceusage.services.use</code> 权限的自定义角色。</p>
+
+<p>以下示例展示了如何获取项目 <var translate="no">RESOURCE_PROJECT</var> 中的订阅列表，同时针对项目 <var translate="no">QUOTA_PROJECT</var> 扣减<em>管理员操作</em>配额。在 Google Cloud CLI 终端中运行以下命令：</p>
+<div></div><devsite-code data-copy-event-label=""><div class="devsite-code-buttons-container" role="group" aria-label="操作按钮"><button type="button" class="gc-analytics-event material-icons devsite-icon-code-dark devsite-toggle-dark" data-category="Site-Wide Custom Events" data-label="Dark Code Toggle" track-type="exampleCode" track-name="darkCodeToggle" aria-label="深色代码主题背景" data-title="深色代码主题背景"></button><button type="button" class="gc-analytics-event material-icons devsite-icon-code-light devsite-toggle-light" data-category="Site-Wide Custom Events" data-label="Light Code Toggle" track-type="exampleCode" track-name="lightCodeToggle" aria-label="浅色代码主题背景" data-title="浅色代码主题背景"></button><button type="button" class="gc-analytics-event material-icons devsite-icon-copy" data-category="Site-Wide Custom Events" data-label="Click To Copy" track-type="exampleCode" track-name="clickToCopy" aria-label="复制代码示例" data-title="复制代码示例" track-metadata-label="71a9fa2ba3d20c70fa0bb046337e87b2f845685e68166a21cc7eaac9e21a9952"></button></div><pre class="" translate="no" dir="ltr" is-upgraded="" syntax="Bash"><code translate="no" dir="ltr">gcloud<span class="devsite-syntax-w"> </span>pubsub<span class="devsite-syntax-w"> </span>subscriptions<span class="devsite-syntax-w"> </span>list<span class="devsite-syntax-w"> </span>--project<span class="devsite-syntax-o">=</span><devsite-var rendered="" translate="no" is-upgraded="" scope=" RESOURCE_PROJECT" tabindex="0"><span class="devsite-var-wrapper"><span class="devsite-var-input-wrapper"><button class="material-icons devsite-icon-close" tabindex="-1"></button></span><var spellcheck="false" is-upgraded="" data-title="修改  RESOURCE_PROJECT" aria-label="修改  RESOURCE_PROJECT"> RESOURCE_PROJECT<button class="material-icons devsite-icon-edit" tabindex="-1"></button></var></span></devsite-var><span class="devsite-syntax-w"> </span>--billing-project<span class="devsite-syntax-o">=</span><devsite-var rendered="" translate="no" is-upgraded="" scope=" QUOTA_PROJECT" tabindex="0"><span class="devsite-var-wrapper"><span class="devsite-var-input-wrapper"><button class="material-icons devsite-icon-close" tabindex="-1"></button></span><var spellcheck="false" is-upgraded="" data-title="修改  QUOTA_PROJECT" aria-label="修改  QUOTA_PROJECT"> QUOTA_PROJECT<button class="material-icons devsite-icon-edit" tabindex="-1"></button></var></span></devsite-var>
+</code></pre></devsite-code>
+<p>将 <code dir="ltr" translate="no"><var translate="no">QUOTA_PROJECT</var></code> 替换为您要从中扣除配额的 Google Cloud 项目的 ID。</p>
+
+<p>请注意，在 Pub/Sub 中，计费项目始终是包含资源的项目。您只能更改配额归因的项目。</p>
+
+<h2 id="quotas" data-text="Pub/Sub 配额" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">Pub/<wbr>Sub 配额</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：Pub/Sub 配额" data-title="复制指向此部分的链接：Pub/Sub 配额" data-id="quotas"></button></h2>
+
+<p>在 <a href="https://console.cloud.google.com/apis/api/pubsub.googleapis.com/quotas?project=_&amp;hl=zh-cn">API 和服务配额信息中心</a>中可以按项目查看和修改下表中列出的配额。</p>
+
+<p>区域配额分为 3 种类型：
+</p><ul>
+  <li>大型区域：<code dir="ltr" translate="no">europe-west1</code>、<code dir="ltr" translate="no">europe-west4</code>、<code dir="ltr" translate="no">us-central1</code>、<code dir="ltr" translate="no">us-east1</code>、<code dir="ltr" translate="no">us-east4</code>、<code dir="ltr" translate="no">us-west1</code>、<code dir="ltr" translate="no">us-west2</code></li>
+  <li>中等区域：<code dir="ltr" translate="no">asia-east1</code>、<code dir="ltr" translate="no">asia-northeast1</code>、<code dir="ltr" translate="no">asia-southeast1</code>、<code dir="ltr" translate="no">europe-west2</code>、<code dir="ltr" translate="no">europe-west3</code></li>
+  <li>较小区域：所有其他区域</li>
+</ul><p></p>
+
+<p>“仅传送一次”配额因区域而异。请在下表中查看每个区域的详细信息。</p><aside class="note"><strong>注意</strong>：对于所有吞吐量配额，使用量以 <a href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#throughput_quota_units">1 kB 为单位</a>计量。</aside><div class="devsite-table-wrapper"><table style="width:100%">
+  <tbody><tr>
+    <th>配额</th>
+    <th>默认配额限制</th>
+    <th>说明</th>
+  </tr>
+  <tr>
+    <td>每个区域的发布者吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：1200 万 kB/分钟（200 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalpublisher</code></p>
+      <p>配额用量按发布的 <code dir="ltr" translate="no">PubsubMessage</code> 大小计算：</p>
+      <ul>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rest/v1/PubsubMessage?hl=zh-cn">PubsubMessage</a> (REST)</li>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#google.pubsub.v1.PubsubMessage">PubsubMessage</a> (RPC)</li>
+      </ul>
+      <p>单个发布请求中可以包含多条消息，系统不会再另外按每条消息计算配额。消息的大小（出于配额使用目的而计算）还包括自动生成的 <code dir="ltr" translate="no">message_id</code> 字段。</p>
+    </td>
+  </tr>
+  <tr>
+    <td>每个区域的拉取订阅者吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：2400 万 kB/分钟（400 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalsubscriber</code></p>
+      <p>配额用量按返回的 <code dir="ltr" translate="no">PubsubMessage</code> 大小计算：</p>
+      <ul>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rest/v1/PubsubMessage?hl=zh-cn">PubsubMessage</a> (REST)</li>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#google.pubsub.v1.PubsubMessage">PubsubMessage</a> (RPC)</li>
+      </ul>
+       <p>消息的大小（出于配额使用目的而计算）还包括自动生成的 <code dir="ltr" translate="no">message_id</code> 字段。</p>
+    </td>
+  </tr>
+  <tr>
+    <td>每个区域的 Acknowledger 吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：2400 万 kB/分钟（400 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalacknowledger</code></p>
+      <p>配额用量按 <code dir="ltr" translate="no">Acknowledge</code> 和 <code dir="ltr" translate="no">ModifyAckDeadline</code> 请求的大小计算：</p>
+      <ul>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#acknowledgerequest">AcknowledgeRequest</a> (RPC)</li>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#modifyackdeadlinerequest">ModifyAckDeadlineRequest</a> (RPC)</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td>每个区域的推送订阅吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2,640 万 kB/分钟（440 MB/秒）</li>
+        <li>中等区域：840 万 kB/分钟（140 MB/秒）</li>
+        <li>较小区域：240 万 kB/分钟（40 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalpushsubscriber</code></p>
+      <p>对于向推送端点发出的<a href="https://docs.cloud.google.com/pubsub/docs/push?hl=zh-cn">推送传送请求</a>，配额用量按发送到推送端点的 <code dir="ltr" translate="no">PubsubMessage</code> 大小计算。</p>
+      </td>
+  </tr>
+  <tr>
+    <td>每个区域的 <a href="https://docs.cloud.google.com/pubsub/docs/subscription-overview?hl=zh-cn#push_pull">BigQuery 订阅</a>吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：1200 万 kB/分钟（200 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalpushbigquerysubscriber</code></p>
+      <p>对于向 BigQuery 发出的请求，配额用量取决于发送到 BigQuery 的 <code dir="ltr" translate="no">PubsubMessage</code> 的大小。</p>
+      </td>
+  </tr>
+  <tr>
+    <td>每个区域的 <a href="https://docs.cloud.google.com/pubsub/docs/subscription-overview?hl=zh-cn#push_pull">Cloud Storage 订阅</a>吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：1200 万 kB/分钟（200 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalpushcloudstoragesubscriber</code></p>
+      <p>对于向 Cloud Storage 发出的请求，配额用量取决于发送到 Cloud Storage 的 <code dir="ltr" translate="no">PubsubMessage</code> 的大小。</p>
+      </td>
+  </tr>
+  <tr>
+    <td>每个区域的 <a href="https://docs.cloud.google.com/pubsub/docs/subscription-overview?hl=zh-cn#push_pull">Bigtable 订阅</a>（<a href="https://cloud.google.com/products?hl=zh-cn#product-launch-stages">预览版</a>）吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：1200 万 kB/分钟（200 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalpushbigtablesubscriber</code></p>
+      <p>对于向 Bigtable 发出的请求，配额用量取决于发送到 Bigtable 的 <code dir="ltr" translate="no">PubsubMessage</code> 的大小。</p>
+      </td>
+  </tr>
+  <tr>
+    <td>每个区域的 StreamingPull 订阅者吞吐量</td>
+    <td>
+      <ul>
+        <li>较大区域：2.4 亿 kB/分钟（4 GB/秒）</li>
+        <li>中等区域：4800 万 kB/分钟（800 MB/秒）</li>
+        <li>较小区域：2400 万 kB/分钟（400 MB/秒）</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalstreamingpullsubscriber</code></p>
+      <p>配额用量按流式传输到订阅者的 <code dir="ltr" translate="no">PubsubMessage</code> 大小计算：</p>
+      <ul>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rest/v1/PubsubMessage?hl=zh-cn">PubsubMessage</a> (REST)</li>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#google.pubsub.v1.PubsubMessage">PubsubMessage</a> (RPC)</li>
+      </ul>
+      <p>客户端库会尽可能使用 <a href="https://docs.cloud.google.com/pubsub/docs/pull?hl=zh-cn#streamingpull">StreamingPull</a> 操作。</p>
+    </td>
+  </tr>
+  <tr>
+    <td>每个区域内打开的 StreamingPull 连接数</td>
+    <td>
+      <ul>
+        <li>较大区域：同时可打开 72000 个连接</li>
+        <li>在中型区域中，同时打开的连接数为 48,000 个</li>
+        <li>较小区域：同时可打开 24000 个连接</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/regionalstreamingpullconnections</code></p>
+      <p>在任何给定时间打开的 StreamingPull 连接数。
+        请参阅 <a href="https://docs.cloud.google.com/pubsub/docs/pull?hl=zh-cn#streamingpull">StreamingPull</a>。</p>
+      <aside class="note">
+        <strong>警告：</strong>打开 StreamingPull 连接的失败请求率较高可能会耗尽此配额。
+      </aside>
+    </td>
+  </tr>
+  <tr>
+    <td>管理员操作</td>
+    <td>每分钟 6000 次（100 次操作/秒）</td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/administrator</code></p>
+      <p>
+        每项管理员操作都会消耗此配额的一个单位。
+         管理员操作包括以下 <a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc?hl=zh-cn">RPC 方法</a>：
+      </p>
+      <p>
+        <code dir="ltr" translate="no">IAMPolicy</code>：<code dir="ltr" translate="no">GetIamPolicy</code>，
+        <code dir="ltr" translate="no">SetIamPolicy</code>，<code dir="ltr" translate="no">TestIamPermissions</code>
+      </p>
+      <p>
+        <code dir="ltr" translate="no">Publisher</code>：<code dir="ltr" translate="no">CreateTopic</code>、<code dir="ltr" translate="no">DeleteTopic</code>、<code dir="ltr" translate="no">DetachSubscription</code>、<code dir="ltr" translate="no">GetTopic</code>、<code dir="ltr" translate="no">ListTopics</code>、<code dir="ltr" translate="no">ListTopicSnapshots</code>、<code dir="ltr" translate="no">ListTopicSubscriptions</code>、<code dir="ltr" translate="no">UpdateTopic</code>
+      </p>
+      <p>
+        <code dir="ltr" translate="no">SchemaService</code>：<code dir="ltr" translate="no">CommitSchema</code>、<code dir="ltr" translate="no">CreateSchema</code>、<code dir="ltr" translate="no">DeleteSchema</code>、<code dir="ltr" translate="no">DeleteSchemaRevision</code>、<code dir="ltr" translate="no">GetSchema</code>、<code dir="ltr" translate="no">ListSchemaRevisions</code>、<code dir="ltr" translate="no">ListSchemas</code>、<code dir="ltr" translate="no">RollbackSchema</code>、<code dir="ltr" translate="no">ValidateMessage</code>、<code dir="ltr" translate="no">ValidateSchema</code>
+      </p>
+      <p>
+        <code dir="ltr" translate="no">Subscriber</code>：<code dir="ltr" translate="no">CreateSnapshot</code>、<code dir="ltr" translate="no">CreateSubscription</code>、<code dir="ltr" translate="no">DeleteSnapshot</code>、<code dir="ltr" translate="no">DeleteSubscription</code>、<code dir="ltr" translate="no">GetSnapshot</code>、<code dir="ltr" translate="no">GetSubscription</code>、<code dir="ltr" translate="no">ListSnapshots</code>、<code dir="ltr" translate="no">ListSubscriptions</code>、<code dir="ltr" translate="no">ModifyPushConfig</code>、<code dir="ltr" translate="no">Seek</code>、<code dir="ltr" translate="no">UpdateSnapshot</code>、<code dir="ltr" translate="no">UpdateSubscription</code>
+      </p>
+      <aside class="note">
+        <strong>注意：</strong>在几乎所有情况下，都无需增加管理员操作的配额。增加配额的申请通常不会获准。如需了解详情，请参阅<a href="https://docs.cloud.google.com/pubsub/docs/troubleshooting?hl=zh-cn#using_excessive_administrative_operations">使用过多的管理员操作</a>。</aside></td>
+  </tr>
+  <tr>
+    <td>每个区域中从启用了<a href="https://docs.cloud.google.com/pubsub/docs/exactly-once-delivery?hl=zh-cn">正好一次传送</a>的订阅中使用的消息数</td>
+    <td>
+      <ul>
+        <li>在 us-central1 中每分钟 1,000,000 条消息</li>
+        <li>us-east1 中每分钟 700,000 条消息</li>
+        <li>us-west1 中每分钟 300,000 条消息</li>
+        <li>其他区域：每分钟 180,000 条消息</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/exactlyoncedeliveredmessagecount</code></p>
+      <p>配额用量基于订阅者使用的 <code dir="ltr" translate="no">PubsubMessage</code> 数量：</p>
+      <ul>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rest/v1/PubsubMessage?hl=zh-cn">PubsubMessage</a> (REST)</li>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#google.pubsub.v1.PubsubMessage">PubsubMessage</a> (RPC)</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td>使用启用了<a href="https://docs.cloud.google.com/pubsub/docs/exactly-once-delivery?hl=zh-cn">仅传送一次</a>的订阅时，每个区域确认或延长截止日期的消息数量</td>
+    <td>
+      <ul>
+        <li>在 us-central1 中每分钟 10,000,000 条消息</li>
+        <li>us-east1 区域每分钟 7,000,000 条消息</li>
+        <li>us-west1 区域：每分钟 3,000,000 条消息</li>
+        <li>其他区域：每分钟 180 万条消息</li>
+      </ul>
+    </td>
+    <td>
+      <p><code dir="ltr" translate="no">pubsub.googleapis.com/exactlyonceackcount</code></p>
+      <p>配额用量基于 <code dir="ltr" translate="no">Acknowledge</code> 和 <code dir="ltr" translate="no">ModifyAckDeadline</code> 请求中的确认 ID 数量：</p>
+      <ul>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#acknowledgerequest">AcknowledgeRequest</a> (RPC)</li>
+        <li><a href="https://docs.cloud.google.com/pubsub/docs/reference/rpc/google.pubsub.v1?hl=zh-cn#modifyackdeadlinerequest">ModifyAckDeadlineRequest</a> (RPC)</li>
+      </ul>
+    </td>
+  </tr>
+</tbody></table></div>
+
+<h2 id="throughput_quota_units" data-text="吞吐量配额单位" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">吞吐量配额单位</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：吞吐量配额单位" data-title="复制指向此部分的链接：吞吐量配额单位" data-id="throughput_quota_units"></button></h2>
+
+<p>吞吐量配额使用量以 1 kB 为单位计量。1 kB 为 1000 个字节。例如，如果某个 <code dir="ltr" translate="no">PublishRequest</code> 包含 105 条消息，每条消息的大小为 50 个字节，用户数据大小为 <code dir="ltr" translate="no">105 * 50 bytes = 5250 bytes</code>，则配额使用量为 <code dir="ltr" translate="no">max(1kB, ceil(5250 bytes/1000)) = 6kB</code>。</p>
+
+<h2 id="resource_limits" data-text="资源限制" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">资源限制</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：资源限制" data-title="复制指向此部分的链接：资源限制" data-id="resource_limits"></button></h2><aside class="note"><strong>注意</strong>：无法申请提高以下限制。</aside><div class="devsite-table-wrapper"><table style="width:100%">
+  <tbody><tr>
+    <th>资源</th>
+    <th>限制</th>
+  </tr>
+  <tr>
+    <td>项目</td>
+    <td>
+      10000 个主题<br>
+      10000 个附加或分离的订阅<br>
+      5000 个快照<br>
+      10000 个架构
+    </td>
+  </tr>
+  <tr>
+    <td>主题</td>
+    <td>
+      10000 个附加的订阅<br>
+5000 个附加的快照<br>
+如果配置了<a href="https://docs.cloud.google.com/pubsub/docs/replay-overview?hl=zh-cn#topic_message_retention">主题消息保留</a>功能，则发布到主题的消息可以自发布之时起在永久性存储中保留 31 天。</td>
+  </tr>
+  <tr>
+    <td>订阅</td>
+    <td>
+      默认情况下，从发布之时起，在永久性存储空间中<a href="https://docs.cloud.google.com/pubsub/docs/subscription-properties?hl=zh-cn#message-retention-duration">保留未确认的消息</a> 7 天。保留的消息<strong>数量</strong>没有限制。<br>
+      如果订阅者不使用订阅，订阅就会过期。
+      默认有效期为 31 天。
+    </td>
+  </tr>
+  <tr>
+    <td>架构</td>
+    <td>架构大小（<code dir="ltr" translate="no">definition</code> 字段）：300KB<br>每个架构的修订版本数：20</td>
+  </tr>
+  <tr>
+    <td>发布请求</td>
+    <td>10 MB（总大小）<br>1000 条消息</td>
+  </tr>
+  <tr>
+    <td>消息</td>
+    <td>消息大小（<code dir="ltr" translate="no">data</code> 字段）：10 MB<br>每条消息的特性数目：100<br>特性键大小：256 字节<br>特性值大小：1024 字节</td>
+  </tr>
+  <tr>
+    <td>StreamingPull 流</td>
+    <td>每个打开的流 10 MBps</td>
+  </tr>
+  <tr>
+    <td>一元拉取响应</td>
+    <td>
+      拉取响应中的消息数量上限：1000 <br>
+      拉取响应的大小上限：10 MB
+    </td>
+    </tr>
+  <tr>
+    <td>拉取/StreamingPull 消息</td>
+    <td>
+      该服务可能会对每个连接的未完成 StreamingPull 消息总数施加限制。如果遇到此类限制，请提高您确认消息的速率并增加使用的连接数。</td>
+  </tr><tr>
+    <td>Acknowledge 和 ModifyAckDeadline 请求</td>
+    <td>
+      512 KB（总大小）<br>
+    </td>
+  </tr>
+  
+    <tr>
+    <td>排序键</td>
+    <td>
+       如果消息具有<a href="https://docs.cloud.google.com/pubsub/docs/publisher?hl=zh-cn#using_ordering_keys">排序键</a>，则每个排序键的发布者吞吐量上限为 1 MBps。</td>
+  </tr>
+  <tr><td>Cloud Storage 存储桶对象</td>
+    <td>使用 Cloud Storage 导入主题时，存储桶中的对象数量上限为 5, 000 万。</td></tr>
+</tbody></table></div>
+
+<h2 id="high-volume-operations" data-text="使用服务账号可获得更高的配额" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">使用服务账号可获得更高的配额</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：使用服务账号可获得更高的配额" data-title="复制指向此部分的链接：使用服务账号可获得更高的配额" data-id="high-volume-operations"></button></h2>
+
+<p>如果您将 Google Cloud CLI 工具与普通用户账号（即非服务账号）搭配使用，则系统会将 Pub/Sub 操作限制为适合手动操作的速率。超过此限制的速率将导致 <a href="https://docs.cloud.google.com/pubsub/docs/error-codes?hl=zh-cn#resource-exhausted">RESOURCE_EXHAUSTED</a> 错误。解决此问题的方案是确保您使用的是服务账号凭据。如果您希望使用 gcloud CLI 提供的凭据实现自动化，请为您的 Pub/Sub 操作<a href="https://docs.cloud.google.com/sdk/gcloud/reference/auth/activate-service-account?hl=zh-cn">激活服务账号</a>。</p>
+
+<h2 id="endpoints" data-text="使用位置端点路由请求" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">使用位置端点路由请求</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：使用位置端点路由请求" data-title="复制指向此部分的链接：使用位置端点路由请求" data-id="endpoints"></button></h2>
+
+<p>如果您在特定区域有额外配额，则可以使用<a href="https://docs.cloud.google.com/pubsub/docs/reference/service_apis_overview?hl=zh-cn#service_endpoints">位置 Pub/Sub 端点</a>将请求路由到这些区域。将消息发布到全球端点时，Pub/Sub 服务可能会将流量路由到配额不足的区域。</p>
+
+<p>在配额增加请求已获批准的区域中，在不同类型的端点之间转移流量可能会导致无法立即访问所有已获批准的容量。</p>
+
+<h2 id="quota_mismatches" data-text="配额不匹配" tabindex="-1" role="presentation"><span class="devsite-heading" role="heading" aria-level="2">配额不匹配</span><button type="button" class="devsite-heading-link button-flat material-icons" aria-label="复制指向此部分的链接：配额不匹配" data-title="复制指向此部分的链接：配额不匹配" data-id="quota_mismatches"></button></h2>
+
+<p>发布或接收的消息小于 1000 字节时，可能会发生配额不匹配问题。例如：</p>
+
+<ul>
+<li><p>如果分别在不同的请求中发布 10 条 500 字节的消息，则发布者配额用量将为 10000 个字节。这是因为小于 1000 字节的消息会自动向上取整到下一个 1000 字节增量。</p></li>
+<li><p>如果您在单个拉取响应中收到这 10 条消息，则您的订阅者配额用量可能仅为 5 kB，因为系统会将每条消息的实际大小加总来确定总体配额。</p></li>
+<li><p>反之亦然。如果您在单个发布请求中发布多条消息，或者分别在不同的拉取请求中接收消息，则订阅者配额用量可能会大于发布者配额用量。</p></li>
+</ul>
+
+  
+  
+
+  
+    <div data-nosnippet="">
+      <devsite-hats-survey class="nocontent" hats-id="mwETRvWii0eU5NUYprb0Y9z5GVbc" listnr-id="83405"></devsite-hats-survey>
+    </div>
+  
+
+  
+</div>
+
+  
+    
+    
+      
+    <devsite-thumb-rating position="footer"><div class="devsite-thumb-rating" role="form" aria-labelledby="devsite-thumb-label-footer"><div class="devsite-thumb-label" id="devsite-thumb-label-footer">该内容对您有帮助吗？</div><div class="devsite-thumbs"><button class="devsite-thumb devsite-thumb-up" data-title="有帮助" aria-label="有帮助"><svg class="devsite-thumb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21,7h-6.31l0.95-4.57l0.03-0.32c0-0.41-0.17-0.79-0.44-1.06L14.17,0c0,0-7.09,6.85-7.17,7H2v13h16 c0.83,0,1.54-0.5,1.84-1.22l3.02-7.05C22.95,11.5,23,11.26,23,11V9C23,7.9,22.1,7,21,7z M7,18H4V9h3V18z M21,11l-3,7H9V8l4.34-4.34 L12,9h9V11z"></path></svg></button><button class="devsite-thumb devsite-thumb-down" data-title="没有帮助" aria-label="没有帮助"><svg class="devsite-thumb-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3,17h6.31l-0.95,4.57l-0.03,0.32c0,0.41,0.17,0.79,0.44,1.06L9.83,24c0,0,7.09-6.85,7.17-7h5V4H6 C5.17,4,4.46,4.5,4.16,5.22l-3.02,7.05C1.05,12.5,1,12.74,1,13v2C1,16.1,1.9,17,3,17z M17,6h3v9h-3V6z M3,13l3-7h9v10l-4.34,4.34 L12,15H3V13z"></path></svg></button></div></div></devsite-thumb-rating>
+  
+       
+         <devsite-feedback position="footer" project-name="Pub/Sub" product-id="96707" bucket="documentation" context="" version="t-devsite-webserver-20261215-r00-rc00.482513704899142834" data-label="Send Feedback Button" track-type="feedback" track-name="sendFeedbackLink" track-metadata-position="footer" class="nocontent" project-feedback-url="https://issuetracker.google.com/issues/new?component=187173&amp;template=0" project-icon="https://docs.cloud.google.com/_static/clouddocs/images/icons/categories/data-analytics-color.svg?hl=zh-cn">
+
+  <button>
+    <span data-nosnippet="">
+    
+      
+      发送反馈
+    
+    </span>
+  </button>
+</devsite-feedback>
+       
+    
+    
+  
+
+  <div class="devsite-floating-action-buttons"></div></article>
+
+
+<devsite-content-footer class="nocontent">
+  <div data-nosnippet="">
+    <p>如未另行说明，那么本页面中的内容已根据<a href="https://creativecommons.org/licenses/by/4.0/">知识共享署名 4.0 许可</a>获得了许可，并且代码示例已根据 <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache 2.0 许可</a>获得了许可。有关详情，请参阅 <a href="https://developers.google.com/site-policies?hl=zh-cn">Google 开发者网站政策</a>。Java 是 Oracle 和/或其关联公司的注册商标。</p>
+    <p>最后更新时间 (UTC)：2026-12-16。</p>
+  </div>
+</devsite-content-footer>
+
+
+<devsite-notification>
+</devsite-notification>
+
+
+  
+<div class="devsite-content-data">
+  
+    
+    
+    
+      <devsite-feedback position="thumb-rating" project-name="Pub/Sub" product-id="96707" bucket="documentation" context="" version="t-devsite-webserver-20261215-r00-rc00.482513704899142834" data-label="Send Feedback Button" track-type="feedback" track-name="sendFeedbackLink" track-metadata-position="thumb-rating" class="nocontent" project-feedback-url="https://issuetracker.google.com/issues/new?component=187173&amp;template=0" project-icon="https://docs.cloud.google.com/_static/clouddocs/images/icons/categories/data-analytics-color.svg?hl=zh-cn">
+
+  <button>
+    <span data-nosnippet="">
+    
+      需要向我们提供更多信息？
+    
+    </span>
+  </button>
+</devsite-feedback>
+    
+  
+  
+    
+      [[["易于理解","easyToUnderstand","thumb-up"],["解决了我的问题","solvedMyProblem","thumb-up"],["其他","otherUp","thumb-up"]],[["很难理解","hardToUnderstand","thumb-down"],["信息或示例代码不正确","incorrectInformationOrSampleCode","thumb-down"],["没有我需要的信息/示例","missingTheInformationSamplesINeed","thumb-down"],["翻译问题","translationIssue","thumb-down"],["其他","otherDown","thumb-down"]],["最后更新时间 (UTC)：2026-12-16。"],[],[]]
+    
+  
+</div>
+            
+          </devsite-content>
+        </main>
+        <devsite-footer-promos class="devsite-footer">
+          
+            
+          
+        </devsite-footer-promos>
+        <devsite-footer-linkboxes class="devsite-footer">
+          
+            
+<nav class="devsite-footer-linkboxes nocontent" aria-label="页脚链接">
+  
+  <div data-nosnippet="">
+    <ul class="devsite-footer-linkboxes-list">
+    
+    <li class="devsite-footer-linkbox ">
+    <h3 class="devsite-footer-linkbox-heading no-link">产品和价格</h3>
+      <ul class="devsite-footer-linkbox-list">
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/products/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 1)" track-name="see all products" track-metadata-position="footer" track-metadata-child_headline="products and pricing" track-metadata-eventdetail="cloud.google.com/products/" track-type="footer link" track-metadata-module="footer">
+            
+          
+            查看所有产品
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/pricing/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 2)" track-metadata-child_headline="products and pricing" track-type="footer link" track-name="google cloud pricing" track-metadata-module="footer" track-metadata-position="footer" track-metadata-eventdetail="cloud.google.com/pricing/">
+            
+          
+            Google Cloud 价格
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/marketplace/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 3)" track-metadata-module="footer" track-metadata-child_headline="resources" track-type="footer link" track-metadata-eventdetail="cloud.google.com/marketplace/" track-metadata-position="footer" track-name="google cloud marketplace">
+            
+          
+            Google Cloud Marketplace
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/contact/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 4)" track-metadata-child_headline="engage" track-name="contact sales" track-type="footer link" track-metadata-position="footer" track-metadata-eventdetail="cloud.google.com/contact/" track-metadata-module="footer">
+            
+              
+              
+            
+          
+            与销售人员联系
+          
+          </a>
+          
+          
+        </li>
+        
+      </ul>
+    </li>
+    
+    <li class="devsite-footer-linkbox ">
+    <h3 class="devsite-footer-linkbox-heading no-link">支持</h3>
+      <ul class="devsite-footer-linkbox-list">
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://discuss.google.dev/c/google-cloud/14/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 1)" track-metadata-module="footer" track-type="footer link" track-metadata-position="footer" rel="noopener" track-metadata-eventdetail="www.googlecloudcommunity.com" track-metadata-child_headline="engage" target="_blank" track-name="google cloud community">
+            
+          
+            社区论坛
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/support-hub/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 2)" track-metadata-child_headline="resources" track-name="support" track-metadata-module="footer" track-type="footer link" track-metadata-eventdetail="cloud.google.com/support-hub/" track-metadata-position="footer">
+            
+          
+            支持
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://docs.cloud.google.com/release-notes?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 3)" track-name="release notes" track-metadata-position="footer" track-metadata-module="footer" track-metadata-child_headline="resources" track-metadata-eventdetail="cloud.google.com/release-notes/" track-type="footer link">
+            
+          
+            版本说明
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://status.cloud.google.com/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 4)" track-metadata-position="footer" target="_blank" track-metadata-child_headline="resources" track-name="system status" track-metadata-module="footer" track-metadata-eventdetail="status.cloud.google.com" track-type="footer link">
+            
+              
+              
+            
+          
+            系统状态
+          
+          </a>
+          
+          
+        </li>
+        
+      </ul>
+    </li>
+    
+    <li class="devsite-footer-linkbox ">
+    <h3 class="devsite-footer-linkbox-heading no-link">资源</h3>
+      <ul class="devsite-footer-linkbox-list">
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://github.com/googlecloudPlatform/" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 1)" track-type="footer link" track-metadata-child_headline="resources" track-metadata-eventdetail="github.com/googlecloudPlatform/" track-metadata-position="footer" track-metadata-module="footer" track-name="github">
+            
+          
+            GitHub
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://docs.cloud.google.com/docs/get-started/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 2)" track-metadata-position="footer" track-type="footer link" track-metadata-child_headline="resources" track-metadata-eventdetail="cloud.google.com/docs/get-started/" track-name="google cloud quickstarts" track-metadata-module="footer">
+            
+          
+            Google Cloud 使用入门
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://docs.cloud.google.com/docs/samples?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 3)" track-metadata-child_headline="resources" track-name="code samples" track-metadata-module="footer" track-metadata-eventdetail="cloud.google.com/docs/samples" track-type="footer link" track-metadata-position="footer">
+            
+          
+            代码示例
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://docs.cloud.google.com/architecture/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 4)" track-metadata-eventdetail="cloud.google.com/architecture/" track-name="cloud architecture center" track-metadata-position="footer" track-metadata-child_headline="resources" track-metadata-module="footer" track-type="footer link">
+            
+          
+            云架构中心
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/learn/training/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 5)" track-metadata-module="footer" track-name="training" track-metadata-eventdetail="cloud.google.com/learn/training/" track-metadata-position="footer" track-metadata-child_headline="resources" track-type="footer link">
+            
+          
+            培训和认证
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://me.developers.google.com/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 6)" track-metadata-eventdetail="me.developers.google.com/" track-name="builders hub" track-metadata-module="footer" track-metadata-position="footer" track-metadata-child_headline="resources" track-type="footer link">
+            
+              
+              
+            
+          
+            Builders Hub
+          
+          </a>
+          
+          
+        </li>
+        
+      </ul>
+    </li>
+    
+    <li class="devsite-footer-linkbox ">
+    <h3 class="devsite-footer-linkbox-heading no-link">互动</h3>
+      <ul class="devsite-footer-linkbox-list">
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/blog/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 1)" track-metadata-position="footer" track-metadata-eventdetail="cloud.google.com/blog/" track-name="blog" track-type="footer link" track-metadata-module="footer" track-metadata-child_headline="engage">
+            
+          
+            博客
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://cloud.google.com/events/?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 2)" track-name="events" track-metadata-module="footer" track-metadata-position="footer" track-metadata-child_headline="engage" track-metadata-eventdetail="cloud.google.com/events/" track-type="footer link">
+            
+          
+            活动
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://x.com/googlecloud" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 3)" track-metadata-position="footer" track-metadata-eventdetail="x.com/googlecloud" track-metadata-module="footer" target="_blank" track-type="footer link" track-metadata-child_headline="engage" rel="noopener" track-name="follow on x">
+            
+          
+            X (Twitter)
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://www.youtube.com/googlecloud?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 4)" track-metadata-eventdetail="www.youtube.com/googlecloud" rel="noopener" track-type="footer link" target="_blank" track-metadata-position="footer" track-name="google cloud on youtube" track-metadata-child_headline="engage" track-metadata-module="footer">
+            
+          
+            Google Cloud 在 YouTube 上的频道
+          
+          </a>
+          
+          
+        </li>
+        
+        <li class="devsite-footer-linkbox-item">
+          
+          <a href="https://www.youtube.com/googlecloudplatform?hl=zh-cn" class="devsite-footer-linkbox-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Link (index 5)" track-type="footer link" target="_blank" track-metadata-eventdetail="www.youtube.com/googlecloudplatform" track-metadata-child_headline="engage" rel="noopener" track-name="google cloud tech on youtube" track-metadata-position="footer" track-metadata-module="footer">
+            
+              
+              
+            
+          
+            YouTube 上的 Google Cloud Tech
+          
+          </a>
+          
+          
+        </li>
+        
+      </ul>
+    </li>
+    
+    </ul>
+  </div>
+  
+</nav>
+          
+        </devsite-footer-linkboxes>
+        <devsite-footer-utility class="devsite-footer">
+          
+            
+
+<div class="devsite-footer-utility nocontent" data-nosnippet="">
+  
+  
+  <nav class="devsite-footer-sites" aria-label="其他 Google Developers 网站">
+    <a href="https://developers.google.com/?hl=zh-cn" class="devsite-footer-sites-logo-link gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Google Developers Link">
+      <picture>
+        
+        <source srcset="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup-google-for-developers-dark-theme.svg" media="(prefers-color-scheme: none)" class="devsite-dark-theme">
+        
+        <img class="devsite-footer-sites-logo" src="https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup-google-for-developers.svg" loading="lazy" alt="Google Developers" width="185" height="32">
+      </picture>
+    </a>
+    <ul class="devsite-footer-sites-list">
+      
+      <li class="devsite-footer-sites-item">
+        <a href="https://developer.android.com/?hl=zh-cn" class="devsite-footer-sites-link
+                  gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Android Developers Link">
+          Android
+        </a>
+      </li>
+      
+      <li class="devsite-footer-sites-item">
+        <a href="https://developer.chrome.com/?hl=zh-cn" class="devsite-footer-sites-link
+                  gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Chrome Link">
+          Chrome
+        </a>
+      </li>
+      
+      <li class="devsite-footer-sites-item">
+        <a href="https://firebase.google.com/?hl=zh-cn" class="devsite-footer-sites-link
+                  gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Firebase Link">
+          Firebase
+        </a>
+      </li>
+      
+      <li class="devsite-footer-sites-item">
+        <a href="https://ai.google.com/?hl=zh-cn" class="devsite-footer-sites-link
+                  gc-analytics-event" data-category="Site-Wide Custom Events" data-label="Footer Google AI Link">
+          Google AI
+        </a>
+      </li>
+      
+    </ul>
+  </nav>
+  
+
+  
+  <nav class="devsite-footer-utility-links" aria-label="实用程序链接">
+    
+    <ul class="devsite-footer-utility-list">
+      
+      <li class="devsite-footer-utility-item
+                 ">
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://about.google/intl/zh-cn/?hl=zh-cn" data-category="Site-Wide Custom Events" data-label="Footer About Google link" track-metadata-module="utility footer" track-type="footer link" track-metadata-eventdetail="//about.google/" target="_blank" track-name="about google" track-metadata-position="footer">
+          关于 Google
+        </a>
+        
+      </li>
+      
+      <li class="devsite-footer-utility-item
+                 devsite-footer-privacy-link">
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://policies.google.com/privacy?hl=zh-CN" data-category="Site-Wide Custom Events" data-label="Footer Privacy link" target="_blank" track-type="footer link" track-name="privacy" track-metadata-position="footer" track-metadata-eventdetail="//policies.google.com/privacy" track-metadata-module="utility footer">
+          隐私权政策
+        </a>
+        
+      </li>
+      
+      <li class="devsite-footer-utility-item
+                 ">
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://policies.google.com/terms?hl=zh-cn" data-category="Site-Wide Custom Events" data-label="Footer Site terms link" track-type="footer link" track-metadata-eventdetail="//www.google.com/intl/en/policies/terms/regional.html" track-metadata-position="footer" target="_blank" track-name="site terms" track-metadata-module="utility footer">
+          网站条款
+        </a>
+        
+      </li>
+      
+      <li class="devsite-footer-utility-item
+                 ">
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://cloud.google.com/product-terms?hl=zh-cn" data-category="Site-Wide Custom Events" data-label="Footer Google Cloud terms link" track-type="footer link" track-name="google cloud terms" track-metadata-module="utility footer" track-metadata-eventdetail="//cloud.google.com/product-terms" track-metadata-position="footer">
+          Google Cloud 条款
+        </a>
+        
+      </li>
+      
+      <li class="devsite-footer-utility-item
+                 glue-cookie-notification-bar-control">
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn#" data-category="Site-Wide Custom Events" data-label="Footer Manage cookies link" track-metadata-eventdetail="#" track-metadata-module="utility footer" track-name="Manage cookies" track-type="footer link" track-metadata-position="footer" aria-hidden="true">
+          Manage cookies
+        </a>
+        
+      </li>
+      
+      <li class="devsite-footer-utility-item
+                 devsite-footer-carbon-button">
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://cloud.google.com/sustainability?hl=zh-cn" data-category="Site-Wide Custom Events" data-label="Footer Our third decade of climate action: join us link" track-type="footer link" track-name="Our third decade of climate action: join us" track-metadata-eventdetail="/sustainability/" track-metadata-module="utility footer" track-metadata-position="footer">
+          环境行动的第三个十年：加入我们
+        </a>
+        
+      </li>
+      
+      <li class="devsite-footer-utility-item
+                 devsite-footer-utility-button">
+        
+        <span class="devsite-footer-utility-description">订阅 Google Cloud 简报</span>
+        
+        
+        <a class="devsite-footer-utility-link gc-analytics-event" href="https://cloud.google.com/newsletter/?hl=zh-cn" data-category="Site-Wide Custom Events" data-label="Footer Subscribe link" track-metadata-position="footer" track-metadata-module="utility footer" track-name="subscribe" track-type="footer link" track-metadata-eventdetail="/newsletter/">
+          订阅
+        </a>
+        
+      </li>
+      
+    </ul>
+    
+    
+<devsite-language-selector aria-label="选择您的语言偏好设置。"><!----> <button type="button" aria-controls="language-menu" aria-haspopup="true">
+        <svg aria-hidden="true" class="icon-language" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="M12 22q-2.05 0-3.875-.788-1.825-.787-3.187-2.15-1.363-1.362-2.15-3.187Q2 14.05 2 12q0-2.075.788-3.887.787-1.813 2.15-3.175Q6.3 3.575 8.125 2.787 9.95 2 12 2q2.075 0 3.887.787 1.813.788 3.175 2.151 1.363 1.362 2.15 3.175Q22 9.925 22 12q0 2.05-.788 3.875-.787 1.825-2.15 3.187-1.362 1.363-3.175 2.15Q14.075 22 12 22Zm0-2.05q.65-.9 1.125-1.875T13.9 16h-3.8q.3 1.1.775 2.075.475.975 1.125 1.875Zm-2.6-.4q-.45-.825-.787-1.713Q8.275 16.95 8.05 16H5.1q.725 1.25 1.812 2.175Q8 19.1 9.4 19.55Zm5.2 0q1.4-.45 2.487-1.375Q18.175 17.25 18.9 16h-2.95q-.225.95-.562 1.837-.338.888-.788 1.713ZM4.25 14h3.4q-.075-.5-.113-.988Q7.5 12.525 7.5 12t.037-1.012q.038-.488.113-.988h-3.4q-.125.5-.188.988Q4 11.475 4 12t.062 1.012q.063.488.188.988Zm5.4 0h4.7q.075-.5.113-.988.037-.487.037-1.012t-.037-1.012q-.038-.488-.113-.988h-4.7q-.075.5-.112.988Q9.5 11.475 9.5 12t.038 1.012q.037.488.112.988Zm6.7 0h3.4q.125-.5.188-.988Q20 12.525 20 12t-.062-1.012q-.063-.488-.188-.988h-3.4q.075.5.112.988.038.487.038 1.012t-.038 1.012q-.037.488-.112.988Zm-.4-6h2.95q-.725-1.25-1.813-2.175Q16 4.9 14.6 4.45q.45.825.788 1.712.337.888.562 1.838ZM10.1 8h3.8q-.3-1.1-.775-2.075Q12.65 4.95 12 4.05q-.65.9-1.125 1.875T10.1 8Zm-5 0h2.95q.225-.95.563-1.838.337-.887.787-1.712Q8 4.9 6.912 5.825 5.825 6.75 5.1 8Z"></path>
+        </svg>
+        <span class="label"><!--?lit$244925974$-->Language</span>
+        <svg aria-hidden="true" class="icon-arrow" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="m12 15-5-5h10Z"></path>
+        </svg>
+      </button>
+      
+  <ul role="presentation">
+    
+    
+    <li role="presentation">
+      <a role="menuitem" lang="en" href="https://docs.cloud.google.com/pubsub/quotas" aria-current="true">English</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="de" href="https://docs.cloud.google.com/pubsub/quotas?hl=de">Deutsch</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="es" href="https://docs.cloud.google.com/pubsub/quotas?hl=es">Español</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="es-419" href="https://docs.cloud.google.com/pubsub/quotas?hl=es-419">Español – América Latina</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="fr" href="https://docs.cloud.google.com/pubsub/quotas?hl=fr">Français</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="id" href="https://docs.cloud.google.com/pubsub/quotas?hl=id">Indonesia</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="it" href="https://docs.cloud.google.com/pubsub/quotas?hl=it">Italiano</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="pt" href="https://docs.cloud.google.com/pubsub/quotas?hl=pt">Português</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="pt-br" href="https://docs.cloud.google.com/pubsub/quotas?hl=pt-br">Português – Brasil</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="he" href="https://docs.cloud.google.com/pubsub/quotas?hl=he">עברית</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="zh-cn" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-cn">中文 – 简体</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="zh-tw" href="https://docs.cloud.google.com/pubsub/quotas?hl=zh-tw">中文 – 繁體</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="ja" href="https://docs.cloud.google.com/pubsub/quotas?hl=ja">日本語</a>
+    </li>
+    
+    <li role="presentation">
+      <a role="menuitem" lang="ko" href="https://docs.cloud.google.com/pubsub/quotas?hl=ko">한국어</a>
+    </li>
+    
+  </ul>
+</devsite-language-selector>
+
+  </nav>
+</div>
+          
+        </devsite-footer-utility>
+        <devsite-panel style="height: auto;">
+          
+        </devsite-panel>
+        
+      </section>
+      </section>
+    <devsite-sitemask></devsite-sitemask>
+    <devsite-snackbar style="bottom: 0px;"></devsite-snackbar>
+    
+    <devsite-heading-link></devsite-heading-link>
+    <devsite-analytics>
+      
+        <script type="application/json" analytics="">[]</script>
+<script type="application/json" tag-management="">{&#34;at&#34;: &#34;True&#34;, &#34;ga4&#34;: [], &#34;ga4p&#34;: [], &#34;gtm&#34;: [{&#34;id&#34;: &#34;GTM-5CVQBG&#34;, &#34;purpose&#34;: 1}], &#34;parameters&#34;: {&#34;internalUser&#34;: &#34;False&#34;, &#34;language&#34;: {&#34;machineTranslated&#34;: &#34;True&#34;, &#34;requested&#34;: &#34;zh-cn&#34;, &#34;served&#34;: &#34;zh-cn&#34;}, &#34;pageType&#34;: &#34;article&#34;, &#34;projectName&#34;: &#34;Pub/Sub&#34;, &#34;signedIn&#34;: &#34;False&#34;, &#34;tenant&#34;: &#34;clouddocs&#34;, &#34;recommendations&#34;: {&#34;sourcePage&#34;: &#34;&#34;, &#34;sourceType&#34;: 0, &#34;sourceRank&#34;: 0, &#34;sourceIdenticalDescriptions&#34;: 0, &#34;sourceTitleWords&#34;: 0, &#34;sourceDescriptionWords&#34;: 0, &#34;experiment&#34;: &#34;&#34;}, &#34;experiment&#34;: {&#34;ids&#34;: &#34;&#34;}}}</script>
+      
+    </devsite-analytics>
+    
+      <devsite-badger></devsite-badger>
+    
+    
+    
+    
+<cloudx-user><!----></cloudx-user>
+
+
+
+
+  
+    <cloudx-free-trial-eligible-store freetrialeligible="true"><!----></cloudx-free-trial-eligible-store>
+  
+
+    
+<script nonce="">
+  
+  (function(d,e,v,s,i,t,E){d['GoogleDevelopersObject']=i;
+    t=e.createElement(v);t.async=1;t.src=s;E=e.getElementsByTagName(v)[0];
+    E.parentNode.insertBefore(t,E);})(window, document, 'script',
+    'https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/js/app_loader.js', '[39,"zh_cn",null,"/js/devsite_app_module.js","https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079","https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs","https://clouddocs-dot-devsite-v2-prod.appspot.com",null,null,["/_pwa/clouddocs/manifest.json","https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/images/video-placeholder.svg","https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/favicons/onecloud/favicon.ico","https://www.gstatic.com/devrel-devsite/prod/v44f2b410b630921124fa07b0778c464f7712d8f06e1bd27c873fa41e09eb5079/clouddocs/images/lockup_full_color.svg","https://fonts.googleapis.com/css?family=Google+Sans+Flex:400,500|Roboto:400,400italic,500,500italic,700,700italic|Roboto+Mono:400,500,700&display=swap"],1,null,[1,6,8,12,14,17,21,25,50,52,63,70,75,76,80,87,91,92,93,97,98,100,101,102,103,104,105,107,108,109,110,112,113,116,117,118,120,122,124,125,126,127,129,130,131,132,133,134,135,136,138,140,141,147,148,149,151,152,156,157,158,159,161,163,164,168,169,170,179,180,182,183,186,191,193,196],"AIzaSyAP-jjEJBzmIyKR4F-3XITp8yM9T1gEEI8","AIzaSyB6xiKGDR5O3Ak2okS4rLkauxGUG7XP0hg","docs.cloud.google.com","AIzaSyAQk0fBONSGUqCNznf6Krs82Ap1-NV6J4o","AIzaSyCCxcqdrZ_7QMeLCRY20bh_SXdAYqy70KY",null,null,null,["MiscFeatureFlags__enable_appearance_cookies","Cloud__cache_serialized_dynamic_content","MiscFeatureFlags__enable_explain_this_code","Concierge__enable_remove_info_panel_tags","TpcFeatures__enable_unmirrored_page_left_nav","Profiles__enable_profile_collections","Search__enable_dynamic_content_confidential_banner","DevPro__enable_cloud_innovators_plus","DevPro__enable_g1_ineligible_redirect","Cloud__enable_cloud_shell","DevPro__enable_devpro_offers","MiscFeatureFlags__enable_variable_operator_index_yaml","Profiles__enable_developer_profiles_callout","DevPro__enable_firebase_workspaces_card","Concierge__enable_pushui","DevPro__enable_g1_integration","Experiments__reqs_query_experiments","Profiles__enable_complete_playlist_endpoint","MiscFeatureFlags__enable_markdown_accept_header","CloudShell__cloud_shell_button","Search__enable_page_map","MiscFeatureFlags__enable_framebox_badge_methods","Profiles__enable_page_saving","DevPro__remove_eu_tax_intake_form","MiscFeatureFlags__developers_footer_dark_image","Concierge__enable_concierge_restricted","DevPro__enable_devsite_captcha","Profiles__enable_playlist_community_acl","Cloud__enable_cloud_dlp_service","Concierge__enable_devsite_llm_tools","Profiles__enable_recognition_badges","DevPro__enable_code_assist","CloudShell__cloud_code_overflow_menu","DevPro__enable_google_payments","DevPro__enable_free_benefits","Profiles__enable_targeted_hero","Analytics__enable_devpro_interaction_logging","Profiles__enable_completecodelab_endpoint","Concierge__enable_actions_menu","Profiles__require_profile_eligibility_for_signin","Home__enable_chatbot","Profiles__enable_completequiz_endpoint","Analytics__enable_clearcut_logging","MiscFeatureFlags__remove_cross_domain_tracking_params","AIStudioInteractionsToggle__interactions_are_default","DevPro__enable_google_one_card","MiscFeatureFlags__gdp_dashboard_reskin_enabled","DevPro__enable_google_payments_buyflow","Cloud__fast_free_trial","EngEduTelemetry__enable_engedu_telemetry","Profiles__enable_developer_profile_pages_as_content","MiscFeatureFlags__enable_md_servepath_rendering","MiscFeatureFlags__enable_firebase_utm","OnSwitch__enable","MiscFeatureFlags__enable_variable_operator","Search__enable_ai_eligibility_checks","Profiles__enable_callout_notifications","Cloud__enable_cloud_shell_fte_user_flow","Profiles__enable_user_type","DevPro__enable_developer_subscriptions","DevPro__enable_vertex_credit_card","Cloud__enable_legacy_calculator_redirect","MiscFeatureFlags__enable_explicit_template_dependencies","Search__enable_ai_search_summaries_for_all","Profiles__enable_awarding_url","MiscFeatureFlags__enable_dark_theme","Search__enable_suggestions_from_borg","Cloud__enable_free_trial_server_call","DevPro__enable_nvidia_credits_card","DevPro__enable_embed_profile_creation","DevPro__enable_enterprise","MiscFeatureFlags__fix_lower_breadcrumbs","MiscFeatureFlags__enable_view_transitions","Profiles__enable_dashboard_curated_recommendations","Cloud__enable_cloudx_experiment_ids","TpcFeatures__proxy_prod_host","Profiles__enable_purchase_prompts","ProgramGroups__enable_auto_enroll","Profiles__enable_public_developer_profiles","Profiles__enable_auto_apply_credits","MiscFeatureFlags__enable_markdown_noindex_and_link_tags","MiscFeatureFlags__enable_project_variables","Profiles__enable_join_program_group_endpoint","DevPro__enable_credits_banner","Profiles__enable_stripe_subscription_management","DeveloperKnowledge__enable_dk_agent","MiscFeatureFlags__developers_footer_image","Profiles__enable_developer_profile_benefits_ui_redesign","SignIn__enable_l1_signup_flow","BookNav__enable_tenant_cache_key"],null,null,"AIzaSyBLEMok-5suZ67qRPzx0qUtbnLmyT_kCVE","https://developerscontentserving-pa.clients6.google.com","AIzaSyCM4QpTRSqP5qI4Dvjt4OAScIN8sOUlO-k","https://developerscontentsearch-pa.clients6.google.com",1,4,1,"https://developerprofiles-pa.clients6.google.com",[39,"clouddocs","Google Cloud Documentation","docs.cloud.google.com",null,"clouddocs-dot-devsite-v2-prod.appspot.com",null,null,[1,1,null,null,null,null,null,null,null,null,null,[1],null,null,null,null,null,1,[1],[null,null,null,[1,20],"/terms/recommendations"],[1],null,[1],[1,null,1],null,[1]],null,[54,null,null,null,null,null,"/images/lockup_full_color.svg","/images/favicons/onecloud/apple-icon.png",null,null,null,1,1,1,1,null,[],null,null,[[],[],[],[],[],[],[],[]],null,1,null,null,null,"/images/lockup_dark_theme.svg",[]],[],null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,[54,null,null,null,null,null,"/images/lockup_full_color.svg","/images/favicons/onecloud/apple-icon.png",null,null,null,1,1,1,1,null,[],null,null,[[],[],[],[],[],[],[],[]],null,1,null,null,null,"/images/lockup_dark_theme.svg",[]],null,null,null,null,null,[6,1,14,15,22,23,29,37],null,[[null,null,null,null,null,null,[1,[["docType","Choose a content type",[["ApiReference",null,null,null,null,null,null,null,null,"API reference"],["Sample",null,null,null,null,null,null,null,null,"Code sample"],["ReferenceArchitecture",null,null,null,null,null,null,null,null,"Reference architecture"],["Tutorial",null,null,null,null,null,null,null,null,"Tutorial"]]],["category","Choose a topic",[["AiAndMachineLearning",null,null,null,null,null,null,null,null,"Artificial intelligence and machine learning (AI/ML)"],["ApplicationDevelopment",null,null,null,null,null,null,null,null,"Application development"],["BigDataAndAnalytics",null,null,null,null,null,null,null,null,"Big data and analytics"],["Compute",null,null,null,null,null,null,null,null,"Compute"],["Containers",null,null,null,null,null,null,null,null,"Containers"],["Databases",null,null,null,null,null,null,null,null,"Databases"],["HybridCloud",null,null,null,null,null,null,null,null,"Hybrid and multicloud"],["LoggingAndMonitoring",null,null,null,null,null,null,null,null,"Logging and monitoring"],["Migrations",null,null,null,null,null,null,null,null,"Migrations"],["Networking",null,null,null,null,null,null,null,null,"Networking"],["SecurityAndCompliance",null,null,null,null,null,null,null,null,"Security and compliance"],["Serverless",null,null,null,null,null,null,null,null,"Serverless"],["Storage",null,null,null,null,null,null,null,null,"Storage"]]]]]],[1],null,1],[[null,null,null,null,null,["GTM-5CVQBG"],null,null,null,null,null,[["GTM-5CVQBG",2]],1],null,null,null,null,null,1],"mwETRvWii0eU5NUYprb0Y9z5GVbc",4,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,["cloud.google.com",["docs.cloud.google.com","cloud.google.com","console.cloud.google.com/freetrial"]]],null,"pk_live_5170syrHvgGVmSx9sBrnWtA5luvk9BwnVcvIi7HizpwauFG96WedXsuXh790rtij9AmGllqPtMLfhe2RSwD6Pn38V00uBCydV4m",1,1,"https://developerscontentinsights-pa.clients6.google.com","AIzaSyCg-ZUslalsEbXMfIo9ZP8qufZgo3LSBDU","AIzaSyDxT0vkxnY_KeINtA4LSePJO-4MAZPMRsE","https://developers.clients6.google.com",null,null,"AIzaSyBQom12tzI-rybN7Sf-KfeL4nwm-Rf7PmI\n",null,null,"https://developers.googleapis.com"]')
+  
+</script>
+
+    <devsite-a11y-announce aria-live="assertive" aria-atomic="true"></devsite-a11y-announce>
+  
+<div id="apiproxy076f4e0c8ef198748dc7261078331802aa19085b0.695738451" name="apiproxy076f4e0c8ef198748dc7261078331802aa19085b0.695738451" src="https://feedback-pa.clients6.google.com/static/proxy.html?usegapi=1&amp;jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.en.smUXTMp7CeY.O%2Fd%3D1%2Frs%3DAHpOoo_-UMASGI-dbLvJPxfO6N46l3l46A%2Fm%3D__features__#parent=https%3A%2F%2Fdocs.cloud.google.com&amp;rpctoken=715407855" tabindex="-1" aria-hidden="true" style="width: 1px; height: 1px; position: absolute; top: -100px; display: none;" data-original-tag="iframe"><!DOCTYPE html><html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<title></title>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<script src="https://apis.google.com/_/scs/abc-static/_/js/k=gapi.lb.en.smUXTMp7CeY.O/m=googleapis_proxy/rt=j/sv=1/d=1/ed=1/rs=AHpOoo_-UMASGI-dbLvJPxfO6N46l3l46A/cb=gapi.loaded_0?le=scs" nonce="" async=""></script><script type="text/javascript" nonce="">
+  window['startup'] = function() {
+    googleapis.server.init();
+  };
+</script>
+<script type="text/javascript" src="https://apis.google.com/js/googleapis.proxy.js?onload=startup" async="" defer="" nonce="" gapi_processed="true"></script>
+</head>
+<body>
+
+
+</body></html></div></body></html>

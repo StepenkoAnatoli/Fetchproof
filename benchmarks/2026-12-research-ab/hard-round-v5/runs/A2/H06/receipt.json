@@ -1,0 +1,21 @@
+{
+  "task": "H06",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583466,
+  "end_epoch": 1798583579,
+  "elapsed_s": 113,
+  "firecrawl_commands": [
+    "firecrawl search \"site:developer.android.com \\\"SCHEDULE_EXACT_ALARM\\\" \\\"Android 14\\\" \\\"backup\\\" \\\"upgrade\\\" \\\"ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:developer.android.com \\\"OnAlarmListener\\\" \\\"SCHEDULE_EXACT_ALARM\\\" \\\"exact\\\" OR \\\"process\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:developer.android.com/about/versions/14/changes/schedule-exact-alarms OR site:support.google.com/googleplay/android-developer \\\"USE_EXACT_ALARM\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl scrape \"https://developer.android.com/about/versions/14/changes/schedule-exact-alarms\" --only-main-content",
+    "firecrawl scrape \"https://developer.android.com/develop/background-work/services/alarms\" --only-main-content",
+    "firecrawl scrape \"https://developer.android.com/reference/android/app/AlarmManager\" --only-main-content"
+  ],
+  "credits_before": 1758,
+  "credits_after": 1735,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "3 firecrawl searches + 3 scrapes of official Android developer docs (Android 14 schedule-exact-alarms, alarms guide, AlarmManager API reference)."
+}

@@ -1,0 +1,28 @@
+Reference verification only; no benchmark model sessions.
+Python 3.13.5
+SQLite 3.46.1
+H03.1 PASS
+H03.2 PASS
+H03.3 PASS
+H03.4 PASS
+H03.5 PASS
+Code groups passed: 5/5; citation/support grading pending
+H05.1 PASS
+H05.2 PASS
+H05.3 PASS
+H05.4 PASS
+H05.5 PASS
+Code groups passed: 5/5; citation/support grading pending
+Diagnostic negative controls (deliberately wrong variants of the reference; not benchmark results):
+H03.1 PASS
+H03.2 PASS
+H03.3 FAIL (AssertionError): expected an exception
+H03.4 PASS
+H03.5 PASS
+Code groups passed: 4/5; citation/support grading pending
+H05.1 PASS
+H05.2 FAIL (AssertionError): ('adyen', 'payment', 'CLP', '100', 100, 10000)
+H05.3 FAIL (AssertionError): ('adyen', 'payment', 'ISK', '500', 500, 50000)
+H05.4 PASS
+H05.5 PASS
+Code groups passed: 3/5; citation/support grading pending

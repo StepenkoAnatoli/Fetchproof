@@ -1,0 +1,1435 @@
+<!DOCTYPE html><html class="layout layout-holy-grail show-table-of-contents conceptual show-breadcrumb default-focus theme-light" lang="en-us" dir="ltr" data-authenticated="false" data-auth-status-determined="true" data-target="docs" x-ms-format-detection="none" data-layout-restored="true" style="--window-inner-height: 100000px !important; --atlas-header-height: 108px !important; --atlas-footer-height: 81px !important; --atlas-header-visible-height: 108px !important; --atlas-footer-visible-height: 80.5px !important;"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><style rel="stylesheet" type="text/css">@charset "utf-8";
+
+</style>
+			<title>Azure Functions Scale and Hosting | Microsoft Learn</title>
+			
+			<meta name="viewport" content="width=device-width, initial-scale=1.0">
+			<meta name="color-scheme" content="light dark">
+
+			<meta name="description" content="Compare the various options you need to consider when choosing a hosting plan in which to run your function app in Azure Functions.">
+			<link rel="canonical" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale"> 
+
+			<!-- Non-customizable open graph and sharing-related metadata -->
+			<meta name="twitter:card" content="summary_large_image">
+			<meta name="twitter:site" content="@MicrosoftLearn">
+			<meta property="og:type" content="website">
+			<meta property="og:image:alt" content="Microsoft Learn">
+			<meta property="og:image" content="https://learn.microsoft.com/en-us/media/open-graph-image.png">
+			<!-- Page specific open graph and sharing-related metadata -->
+			<meta property="og:title" content="Azure Functions Scale and Hosting">
+			<meta property="og:url" content="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale">
+			<meta property="og:description" content="Compare the various options you need to consider when choosing a hosting plan in which to run your function app in Azure Functions.">
+			<meta name="platform_id" content="07ca91ee-4cc8-8bc2-5996-005aa6a29b47"> <meta name="scope" content="Azure">
+			<meta name="locale" content="en-us">
+			 
+			<meta name="uhfHeaderId" content="azure">
+
+			<meta name="page_type" content="conceptual">
+
+			<!--page specific meta tags-->
+			
+
+			<!-- custom meta tags -->
+			
+		<meta name="breadcrumb_path" content="/azure/bread/toc.json">
+	
+		<meta name="feedback_help_link_url" content="https://learn.microsoft.com/answers/tags/87/azure-functions/">
+	
+		<meta name="feedback_help_link_type" content="get-help-at-qna">
+	
+		<meta name="feedback_product_url" content="https://feedback.azure.com/d365community/forum/9df02822-f224-ec11-b6e6-000d3a4f0da0">
+	
+		<meta name="feedback_system" content="Standard">
+	
+		<meta name="permissioned-type" content="public">
+	
+		<meta name="recommendations" content="true">
+	
+		<meta name="recommendation_types" content="Training">
+	
+		<meta name="recommendation_types" content="Certification">
+	
+		<meta name="ms.suite" content="office">
+	
+		<meta name="adobe-target" content="true">
+	
+		<meta name="author" content="nzthiago">
+	
+		<meta name="learn_banner_products" content="azure-functions">
+	
+		<meta name="manager" content="susanpotter">
+	
+		<meta name="ms.author" content="thalme">
+	
+		<meta name="ms.service" content="azure-functions">
+	
+		<meta name="ms.assetid" content="5b63649c-ec7f-4564-b168-e0a74cb7e0f3">
+	
+		<meta name="ms.topic" content="limits-and-quotas">
+	
+		<meta name="ms.date" content="2026-11-09T00:00:00Z">
+	
+		<meta name="ms.custom" content="H1Hack27Feb2017, devdivchpfy22, build-2023, build-2024, ignite-2024">
+	
+		<meta name="document_id" content="06436739-8586-23b1-6b69-1960e93c26be">
+	
+		<meta name="document_version_independent_id" content="8f7abfae-cf6d-56cb-1d20-f02041a6f6d9">
+	
+		<meta name="updated_at" content="2026-11-17T19:39:00Z">
+	
+		<meta name="original_content_git_url" content="https://github.com/MicrosoftDocs/azure-docs-pr/blob/live/articles/azure-functions/functions-scale.md">
+	
+		<meta name="gitcommit" content="https://github.com/MicrosoftDocs/azure-docs-pr/blob/39af200e7221fa86aaab5997ffc4496c72ea4632/articles/azure-functions/functions-scale.md">
+	
+		<meta name="git_commit_id" content="39af200e7221fa86aaab5997ffc4496c72ea4632">
+	
+		<meta name="site_name" content="Docs">
+	
+		<meta name="depot_name" content="Azure.azure-documents">
+	
+		<meta name="schema" content="Conceptual">
+	
+		<meta name="toc_rel" content="toc.json">
+	
+		<meta name="pdf_url_template" content="https://learn.microsoft.com/pdfstore/en-us/Azure.azure-documents/{branchName}{pdfName}">
+	
+		<meta name="word_count" content="3490">
+	
+		<meta name="asset_id" content="azure-functions/functions-scale">
+	
+		<meta name="moniker_range_name" content="">
+	
+		<meta name="item_type" content="Content">
+	
+		<meta name="source_path" content="articles/azure-functions/functions-scale.md">
+	
+		<meta name="previous_tlsh_hash" content="2AC365A2A61C9700FFC30A071A679A04F1F04A0C6BF0CE98063F25F2C2897EE61F9A5F929B0EB3521335DAA313EB679F21D66F39553862166A68607EC2D805A557D93FB4DD">
+	
+		<meta name="github_feedback_content_git_url" content="https://github.com/MicrosoftDocs/azure-docs/blob/main/articles/azure-functions/functions-scale.md">
+	
+		<meta name="markdown_url" content="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale?accept=text/markdown">
+	 
+		<meta name="cmProducts" content="https://authoring-docs-microsoft.poolparty.biz/devrel/540ac133-a371-4dbb-8f94-28d6cc77a70b" data-source="generated">
+	
+		<meta name="spProducts" content="https://authoring-docs-microsoft.poolparty.biz/devrel/60bfc045-f127-4841-9d00-ea35495a5800" data-source="generated">
+	
+
+			<!-- Apply persisted/system theme before first paint to prevent wrong-theme flash when scripts are deferred. -->
+			<script async="" src="https://www.clarity.ms/tag/zn0zy2uqyg"></script><script id="theme-preference">
+				(function () {
+			try {
+				var stored = localStorage.getItem('theme');
+				var theme = /^(light|dark|high-contrast)$/.test(stored)
+					? stored
+					: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+				document.documentElement.classList.add('theme-' + theme);
+			} catch (e) {}
+		})();;
+			</script>
+
+			<script id="atlas-layout-preferences">
+				(function () {
+			try {
+				var state = JSON.parse(localStorage.getItem('atlas-layout-preferences') || '{}');
+				var view = state["docs-layout-persistence"] || {};
+				var excludesKey = "";
+				var blocked = {};
+				if (excludesKey) {
+					var exclusions = JSON.parse(localStorage.getItem('atlas-layout-exclusions') || '{}');
+					if (Object.prototype.hasOwnProperty.call(exclusions, excludesKey)) {
+						var scoped = exclusions[excludesKey];
+						if (scoped) {
+							if (typeof scoped === 'object') blocked = scoped;
+						}
+					}
+				}
+				var html = document.documentElement;
+				for (var c in view) {
+					if (Object.prototype.hasOwnProperty.call(blocked, c)) continue;
+					if (view[c]) html.classList.add(c);
+					else html.classList.remove(c);
+				}
+			} catch (e) {}
+		})();;
+			</script>
+
+			<!-- assets and js globals -->
+			
+			<link rel="stylesheet" href="https://learn.microsoft.com/static/assets/0.4.03638.8436-61c025a6/styles/site.css">
+			
+			<script src="https://wcpstatic.microsoft.com/mscc/lib/v2/wcp-consent.js"></script>
+			<!-- Keep this URL in sync with oneDSScriptSelector in instrumentation/one-ds.ts. -->
+			<script async="" src="https://js.monitor.azure.com/scripts/c/ms.jsll-4.min.js"></script>
+
+			<!-- msdocs global object -->
+			<script id="msdocs-script">
+		var msDocs = {
+  "environment": {
+    "accessLevel": "online",
+    "azurePortalHostname": "portal.azure.com",
+    "reviewFeatures": false,
+    "supportLevel": "production",
+    "systemContent": true,
+    "siteName": "learn",
+    "legacyHosting": false
+  },
+  "data": {
+    "contentLocale": "en-us",
+    "contentDir": "ltr",
+    "userLocale": "en-us",
+    "userDir": "ltr",
+    "pageTemplate": "Conceptual",
+    "layoutStateStorageKey": "docs-layout-persistence",
+    "brand": "azure",
+    "context": {},
+    "standardFeedback": true,
+    "feedbackHelpLinkType": "get-help-at-qna",
+    "feedbackHelpLinkUrl": "https://learn.microsoft.com/answers/tags/87/azure-functions/",
+    "feedbackSystem": "Standard",
+    "feedbackGitHubRepo": "MicrosoftDocs/azure-docs",
+    "feedbackProductUrl": "https://feedback.azure.com/d365community/forum/9df02822-f224-ec11-b6e6-000d3a4f0da0",
+    "extendBreadcrumb": false,
+    "isEditDisplayable": true,
+    "isPrivateUnauthorized": false,
+    "hideViewSource": false,
+    "isPermissioned": false,
+    "hasRecommendations": true
+  },
+  "functions": {}
+};;
+	</script>
+
+			<!-- base scripts, msdocs global should be before this -->
+			<script src="https://learn.microsoft.com/static/assets/0.4.03638.8436-61c025a6/scripts/en-us/index-docs.js" async=""></script>
+			
+
+			<!-- json-ld -->
+			
+		<script>bazadebezolkohpepadr="226786636"</script><script type="text/javascript" src="https://learn.microsoft.com/akam/13/d847c2e" defer=""></script><script id="clarity-script" type="text/javascript">
+	(function (c, l, a, r, i, t, y) {
+		c[a] =
+			c[a] ||
+			function () {
+				(c[a].q = c[a].q || []).push(arguments);
+			};
+		t = l.createElement(r);
+		t.async = 1;
+		t.src = 'https://www.clarity.ms/tag/' + i;
+		y = l.getElementsByTagName(r)[0];
+		y.parentNode.insertBefore(t, y);
+	})(window, document, 'clarity', 'script', "zn0zy2uqyg");
+</script><link rel="preload" as="image" href="https://learn.microsoft.com/en-us/media/ask-learn/meet-ask-learn-base.png"><link rel="preload" as="image" href="https://learn.microsoft.com/en-us/media/ask-learn/check-for-accuracy-base.png"><script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"name":"Learn","position":1,"@type":"ListItem","item":"https://learn.microsoft.com/en-us/"},{"name":"Azure","position":2,"@type":"ListItem","item":"https://learn.microsoft.com/en-us/azure/"},{"name":"Functions","position":3,"@type":"ListItem","item":"https://learn.microsoft.com/en-us/azure/azure-functions/"}]}</script></head>
+	
+			<body id="body" data-bi-name="body" class="layout-body " lang="en-us" dir="ltr">
+				<header class="layout-body-header background-color-body-medium">
+		<div class="header-holder has-default-focus">
+			
+		<a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#main" style="z-index: 1070" class="outline-color-text visually-hidden-until-focused position-fixed inner-focus focus-visible top-0 left-0 right-0 padding-xs text-align-center background-color-body">
+			Skip to main content
+		</a>
+	
+		<a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" data-skip-to-ask-learn="" style="z-index: 1070" class="outline-color-text visually-hidden-until-focused position-fixed inner-focus focus-visible top-0 left-0 right-0 padding-xs text-align-center background-color-body">
+			Skip to Ask Learn chat experience
+		</a>
+	
+
+			<div id="cookie-consent-holder" data-test-id="cookie-consent-container"></div>
+			<!-- Unsupported browser warning -->
+			<div id="unsupported-browser" style="background-color: white; color: black; padding: 16px; border-bottom: 1px solid grey;">
+				<div style="max-width: 800px; margin: 0 auto;">
+					<p style="font-size: 24px">This browser is no longer supported.</p>
+					<p style="font-size: 16px; margin-top: 16px;">
+						Upgrade to Microsoft Edge to take advantage of the latest features, security updates, and technical support.
+					</p>
+					<div style="margin-top: 12px;">
+						<a href="https://go.microsoft.com/fwlink/p/?LinkID=2092881" style="background-color: #0078d4; border: 1px solid #0078d4; color: white; padding: 6px 12px; border-radius: 2px; display: inline-block;">
+							Download Microsoft Edge
+						</a>
+						<a href="https://learn.microsoft.com/en-us/lifecycle/faq/internet-explorer-microsoft-edge" style="background-color: white; padding: 6px 12px; border: 1px solid #505050; color: #171717; border-radius: 2px; display: inline-block;">
+							More info about Internet Explorer and Microsoft Edge
+						</a>
+					</div>
+				</div>
+			</div>
+			<!-- site header -->
+			<div id="ms--site-header" data-test-id="site-header-wrapper" itemscope="itemscope" itemtype="http://schema.org/Organization">
+				<div id="ms--mobile-nav" class="site-header display-none-tablet padding-inline-none gap-none" data-bi-name="mobile-header" data-test-id="mobile-header"><!----><div id="ms--site-header-hamburger" data-test-id="site-header-hamburger"><button type="button" class="button button-clear inner-focus" data-test-id="mobile-nav-open-button" data-bi-name="mobile-nav-open-button" title="Global navigation" aria-label="Global navigation"><span class="icon" aria-hidden="true"><span class="docon docon-menu"></span></span></button></div><a class="site-header-brand" itemprop="url" href="https://learn.microsoft.com/en-us/" data-bi-name="site-header-brand-learn-mobile" data-test-id="site-header-brand-mobile"><span><!---->Learn<!----></span></a><!----><a href="https://www.microsoft.com/" aria-label="Microsoft" itemprop="url" data-bi-name="site-header-microsoft-logo-mobile" data-test-id="site-header-microsoft-logo-mobile" class="site-header-logo site-header-logo-centered"><!----><svg aria-hidden="true" viewBox="0 0 25 25" fill="none" xmlns="http://www.w3.org/2000/svg" itemprop="logo" itemscope="itemscope"><path d="M11.5216 0.5H0V11.9067H11.5216V0.5Z" fill="#f25022"></path><path d="M24.2418 0.5H12.7202V11.9067H24.2418V0.5Z" fill="#7fba00"></path><path d="M11.5216 13.0933H0V24.5H11.5216V13.0933Z" fill="#00a4ef"></path><path d="M24.2418 13.0933H12.7202V24.5H24.2418V13.0933Z" fill="#ffb900"></path></svg><!----></a><!----><search-expander data-test-id="site-header-search-mobile" class="display-flex flex-grow-1 justify-content-flex-end"><div id="ms--site-header-search-mobile" class="display-flex align-items-center gap-xxs width-full padding-left-xxs"><!----><form class="flex-grow-1" method="GET" role="search" id="ms--site-header-search-form-mobile" data-bi-name="site-header-search-form-mobile" name="site-header-search-form-mobile" aria-label="Search" action="https://learn.microsoft.com/en-us/search/"><!----><div class="autocomplete display-block" data-bi-name="autocomplete"><!----><div class="field-body control "><input role="combobox" maxlength="100" aria-autocomplete="list" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" id="site-header-search-autocomplete-input-mobile" data-test-id="site-header-search-autocomplete-input-mobile" class="autocomplete-input input   width-full" type="search" name="terms" aria-expanded="false" aria-owns="ax-3-listbox" aria-controls="ax-3-listbox" aria-activedescendant="" aria-label="Search" aria-describedby="ms--site-header-search-autocomplete-input-mobile-description" placeholder="Search" data-bi-name="site-header-search-autocomplete-input-mobile" pattern=".*"> <span id="ms--site-header-search-autocomplete-input-mobile-description"><!---->Suggestions will filter as you type<!----></span></div><ul role="listbox" id="ax-3-listbox" data-test-id="site-header-search-autocomplete-input-mobile-listbox" class="autocomplete-suggestions is-vertically-scrollable padding-xxs " aria-label="Suggestions"><!----> <!----></ul><!----></div><button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button><input name="category" value=""> <!----></form><button data-search-expander-trigger-close="" type="button" class="button button-clear inner-focus" aria-controls="ms--site-header-search-mobile" aria-label="Close search" data-bi-name="site-header-search-close-mobile" data-test-id="site-header-search-close-mobile"><span class="icon" aria-hidden="true"><span class="docon docon-navigate-close"></span></span></button></div><button data-search-expander-trigger-open="" type="button" class="button button-clear inner-focus" aria-controls="ms--site-header-search-mobile" aria-label="Open search" data-bi-name="site-header-search-open-mobile" data-test-id="site-header-search-open-mobile"><span class="icon" aria-hidden="true"><span class="docon docon-search"></span></span></button></search-expander><!----><!----><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" data-bi-name="site-header-sign-in-mobile" data-test-id="site-header-sign-in-mobile" class="link-button font-size-sm flex-shrink-0 docs-sign-in auth-status-determined not-authenticated margin-right-xs margin-left-xxs"><!---->Sign in<!----></a> <details data-bi-name="site-header-user-mobile" class="popover popover-right auth-status-determined authenticated margin-right-xs margin-left-xxs"><summary data-bi-name="site-header-user-avatar" aria-label="Your Account" data-test-id="site-header-user-mobile"><div class="persona persona-sm"><figure class="persona-avatar"><img alt="" data-profile-property="avatarThumbnailUrl"></figure></div></summary><div class="popover-content width-auto" data-bi-name="site-header-user-menu"><div class="persona persona-sm"><figure class="persona-avatar"><img alt="" data-profile-property="avatarUrl" aria-labelledby="ms--user-display-name-mobile"></figure><div class="persona-details" data-test-id="persona-detail-mobile"><p class="persona-name" data-profile-property="displayName" id="ms--user-display-name-mobile"></p><p data-profile-property="upn"></p></div></div><ul class="padding-block-xs"><li class="padding-bottom-xs"><a data-profile-property="profileUrl" class="font-size-sm" data-bi-name="site-header-user-profile" href="https://learn.microsoft.com/en-us/users/me/activity/"><!---->Profile<!----></a></li><li class="padding-bottom-xs"><a class="font-size-sm" data-bi-name="site-header-user-analytics" href="https://learn.microsoft.com/en-us/users/me/analytics/"><!---->Analytics<!----></a></li><li><a data-profile-property="settingsUrl" class="font-size-sm" data-bi-name="site-header-user-settings" href="https://learn.microsoft.com/en-us/users/me/settings/"><!---->Settings<!----></a></li></ul><div class="border-top padding-top-xs"><a class="docs-sign-out font-size-sm" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" data-bi-name="site-header-sign-out-mobile" data-test-id="site-header-user-sign-out-mobile"><!---->Sign out<!----></a></div></div></details><!----> <!----></div>
+				<div id="ms--primary-nav" class="site-header display-none display-flex-tablet" data-bi-name="L1-header" data-test-id="primary-header"><!----><!----><a href="https://www.microsoft.com/" aria-label="Microsoft" itemprop="url" data-bi-name="site-header-microsoft-logo" data-test-id="site-header-microsoft-logo" class="site-header-logo "><!----><svg aria-hidden="true" viewBox="0 0 25 25" fill="none" xmlns="http://www.w3.org/2000/svg" itemprop="logo" itemscope="itemscope"><path d="M11.5216 0.5H0V11.9067H11.5216V0.5Z" fill="#f25022"></path><path d="M24.2418 0.5H12.7202V11.9067H24.2418V0.5Z" fill="#7fba00"></path><path d="M11.5216 13.0933H0V24.5H11.5216V13.0933Z" fill="#00a4ef"></path><path d="M24.2418 13.0933H12.7202V24.5H24.2418V13.0933Z" fill="#ffb900"></path></svg><!----></a><div class="site-header-divider"></div><a class="site-header-brand" itemprop="url" href="https://learn.microsoft.com/en-us/" data-bi-name="site-header-brand-learn" data-test-id="site-header-brand"><span><!---->Learn<!----></span></a><div id="ms--search-expander-wrapper" class="display-flex justify-content-space-between flex-grow-1 align-items-center overflow-x-hidden height-full"><!----><overflow-menu class="align-self-stretch" style="display: block; overflow: hidden; width: 100%;"><nav class="site-header-nav" data-bi-name="primary-nav" data-overflow-menu-container="" aria-label="Global" style="visibility: visible; overflow: hidden;"><button type="button" data-overflow-menu-prev-button="" data-bi-name="site-header-btn-prev" class="button button-clear button-sm inner-focus" aria-label="Previous"><span class="icon" aria-hidden="true"><span class="docon docon-chevron-left-light"></span></span></button><ul class="display-flex gap-xxs-desktop"><!----><!----><li aria-setsize="4" aria-posinset="1"><panel-controller data-bi-name="site-header-btn-1-documentation"><button type="button" aria-expanded="false" class="site-header-button" data-overflow-menu-item="" aria-controls="ms--panel-1" data-test-id="site-header-panel-controller-1" style="white-space: nowrap;"><span><!---->Documentation<!----></span><span class="icon expanded-indicator" aria-hidden="true"><span class="docon docon-chevron-down-light"></span></span></button><div class="site-header-panel" id="ms--panel-1" data-bi-name="panel-1-documentation" data-test-id="site-header-panel-1"><!----><div class="site-header-panel-content"><ul class="site-header-panel-links"><!----><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/docs/" data-bi-name="panel-link-1-all-product-documentation"><!---->All product documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/azure/?product=popular" data-bi-name="panel-link-2-azure-documentation"><!---->Azure documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/dynamics365/" data-bi-name="panel-link-3-dynamics-365-documentation"><!---->Dynamics 365 documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/copilot/" data-bi-name="panel-link-4-microsoft-copilot-documentation"><!---->Microsoft Copilot documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/microsoft-365/" data-bi-name="panel-link-5-microsoft-365-documentation"><!---->Microsoft 365 documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/windows/" data-bi-name="panel-link-6-windows-documentation"><!---->Windows documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/power-platform/" data-bi-name="panel-link-7-power-platform-documentation"><!---->Power Platform documentation<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/samples/" data-bi-name="panel-link-8-code-samples"><!---->Code samples<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/troubleshoot/" data-bi-name="panel-link-9-troubleshooting-documentation"><!---->Troubleshooting documentation<!----></a></li><!----><!----></ul><!----></div><section class="site-header-panel-featured-content"><!----><!----><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="featured-card-1-msignite"><div class="card-content"><p class="card-supertitle line-clamp-2 line-height-normal"><!---->Register now<!----></p><a class="card-title color-text background-color-transparent stretched-link" href="https://ignite.microsoft.com/home?wt.mc_ID=msignite26_gmee_corp_np_oo_MSLearnRegLaunch"><!---->Microsoft Ignite | November 17-20, 2026<!----></a><p class="card-content-description line-clamp-2"><!---->Interactive learning, certifications, and direct access to experts all in one place.<!----></p></div></article><!----><!----></section> <!----></div></panel-controller></li><!----><li aria-setsize="4" aria-posinset="2"><panel-controller data-bi-name="site-header-btn-2-training"><button type="button" aria-expanded="false" class="site-header-button" data-overflow-menu-item="" aria-controls="ms--panel-2" data-test-id="site-header-panel-controller-2" style="white-space: nowrap;"><span><!---->Training &amp; Labs<!----></span><span class="icon expanded-indicator" aria-hidden="true"><span class="docon docon-chevron-down-light"></span></span></button><div class="site-header-panel" id="ms--panel-2" data-bi-name="panel-2-training" data-test-id="site-header-panel-2"><!----><div class="site-header-panel-content"><ul class="site-header-panel-links"><!----><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/" data-bi-name="panel-link-1-training"><!---->All training<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/browse/?products=azure" data-bi-name="panel-link-2-azure-training"><!---->Azure training<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/browse/?products=dynamics-365" data-bi-name="panel-link-3-dynamics-365-training"><!---->Dynamics 365 training<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/browse/?products=ms-copilot" data-bi-name="panel-link-4-microsoft-copilot-training"><!---->Microsoft Copilot training<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/browse/?products=m365" data-bi-name="panel-link-5-microsoft-365-training"><!---->Microsoft 365 training<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/browse/?products=power-platform" data-bi-name="panel-link-6-microsoft-power-platform-training"><!---->Microsoft Power Platform training<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/labs/" data-bi-name="panel-link-7-labs"><!---->Labs<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/credentials/" data-bi-name="panel-link-8-credentials"><!---->Credentials<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/training/career-paths/" data-bi-name="panel-link-9-career-paths"><!---->Career paths<!----></a></li><!----><!----></ul><!----></div><section class="site-header-panel-featured-content"><!----><!----><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="featured-card-1-msignite"><div class="card-content"><p class="card-supertitle line-clamp-2 line-height-normal"><!---->Register now<!----></p><a class="card-title color-text background-color-transparent stretched-link" href="https://ignite.microsoft.com/home?wt.mc_ID=msignite26_gmee_corp_np_oo_MSLearnRegLaunch"><!---->Microsoft Ignite | November 17-20, 2026<!----></a><p class="card-content-description line-clamp-2"><!---->Interactive learning, certifications, and direct access to experts all in one place.<!----></p></div></article><!----><!----></section> <!----></div></panel-controller></li><!----><li aria-setsize="4" aria-posinset="3"><panel-controller data-bi-name="site-header-btn-3-qna"><button type="button" aria-expanded="false" class="site-header-button" data-overflow-menu-item="" aria-controls="ms--panel-3" data-test-id="site-header-panel-controller-3" style="white-space: nowrap;"><span><!---->Q&amp;A<!----></span><span class="icon expanded-indicator" aria-hidden="true"><span class="docon docon-chevron-down-light"></span></span></button><div class="site-header-panel" id="ms--panel-3" data-bi-name="panel-3-qna" data-test-id="site-header-panel-3"><!----><div class="site-header-panel-content"><ul class="site-header-panel-links"><!----><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/questions/ask/" data-bi-name="panel-link-1-ask-a-question"><!---->Ask a question<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/tags/133/azure/" data-bi-name="panel-link-2-azure-questions"><!---->Azure questions<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/tags/60/windows/" data-bi-name="panel-link-3-windows-questions"><!---->Windows questions<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/tags/9/m365/" data-bi-name="panel-link-4-m365-questions"><!---->Microsoft 365 questions<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/tags/131/office-outlook/" data-bi-name="panel-link-5-microsoft-outlook-questions"><!---->Microsoft Outlook questions<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/tags/108/office-teams/" data-bi-name="panel-link-6-microsoft-teams-questions"><!---->Microsoft Teams questions<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/tags/" data-bi-name="panel-link-7-popular-tags"><!---->Popular tags<!----></a></li><!----><li><a class="button button-clear button-sm button-block text-align-left font-weight-normal justify-content-flex-start inner-focus border-none background-color-body-accent-onhover" href="https://learn.microsoft.com/en-us/answers/questions/" data-bi-name="panel-link-8-all-questions"><!---->All questions<!----></a></li><!----><!----></ul><!----></div><section class="site-header-panel-featured-content"><!----><!----><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="featured-card-1-msignite"><div class="card-content"><p class="card-supertitle line-clamp-2 line-height-normal"><!---->Register now<!----></p><a class="card-title color-text background-color-transparent stretched-link" href="https://ignite.microsoft.com/home?wt.mc_ID=msignite26_gmee_corp_np_oo_MSLearnRegLaunch"><!---->Microsoft Ignite | November 17-20, 2026<!----></a><p class="card-content-description line-clamp-2"><!---->Interactive learning, certifications, and direct access to experts all in one place.<!----></p></div></article><!----><!----></section> <!----></div></panel-controller></li><!----><li aria-setsize="4" aria-posinset="4"><panel-controller data-bi-name="site-header-btn-4-topics"><button type="button" aria-expanded="false" class="site-header-button" data-overflow-menu-item="" aria-controls="ms--panel-4" data-test-id="site-header-panel-controller-4" style="white-space: nowrap;"><span><!---->Topics<!----></span><span class="icon expanded-indicator" aria-hidden="true"><span class="docon docon-chevron-down-light"></span></span></button><div class="site-header-panel" id="ms--panel-4" data-bi-name="panel-4-topics" data-test-id="site-header-panel-4"><!----><div class="site-header-panel-content"><ul class="site-header-panel-cards"><!----><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-1-agents"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/agents/"><!---->Agents<!----></a><p class="card-content-description line-clamp-2"><!---->Key concepts and resources for agentic computing<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-2-ai"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/ai/"><!---->Artificial intelligence<!----></a><p class="card-content-description line-clamp-2"><!---->Curated resources for AI fluency with apps and services<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-3-devops"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/devops/"><!---->DevOps<!----></a><p class="card-content-description line-clamp-2"><!---->DevOps practices, Git version control and Agile methods<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-4-microsoft-learn-for-organizations"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/training/organizations/"><!---->Learn for Organizations<!----></a><p class="card-content-description line-clamp-2"><!---->Curated offerings from Microsoft to boost your team’s technical skills<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-5-security"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/security/"><!---->Security<!----></a><p class="card-content-description line-clamp-2"><!---->Guidance to help you tackle security challenges<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-6-startups"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/startups/"><!---->Startups hub<!----></a><p class="card-content-description line-clamp-2"><!---->Technical guidance to move toward enterprise readiness<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-7-assessments"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/assessments/"><!---->Assessments<!----></a><p class="card-content-description line-clamp-2"><!---->Interactive guidance with custom recommendations<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-8-student-hub"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/training/student-hub/"><!---->Student hub<!----></a><p class="card-content-description line-clamp-2"><!---->Self-paced and interactive training for students<!----></p></div></article></li><!----><li><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="panel-card-9-educator-center"><div class="card-content"><a class="card-title color-text background-color-transparent stretched-link" href="https://learn.microsoft.com/en-us/training/educator-center/"><!---->Educator center<!----></a><p class="card-content-description line-clamp-2"><!---->Resources for educators to bring technical innovation in their classroom<!----></p></div></article></li><!----><!----></ul><!----></div><section class="site-header-panel-featured-content"><!----><!----><article class="card position-relative background-color-body-accent-onhover background-color-body-dark box-shadow-none" data-bi-name="featured-card-1-msignite"><div class="card-content"><p class="card-supertitle line-clamp-2 line-height-normal"><!---->Register now<!----></p><a class="card-title color-text background-color-transparent stretched-link" href="https://ignite.microsoft.com/home?wt.mc_ID=msignite26_gmee_corp_np_oo_MSLearnRegLaunch"><!---->Microsoft Ignite | November 17-20, 2026<!----></a><p class="card-content-description line-clamp-2"><!---->Interactive learning, certifications, and direct access to experts all in one place.<!----></p></div></article><!----><!----></section> <!----></div></panel-controller></li><!----><!----></ul><button type="button" data-overflow-menu-next-button="" data-bi-name="site-header-btn-next" class="button button-clear button-sm inner-focus margin-left-auto" aria-label="Next"><span class="icon" aria-hidden="true"><span class="docon docon-chevron-right-light"></span></span></button></nav></overflow-menu><!----><search-expander data-test-id="site-header-search" class="flex-grow-1 margin-left-xxs"><div id="ms--site-header-search" class="display-flex align-items-center gap-xxs "><!----><form class="flex-grow-1" method="GET" role="search" id="ms--site-header-search-form" data-bi-name="site-header-search-form" name="site-header-search-form" aria-label="Search" action="https://learn.microsoft.com/en-us/search/"><!----><div class="autocomplete display-block" data-bi-name="autocomplete"><!----><div class="field-body control "><input role="combobox" maxlength="100" aria-autocomplete="list" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" id="site-header-search-autocomplete-input" data-test-id="site-header-search-autocomplete-input" class="autocomplete-input input input-sm  width-full" type="search" name="terms" aria-expanded="false" aria-owns="ax-2-listbox" aria-controls="ax-2-listbox" aria-activedescendant="" aria-label="Search" aria-describedby="ms--site-header-search-autocomplete-input-description" placeholder="Search" data-bi-name="site-header-search-autocomplete-input" pattern=".*"> <span id="ms--site-header-search-autocomplete-input-description"><!---->Suggestions will filter as you type<!----></span></div><ul role="listbox" id="ax-2-listbox" data-test-id="site-header-search-autocomplete-input-listbox" class="autocomplete-suggestions is-vertically-scrollable padding-xxs " aria-label="Suggestions"><!----> <!----></ul><!----></div><button type="submit" class="visually-hidden" tabindex="-1" aria-hidden="true"></button><input name="category" value=""> <!----></form><button data-search-expander-trigger-close="" type="button" class="button button-clear inner-focus" aria-controls="ms--site-header-search" aria-label="Close search" data-bi-name="site-header-search-close" data-test-id="site-header-search-close"><span class="icon" aria-hidden="true"><span class="docon docon-navigate-close"></span></span></button></div><button data-search-expander-trigger-open="" type="button" class="button button-clear inner-focus" aria-controls="ms--site-header-search" aria-label="Open search" data-bi-name="site-header-search-open" data-test-id="site-header-search-open"><span class="icon" aria-hidden="true"><span class="docon docon-search"></span></span></button></search-expander><!----></div><!----><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" data-bi-name="site-header-sign-in" data-test-id="site-header-sign-in" class="link-button font-size-sm flex-shrink-0 docs-sign-in auth-status-determined not-authenticated "><!---->Sign in<!----></a> <details data-bi-name="site-header-user" class="popover popover-right auth-status-determined authenticated "><summary data-bi-name="site-header-user-avatar" aria-label="Your Account" data-test-id="site-header-user"><div class="persona "><figure class="persona-avatar"><img alt="" data-profile-property="avatarThumbnailUrl"></figure></div></summary><div class="popover-content width-auto" data-bi-name="site-header-user-menu"><div class="persona "><figure class="persona-avatar"><img alt="" data-profile-property="avatarUrl" aria-labelledby="ms--user-display-name"></figure><div class="persona-details" data-test-id="persona-detail"><p class="persona-name" data-profile-property="displayName" id="ms--user-display-name"></p><p data-profile-property="upn"></p></div></div><ul class="padding-block-xs"><li class="padding-bottom-xs"><a data-profile-property="profileUrl" class="font-size-sm" data-bi-name="site-header-user-profile" href="https://learn.microsoft.com/en-us/users/me/activity/"><!---->Profile<!----></a></li><li class="padding-bottom-xs"><a class="font-size-sm" data-bi-name="site-header-user-analytics" href="https://learn.microsoft.com/en-us/users/me/analytics/"><!---->Analytics<!----></a></li><li><a data-profile-property="settingsUrl" class="font-size-sm" data-bi-name="site-header-user-settings" href="https://learn.microsoft.com/en-us/users/me/settings/"><!---->Settings<!----></a></li></ul><div class="border-top padding-top-xs"><a class="docs-sign-out font-size-sm" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" data-bi-name="site-header-sign-out" data-test-id="site-header-user-sign-out"><!---->Sign out<!----></a></div></div></details><!----> <!----></div>
+				<div id="ms--secondary-nav" class="display-none display-flex-tablet" data-bi-name="L2-header" data-test-id="secondary-header"><!----><div class="site-header width-full"><!----> <a class="site-header-brand font-size-h6 padding-inline-none margin-right-xxs" itemprop="url" href="https://learn.microsoft.com/en-us/azure/" data-bi-name="secondary-nav-link-category-azure"><span><!---->Azure <!----></span></a>  <nav class="site-header-nav width-auto" data-bi-name="secondary-nav" aria-label="Site"><ul class="display-flex"><!----><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  site-header-button-icon-chevron" aria-controls="bx-171" data-bi-name="secondary-nav-btn-1-products" value="undefined"><span><!---->Products<!----></span><span aria-hidden="true" class="icon expanded-indicator "><span class="docon docon-chevron-down-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-171" aria-label="Products" data-bi-name="secondary-nav-menu-1-products"><!----><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-172" data-bi-name="secondary-nav-btn-1-popular-products" value="undefined"><span><!---->Popular products<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-172" aria-label="Popular products" data-bi-name="secondary-nav-menu-1-popular-products"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/ai-foundry/" data-bi-name="secondary-nav-link-1-microsoft-foundry"><span><!---->Microsoft Foundry<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/app-service/" data-bi-name="secondary-nav-link-2-azure-app-service"><span><!---->Azure App Service<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/databricks/" data-bi-name="secondary-nav-link-3-azure-databricks"><span><!---->Azure Databricks<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/devops/" data-bi-name="secondary-nav-link-4-azure-devops"><span><!---->Azure DevOps<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/azure-functions/" data-bi-name="secondary-nav-link-5-azure-functions"><span><!---->Azure Functions<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/azure-monitor/" data-bi-name="secondary-nav-link-6-azure-monitor"><span><!---->Azure Monitor<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/virtual-machines/" data-bi-name="secondary-nav-link-7-azure-virtual-machines"><span><!---->Azure Virtual Machines<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-173" data-bi-name="secondary-nav-btn-2-popular-categories" value="undefined"><span><!---->Popular categories<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-173" aria-label="Popular categories" data-bi-name="secondary-nav-menu-2-popular-categories"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=compute" data-bi-name="secondary-nav-link-1-compute"><span><!---->Compute<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=networking" data-bi-name="secondary-nav-link-2-networking"><span><!---->Networking<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=storage" data-bi-name="secondary-nav-link-3-storage"><span><!---->Storage<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=ai-machine-learning" data-bi-name="secondary-nav-link-4-ai-and-machine-learning"><span><!---->AI &amp; machine learning<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=analytics" data-bi-name="secondary-nav-link-5-analytics"><span><!---->Analytics<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=databases" data-bi-name="secondary-nav-link-6-databases"><span><!---->Databases<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=security" data-bi-name="secondary-nav-link-7-security"><span><!---->Security<!----></span></a></li><!----><!----></ul></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/" data-bi-name="secondary-nav-link-3-view-all-products"><span><!---->View all products<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  site-header-button-icon-chevron" aria-controls="bx-174" data-bi-name="secondary-nav-btn-2-architecture" value="undefined"><span><!---->Architecture<!----></span><span aria-hidden="true" class="icon expanded-indicator "><span class="docon docon-chevron-down-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-174" aria-label="Architecture" data-bi-name="secondary-nav-menu-2-architecture"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/" data-bi-name="secondary-nav-link-1-cloud-adoption-framework"><span><!---->Cloud Adoption Framework<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/well-architected/" data-bi-name="secondary-nav-link-2-well-architected-framework"><span><!---->Well-Architected Framework<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/architecture/" data-bi-name="secondary-nav-link-3-azure-architecture-center"><span><!---->Azure Architecture Center<!----></span></a></li><!----><!----></ul></li><!----><li><a data-test-id="header-link-migration" class="has-external-link-indicator site-header-button " href="https://learn.microsoft.com/en-us/azure/migration/" data-bi-name="secondary-nav-link-3-migration"><span><!---->Migration<!----></span></a></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  site-header-button-icon-chevron" aria-controls="bx-175" data-bi-name="secondary-nav-btn-4-develop" value="undefined"><span><!---->Develop<!----></span><span aria-hidden="true" class="icon expanded-indicator "><span class="docon docon-chevron-down-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-175" aria-label="Develop" data-bi-name="secondary-nav-menu-4-develop"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/python/" data-bi-name="secondary-nav-link-1-python"><span><!---->Python<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/dotnet/azure/" data-bi-name="secondary-nav-link-2-dotnet"><span><!---->.NET<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/javascript/" data-bi-name="secondary-nav-link-3-javascript"><span><!---->JavaScript<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/java/" data-bi-name="secondary-nav-link-4-java"><span><!---->Java<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/powershell/azure/" data-bi-name="secondary-nav-link-5-powershell"><span><!---->PowerShell<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/cli/azure/" data-bi-name="secondary-nav-link-6-azure-cli"><span><!---->Azure CLI<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/" data-bi-name="secondary-nav-link-7-view-all-developer-resources"><span><!---->View all developer resources<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  site-header-button-icon-chevron" aria-controls="bx-176" data-bi-name="secondary-nav-btn-5-learn-azure" value="undefined"><span><!---->Learn Azure<!----></span><span aria-hidden="true" class="icon expanded-indicator "><span class="docon docon-chevron-down-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-176" aria-label="Learn Azure" data-bi-name="secondary-nav-menu-5-learn-azure"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/assessments/1c032171-8ca0-4032-8962-a38a5cc424a8/" data-bi-name="secondary-nav-link-1-start-your-ai-learning-assessment"><span><!---->Start your AI learning assessment<!----></span></a></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-177" data-bi-name="secondary-nav-btn-2-top-learning-paths" value="undefined"><span><!---->Top learning paths<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-177" aria-label="Top learning paths" data-bi-name="secondary-nav-menu-2-top-learning-paths"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/microsoft-azure-fundamentals-describe-cloud-concepts/" data-bi-name="secondary-nav-link-1-cloud-concepts"><span><!---->Cloud concepts<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/get-started-with-artificial-intelligence-on-azure/" data-bi-name="secondary-nav-link-2-ai-fundamentals"><span><!---->AI fundamentals<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/introduction-generative-ai/" data-bi-name="secondary-nav-link-3-intro-to-generative-ai"><span><!---->Intro to generative AI<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/azure-fundamentals-describe-azure-architecture-services/" data-bi-name="secondary-nav-link-4-azure-architecture-fundamentals"><span><!---->Azure Architecture fundamentals<!----></span></a></li><!----><!----></ul></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/credentials/browse/?products=azure" data-bi-name="secondary-nav-link-3-earn-credentials"><span><!---->Earn credentials<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/browse/?products=azure&amp;resource_type=course" data-bi-name="secondary-nav-link-4-instructor-led-courses"><span><!---->Instructor-led courses<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/azure/" data-bi-name="secondary-nav-link-5-view-all-training"><span><!---->View all training<!----></span></a></li><!----><!----></ul></li><!----><li><a data-test-id="header-link-troubleshooting" class="has-external-link-indicator site-header-button " href="https://learn.microsoft.com/en-us/troubleshoot/azure/" data-bi-name="secondary-nav-link-6-troubleshooting"><span><!---->Troubleshooting<!----></span></a></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  site-header-button-icon-chevron" aria-controls="bx-178" data-bi-name="secondary-nav-btn-7-resources" value="undefined"><span><!---->Resources<!----></span><span aria-hidden="true" class="icon expanded-indicator "><span class="docon docon-chevron-down-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-178" aria-label="Resources" data-bi-name="secondary-nav-menu-7-resources"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/get-started" data-bi-name="secondary-nav-link-1-product-overview"><span><!---->Product overview<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/updates" data-bi-name="secondary-nav-link-2-azure-updates"><span><!---->Azure updates<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/pricing/" data-bi-name="secondary-nav-link-3-pricing-information"><span><!---->Pricing information<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/cost-management-billing/" data-bi-name="secondary-nav-link-4-cost-management-billing"><span><!---->Cost management &amp; billing<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/blog/" data-bi-name="secondary-nav-link-5-latest-blog-posts"><span><!---->Latest blog posts<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/support/options/" data-bi-name="secondary-nav-link-6-support-options"><span><!---->Support options<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  site-header-button-icon-chevron" aria-controls="bx-179" data-bi-name="secondary-nav-btn-more" value="undefined"><span><!---->More<!----></span><span aria-hidden="true" class="icon expanded-indicator "><span class="docon docon-chevron-down-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-179" aria-label="More" data-bi-name="secondary-nav-menu-more"><!----><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-180" data-bi-name="secondary-nav-btn-1-products" value="undefined"><span><!---->Products<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-180" aria-label="Products" data-bi-name="secondary-nav-menu-1-products"><!----><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-181" data-bi-name="secondary-nav-btn-1-popular-products" value="undefined"><span><!---->Popular products<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-181" aria-label="Popular products" data-bi-name="secondary-nav-menu-1-popular-products"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/ai-foundry/" data-bi-name="secondary-nav-link-1-microsoft-foundry"><span><!---->Microsoft Foundry<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/app-service/" data-bi-name="secondary-nav-link-2-azure-app-service"><span><!---->Azure App Service<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/databricks/" data-bi-name="secondary-nav-link-3-azure-databricks"><span><!---->Azure Databricks<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/devops/" data-bi-name="secondary-nav-link-4-azure-devops"><span><!---->Azure DevOps<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/azure-functions/" data-bi-name="secondary-nav-link-5-azure-functions"><span><!---->Azure Functions<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/azure-monitor/" data-bi-name="secondary-nav-link-6-azure-monitor"><span><!---->Azure Monitor<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/virtual-machines/" data-bi-name="secondary-nav-link-7-azure-virtual-machines"><span><!---->Azure Virtual Machines<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-182" data-bi-name="secondary-nav-btn-2-popular-categories" value="undefined"><span><!---->Popular categories<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-182" aria-label="Popular categories" data-bi-name="secondary-nav-menu-2-popular-categories"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=compute" data-bi-name="secondary-nav-link-1-compute"><span><!---->Compute<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=networking" data-bi-name="secondary-nav-link-2-networking"><span><!---->Networking<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=storage" data-bi-name="secondary-nav-link-3-storage"><span><!---->Storage<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=ai-machine-learning" data-bi-name="secondary-nav-link-4-ai-and-machine-learning"><span><!---->AI &amp; machine learning<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=analytics" data-bi-name="secondary-nav-link-5-analytics"><span><!---->Analytics<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=databases" data-bi-name="secondary-nav-link-6-databases"><span><!---->Databases<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/?product=security" data-bi-name="secondary-nav-link-7-security"><span><!---->Security<!----></span></a></li><!----><!----></ul></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/" data-bi-name="secondary-nav-link-3-view-all-products"><span><!---->View all products<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-183" data-bi-name="secondary-nav-btn-2-architecture" value="undefined"><span><!---->Architecture<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-183" aria-label="Architecture" data-bi-name="secondary-nav-menu-2-architecture"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/" data-bi-name="secondary-nav-link-1-cloud-adoption-framework"><span><!---->Cloud Adoption Framework<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/well-architected/" data-bi-name="secondary-nav-link-2-well-architected-framework"><span><!---->Well-Architected Framework<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/architecture/" data-bi-name="secondary-nav-link-3-azure-architecture-center"><span><!---->Azure Architecture Center<!----></span></a></li><!----><!----></ul></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/migration/" data-bi-name="secondary-nav-link-3-migration"><span><!---->Migration<!----></span></a></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-184" data-bi-name="secondary-nav-btn-4-develop" value="undefined"><span><!---->Develop<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-184" aria-label="Develop" data-bi-name="secondary-nav-menu-4-develop"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/python/" data-bi-name="secondary-nav-link-1-python"><span><!---->Python<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/dotnet/azure/" data-bi-name="secondary-nav-link-2-dotnet"><span><!---->.NET<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/javascript/" data-bi-name="secondary-nav-link-3-javascript"><span><!---->JavaScript<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/java/" data-bi-name="secondary-nav-link-4-java"><span><!---->Java<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/powershell/azure/" data-bi-name="secondary-nav-link-5-powershell"><span><!---->PowerShell<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/cli/azure/" data-bi-name="secondary-nav-link-6-azure-cli"><span><!---->Azure CLI<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/developer/" data-bi-name="secondary-nav-link-7-view-all-developer-resources"><span><!---->View all developer resources<!----></span></a></li><!----><!----></ul></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-185" data-bi-name="secondary-nav-btn-5-learn-azure" value="undefined"><span><!---->Learn Azure<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-185" aria-label="Learn Azure" data-bi-name="secondary-nav-menu-5-learn-azure"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/assessments/1c032171-8ca0-4032-8962-a38a5cc424a8/" data-bi-name="secondary-nav-link-1-start-your-ai-learning-assessment"><span><!---->Start your AI learning assessment<!----></span></a></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-186" data-bi-name="secondary-nav-btn-2-top-learning-paths" value="undefined"><span><!---->Top learning paths<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-186" aria-label="Top learning paths" data-bi-name="secondary-nav-menu-2-top-learning-paths"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/microsoft-azure-fundamentals-describe-cloud-concepts/" data-bi-name="secondary-nav-link-1-cloud-concepts"><span><!---->Cloud concepts<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/get-started-with-artificial-intelligence-on-azure/" data-bi-name="secondary-nav-link-2-ai-fundamentals"><span><!---->AI fundamentals<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/introduction-generative-ai/" data-bi-name="secondary-nav-link-3-intro-to-generative-ai"><span><!---->Intro to generative AI<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/paths/azure-fundamentals-describe-azure-architecture-services/" data-bi-name="secondary-nav-link-4-azure-architecture-fundamentals"><span><!---->Azure Architecture fundamentals<!----></span></a></li><!----><!----></ul></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/credentials/browse/?products=azure" data-bi-name="secondary-nav-link-3-earn-credentials"><span><!---->Earn credentials<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/browse/?products=azure&amp;resource_type=course" data-bi-name="secondary-nav-link-4-instructor-led-courses"><span><!---->Instructor-led courses<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/training/azure/" data-bi-name="secondary-nav-link-5-view-all-training"><span><!---->View all training<!----></span></a></li><!----><!----></ul></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/troubleshoot/azure/" data-bi-name="secondary-nav-link-6-troubleshooting"><span><!---->Troubleshooting<!----></span></a></li><!----><li class="dropdown"><button type="button" aria-expanded="false" class="dropdown-trigger site-header-button  width-full justify-content-space-between padding-inline-xs padding-block-xxs" aria-controls="bx-187" data-bi-name="secondary-nav-btn-7-resources" value="undefined"><span><!---->Resources<!----></span><span aria-hidden="true" class="icon  margin-left-xs"><span class="docon docon-chevron-right-light"></span></span></button><ul class="dropdown-menu padding-bottom-xxs background-color-body-medium" id="bx-187" aria-label="Resources" data-bi-name="secondary-nav-menu-7-resources"><!----><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/get-started" data-bi-name="secondary-nav-link-1-product-overview"><span><!---->Product overview<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/updates" data-bi-name="secondary-nav-link-2-azure-updates"><span><!---->Azure updates<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/pricing/" data-bi-name="secondary-nav-link-3-pricing-information"><span><!---->Pricing information<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://learn.microsoft.com/en-us/azure/cost-management-billing/" data-bi-name="secondary-nav-link-4-cost-management-billing"><span><!---->Cost management &amp; billing<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/blog/" data-bi-name="secondary-nav-link-5-latest-blog-posts"><span><!---->Latest blog posts<!----></span></a></li><!----><li><a class="has-external-link-indicator site-header-button width-full justify-content-flex-start padding-inline-xs padding-block-xxs " href="https://azure.microsoft.com/support/options/" data-bi-name="secondary-nav-link-6-support-options"><span><!---->Support options<!----></span></a></li><!----><!----></ul></li><!----><!----></ul></li><!----><!----></ul></nav><span class="nav-bar-spacer"></span><div class="buttons"><!----><a data-test-id="navbar-primary-cta" class="button button-sm button-primary " href="https://portal.azure.com/" data-bi-name="secondary-nav-cta-secondary-portal"><!---->Portal<!----></a> <a data-test-id="navbar-primary-cta" class="button button-sm button-primary button-filled margin-right-none" href="https://azure.microsoft.com/pricing/purchase-options/azure-account?cid=msft_learn_nav_07ca91ee-4cc8-8bc2-5996-005aa6a29b47" data-bi-name="secondary-nav-cta-primary-get-started-with-azure"><!---->Get started with Azure<!----></a><!----></div>   <!----></div><!----></div>
+			</div>
+			
+		<!-- banner -->
+		<div data-banner="">
+			<div id="disclaimer-holder"></div>
+			
+		</div>
+		<!-- banner end -->
+	
+		</div>
+	</header>
+				 <section id="layout-body-menu" class="layout-body-menu border-right display-flex background-color-body-medium" data-bi-name="menu">
+					
+		<div id="left-container" class="left-container display-none padding-none display-block-tablet width-full display-none-until-layout-restored" data-toc-container="true" data-toc-collapsed="false">
+			<div id="ms--toc-content" class="padding-left-sm padding-right-none padding-bottom-sm height-full">
+				<nav id="affixed-left-container" class="margin-top-xxs-tablet position-sticky display-flex flex-direction-column width-full" aria-label="Primary" data-bi-name="left-toc" role="navigation" style="top: 8px; height: calc(-165.5px + 100vh); max-height: 99826.5px;">
+					<div id="ms--collapsible-toc-header" class="display-flex flex-direction-row-reverse justify-content-center align-items-center margin-bottom-xxs margin-right-xxs">
+						<button type="button" class="button button-clear button-sm inner-focus" data-collapsible-toc-toggle="" aria-expanded="true" aria-controls="ms--toc-content" aria-label="Collapse" title="Collapse" data-bi-name="toc-collapse">
+							<span class="icon icon-mirrored-rtl" aria-hidden="true">
+								<span class="docon docon-panel-left-contract display-none-layout-menu-collapsed"></span>
+								<span class="docon docon-panel-left-expand display-none display-inline-layout-menu-collapsed"></span>
+							</span>
+						</button>
+						<div id="ms--collapsible-toc-moniker-slot" class="flex-grow-1 display-none-layout-menu-collapsed"></div>
+					</div>
+				<form role="search" aria-label="Search" class="margin-bottom-xxs display-none-layout-menu-collapsed" style="padding-inline-end: 24px;"><label class="visually-hidden" for="ax-0">Search</label><div class="autocomplete display-block" data-bi-name="autocomplete"><!----><div class="field-body control has-icons-left"><input role="combobox" maxlength="100" aria-autocomplete="list" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" id="ax-0" data-test-id="ax-0" class="autocomplete-input input input-sm control has-icons-left width-full" type="text" aria-expanded="false" aria-owns="ax-1-listbox" aria-controls="ax-1-listbox" aria-activedescendant="" aria-describedby="ms--ax-0-description" placeholder="Find by title" pattern=".*"><span aria-hidden="true" class="icon is-small is-left"><span class="color-text-subtle docon docon-find-by-title"></span></span> <span aria-hidden="true" class="autocomplete-loader loader color-primary "></span><span id="ms--ax-0-description"><!---->Suggestions will filter as you type<!----></span></div><ul role="listbox" id="ax-1-listbox" data-test-id="ax-0-listbox" class="autocomplete-suggestions is-vertically-scrollable padding-xxs " aria-label="Suggestions"><!----> <!----></ul><!----></div></form><ul class="tree table-of-contents is-vertically-scrollable flex-grow-1 flex-shrink-1 padding-right-sm display-none-layout-menu-collapsed" role="tree" aria-label="Table of contents" data-bi-name="tree" data-is-collapsible="true"><li role="none"><a aria-setsize="16" aria-level="1" aria-posinset="1" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/">Functions Documentation</a></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="2" role="treeitem" tabindex="-1" id="title-2-1" aria-expanded="true"><span data-bi-name="tree-expander" class="tree-expander">Overview</span><ul class="tree-group" role="group"><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="1" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-overview">Functions overview</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="2" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scenarios">Scenarios</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="3" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-create-ai-enabled-apps">AI-enabled functions</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="4" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-hosted-skills">Hosted skills</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="5" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-get-started">Get started</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="6" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/durable-task/durable-functions/durable-functions-overview">Durable Functions</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="7" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-compare-logic-apps-ms-flow-webjobs">Serverless comparison</a></li><li role="none"><a aria-setsize="8" aria-level="2" aria-posinset="8" role="treeitem" tabindex="0" class="tree-item tree-leaf has-external-link-indicator is-selected" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale" aria-current="page">Hosting plan options</a></li></ul></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="3" role="treeitem" tabindex="-1" id="title-3-1" aria-expanded="true"><span data-bi-name="tree-expander" class="tree-expander">Get started</span><ul class="tree-group" role="group"><li class="tree-item" aria-setsize="3" aria-level="2" aria-posinset="1" role="treeitem" tabindex="-1" id="title-3-1_1-2" aria-expanded="true"><span data-bi-name="tree-expander" class="tree-expander">Scenarios</span><ul class="tree-group" role="group"><li role="none"><a aria-setsize="8" aria-level="3" aria-posinset="1" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/create-first-function-azure-developer-cli">Quickstart: Scalable web API</a></li><li role="none"><a aria-setsize="8" aria-level="3" aria-posinset="2" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/scenario-blob-storage-events">Quickstart: Process file uploads</a></li><li class="tree-item" aria-setsize="8" aria-level="3" aria-posinset="3" role="treeitem" tabindex="-1" id="title-3-1_1-2_3-3" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">AI tools and MCP</span></li><li class="tree-item" aria-setsize="8" aria-level="3" aria-posinset="4" role="treeitem" tabindex="-1" id="title-3-1_1-2_4-3" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Respond to database changes</span></li><li role="none"><a aria-setsize="8" aria-level="3" aria-posinset="5" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/scenario-scheduled-tasks">Quickstart: Run scheduled tasks</a></li><li role="none"><a aria-setsize="8" aria-level="3" aria-posinset="6" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/scenario-real-time-events-processing">Quickstart: Process real-time events</a></li><li role="none"><a aria-setsize="8" aria-level="3" aria-posinset="7" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/scenario-build-serverless-workflow">Quickstart: Build a serverless workflow</a></li><li role="none"><a aria-setsize="8" aria-level="3" aria-posinset="8" role="treeitem" tabindex="-1" class="tree-item tree-leaf has-external-link-indicator" data-bi-name="tree-leaf" href="https://learn.microsoft.com/en-us/azure/azure-functions/migration/scenario-migrate-linux-consumption-to-flex">Quickstart: Migrate Linux apps to Flex Consumption using Copilot</a></li></ul></li><li class="tree-item" aria-setsize="3" aria-level="2" aria-posinset="2" role="treeitem" tabindex="-1" id="title-3-1_2-2" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Developer tools</span></li><li class="tree-item" aria-setsize="3" aria-level="2" aria-posinset="3" role="treeitem" tabindex="-1" id="title-3-1_3-2" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Resource Manager</span></li></ul></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="4" role="treeitem" tabindex="-1" id="title-4-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Samples</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="5" role="treeitem" tabindex="-1" id="title-5-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Develop and build</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="6" role="treeitem" tabindex="-1" id="title-6-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Triggers and integrations</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="7" role="treeitem" tabindex="-1" id="title-7-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Integrate AI</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="8" role="treeitem" tabindex="-1" id="title-8-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Deploy and configure</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="9" role="treeitem" tabindex="-1" id="title-9-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Hosting, scale, and performance</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="10" role="treeitem" tabindex="-1" id="title-10-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Monitor and troubleshoot</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="11" role="treeitem" tabindex="-1" id="title-11-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Authentication and security</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="12" role="treeitem" tabindex="-1" id="title-12-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Networking and service connections</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="13" role="treeitem" tabindex="-1" id="title-13-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Reliability</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="14" role="treeitem" tabindex="-1" id="title-14-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Migrate and upgrade</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="15" role="treeitem" tabindex="-1" id="title-15-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Reference</span></li><li class="tree-item" aria-setsize="16" aria-level="1" aria-posinset="16" role="treeitem" tabindex="-1" id="title-16-1" aria-expanded="false"><span data-bi-name="tree-expander" class="tree-expander">Resources</span></li></ul><div class="margin-right-sm border-top display-none-layout-menu-collapsed"><button class="margin-block-xxs button button-sm button-clear button-block inner-focus justify-content-flex-start-tablet padding-inline-none display-none-layout-menu-collapsed" data-bi-name="download-pdf" rel="nofollow"><!----><span class="icon" aria-hidden="true"><span class="docon docon-download"></span></span><span><!---->Download PDF<!----></span><!----></button></div></nav>
+			</div>
+		</div>
+	
+			  </section>
+
+				<main id="main" role="main" class="layout-body-main " data-bi-name="content" lang="en-us" dir="ltr">
+					<p class="visually-hidden" aria-hidden="true">
+						Documentation index: https://learn.microsoft.com/llms.txt
+					</p>
+					
+			<div id="ms--content-header" class="content-header default-focus border-bottom-none" data-bi-name="content-header">
+		<div class="content-header-controls margin-xxs margin-inline-sm-tablet">
+			<button type="button" class="contents-button button button-sm margin-right-xxs" data-bi-name="contents-expand" aria-haspopup="true" data-contents-button="">
+				<span class="icon" aria-hidden="true"><span class="docon docon-menu"></span></span>
+				<span class="contents-expand-title"> Table of contents </span>
+			</button>
+			<button type="button" class="ap-collapse-behavior ap-expanded button button-sm" data-bi-name="ap-collapse" aria-controls="action-panel">
+				<span class="icon" aria-hidden="true"><span class="docon docon-exit-mode"></span></span>
+				<span>Exit editor mode</span>
+			</button>
+		</div>
+	</div> 
+		<div id="action-panel" role="region" aria-label="Action Panel" class="action-panel" tabindex="-1"></div>
+	
+			<div data-main-column="" class="reading-width margin-inline-auto layout-padding padding-top-none padding-top-sm-tablet padding-bottom-sm">
+				<div>
+					
+		<div id="article-header" class="background-color-body margin-bottom-xs display-none-print">
+			<div class="display-flex align-items-center justify-content-space-between">
+				
+		<details id="article-header-breadcrumbs-overflow-popover" class="popover popover-left" data-for="article-header-breadcrumbs">
+			<summary class="button button-clear button-primary button-sm inner-focus" aria-label="All breadcrumbs">
+				<span class="icon" aria-hidden="true">
+					<span class="docon docon-more"></span>
+				</span>
+			</summary>
+			<div id="article-header-breadcrumbs-overflow" class="popover-content"><!----><nav aria-label="All breadcrumbs"><ol class="list-style-none"><!----><!----><li><a class="button button-clear button-sm button-block text-align-left inner-focus justify-content-flex-start padding-xxs border-none font-weight-normal" href="https://learn.microsoft.com/en-us/" title="Learn"><span class="line-clamp-1"><!---->Learn<!----></span></a></li><!----><!----><li><a class="button button-clear button-sm button-block text-align-left inner-focus justify-content-flex-start padding-xxs border-none font-weight-normal" href="https://learn.microsoft.com/en-us/azure/" title="Azure"><span class="line-clamp-1"><!---->Azure<!----></span></a></li><!----><!----><li><a class="button button-clear button-sm button-block text-align-left inner-focus justify-content-flex-start padding-xxs border-none font-weight-normal" href="https://learn.microsoft.com/en-us/azure/azure-functions/" title="Functions"><span class="line-clamp-1"><!---->Functions<!----></span></a></li><!----><!----></ol></nav> <!----></div>
+		</details>
+
+		<bread-crumbs id="article-header-breadcrumbs" role="group" aria-label="Breadcrumbs" data-test-id="article-header-breadcrumbs" class="overflow-hidden flex-grow-1 margin-right-sm margin-right-md-tablet margin-right-lg-desktop margin-left-negative-xxs padding-left-xxs" style="display: block; white-space: nowrap; overflow: hidden;"><!----><nav aria-label="Breadcrumb"><ol class="breadcrumbs"><!----><!----><li class="breadcrumbs-item" data-bread-crumbs-collapse-target=""><a href="https://learn.microsoft.com/en-us/"><!---->Learn<!----></a></li><!----><!----><li class="breadcrumbs-item" data-bread-crumbs-collapse-target=""><a href="https://learn.microsoft.com/en-us/azure/"><!---->Azure<!----></a></li><!----><!----><li class="breadcrumbs-item" data-bread-crumbs-collapse-target="" style=""><a href="https://learn.microsoft.com/en-us/azure/azure-functions/" style=""><!---->Functions<!----></a></li><!----><!----></ol></nav><!----></bread-crumbs>
+	 
+		<div id="article-header-page-actions" class="margin-left-auto display-flex flex-wrap-no-wrap align-items-stretch">
+			
+		<button class="button button-sm border-none inner-focus display-none-tablet flex-shrink-0 " data-bi-name="ask-learn-assistant-entry" data-test-id="ask-learn-assistant-modal-entry-mobile" data-ask-learn-modal-entry="" type="button" style="min-width: max-content;" aria-expanded="false" aria-label="Ask Learn">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+		</button>
+		<button class="button button-sm display-none display-inline-flex-tablet display-none-desktop flex-shrink-0 margin-right-xxs border-color-ask-learn " data-bi-name="ask-learn-assistant-entry" data-test-id="ask-learn-assistant-modal-entry-tablet" data-ask-learn-modal-entry="" type="button" style="min-width: max-content;" aria-expanded="false">
+			<span class="icon font-size-lg" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+			<span>Ask Learn</span>
+		</button>
+		<button class="button button-sm display-none flex-shrink-0 display-inline-flex-desktop margin-right-xxs border-color-ask-learn" data-bi-name="ask-learn-assistant-entry" data-test-id="ask-learn-assistant-flyout-entry" data-ask-learn-flyout-entry="" data-flyout-button="toggle" type="button" style="min-width: max-content;" aria-expanded="false" aria-controls="ask-learn-flyout">
+			<span class="icon font-size-lg" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+			<span>Ask Learn</span>
+		</button>
+	 
+
+			<details class="popover popover-right" id="article-header-page-actions-overflow">
+				<summary class="justify-content-flex-start button button-clear button-sm button-primary inner-focus" aria-label="More actions" aria-expanded="false" title="More actions">
+					<span class="icon" aria-hidden="true">
+						<span class="docon docon-more-vertical"></span>
+					</span>
+				</summary>
+				<div class="popover-content">
+					
+		<button type="button" id="ms--focus-mode-button" data-focus-mode="" data-bi-name="focus-mode-entry" data-page-action-item="overflow-all" data-popover-close="" class="button button-clear button-sm button-block justify-content-flex-start text-align-left inner-focus display-none display-inline-flex-tablet" aria-pressed="false">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-glasses"></span>
+			</span>
+			<span>Reading mode</span>
+		</button>
+	 
+		<button data-page-action-item="overflow-mobile" type="button" class="display-block-layout-menu-collapsed button-block button-sm inner-focus button button-clear display-none-tablet justify-content-flex-start text-align-left" data-bi-name="contents-expand" data-contents-button="" data-popover-close="">
+			<span class="icon" aria-hidden="true"><span class="docon docon-editor-list-bullet"></span></span>
+			<span class="contents-expand-title">Table of contents</span>
+		</button>
+	 
+		<a id="lang-link-overflow" class="button-sm inner-focus button button-clear button-block justify-content-flex-start text-align-left" data-bi-name="language-toggle" data-page-action-item="overflow-all" data-check-hidden="true" data-read-in-link="" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale" data-bi="{&quot;cN&quot;:&quot;language-toggle&quot;,&quot;value&quot;:&quot;off&quot;}">
+			<span class="icon" aria-hidden="true" data-read-in-link-icon="">
+				<span class="docon docon-locale-globe"></span>
+			</span>
+			<span data-read-in-link-text="">Read in English</span>
+		</a>
+	
+					
+		<button type="button" class="collection button button-clear button-sm button-block justify-content-flex-start text-align-left inner-focus" data-list-type="collection" data-bi-name="collection" data-page-action-item="overflow-all" data-check-hidden="true" data-popover-close="" data-pressed="false" title="Add Azure Functions Scale and Hosting | Microsoft Learn to a collection">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-circle-addition"></span>
+			</span>
+			<span class="collection-status">Add to Collections</span>
+		</button>
+	 
+		<button type="button" class="collection button button-block button-clear button-sm justify-content-flex-start text-align-left inner-focus" data-list-type="plan" data-bi-name="plan" data-page-action-item="overflow-all" data-check-hidden="true" data-popover-close="" data-pressed="false" title="Add Azure Functions Scale and Hosting | Microsoft Learn to a plan">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-circle-addition"></span>
+			</span>
+			<span class="plan-status">Add to Plans</span>
+		</button>
+	 
+					
+		<a data-contenteditbtn="" class="button button-clear button-block button-sm inner-focus justify-content-flex-start text-align-left text-decoration-none" data-bi-name="edit" data-page-action-item="overflow-all" data-check-hidden="true" href="https://github.com/MicrosoftDocs/azure-docs/blob/main/articles/azure-functions/functions-scale.md" data-original_content_git_url="https://github.com/MicrosoftDocs/azure-docs-pr/blob/live/articles/azure-functions/functions-scale.md" data-original_content_git_url_template="{repo}/blob/{branch}/articles/azure-functions/functions-scale.md" data-pr_repo="" data-pr_branch="">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-edit-outline"></span>
+			</span>
+			<span>Edit</span>
+		</a>
+	  
+		<hr class="margin-block-xxs">
+		
+				<button class="button button-block button-clear button-sm justify-content-flex-start text-align-left inner-focus" type="button" data-bi-name="copy-markdown" data-page-action-item="overflow-all" data-copy-markdown="" data-copy-state="idle" data-check-hidden="true">
+					<span class="icon color-primary" aria-hidden="true">
+						<span data-show-when="idle" class="docon docon-code-lang"></span>
+						<span data-show-when="loading" class="loader"></span>
+						<span data-show-when="success" class="docon docon-check-mark"></span>
+					</span>
+					<span>Copy Markdown</span>
+				</button>
+		   
+				<button class="button button-block button-clear button-sm justify-content-flex-start text-align-left inner-focus" type="button" data-bi-name="print" data-page-action-item="overflow-all" data-popover-close="" data-print-page="" data-check-hidden="true">
+					<span class="icon color-primary" aria-hidden="true">
+						<span class="docon docon-print"></span>
+					</span>
+					<span>Print</span>
+				</button>
+		  
+	
+				</div>
+			</details>
+		</div>
+	
+			</div>
+		</div>
+	  
+		<!-- privateUnauthorizedTemplate is hidden by default -->
+		<div unauthorized-private-section="" data-bi-name="permission-content-unauthorized-private">
+			<hr class="hr margin-top-xs margin-bottom-sm">
+			<div class="notification notification-info">
+				<div class="notification-content">
+					<p class="margin-top-none notification-title">
+						<span class="icon" aria-hidden="true"><span class="docon docon-exclamation-circle-solid"></span></span>
+						<span>Note</span>
+					</p>
+					<p class="margin-top-none authentication-determined not-authenticated">
+						Access to this page requires authorization. You can try <a class="docs-sign-in" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" data-bi-name="permission-content-sign-in">signing in</a> or <a class="docs-change-directory" data-bi-name="permisson-content-change-directory">changing directories</a>.
+					</p>
+					<p class="margin-top-none authentication-determined authenticated">
+						Access to this page requires authorization. You can try <a class="docs-change-directory" data-bi-name="permisson-content-change-directory">changing directories</a>.
+					</p>
+				</div>
+			</div>
+		</div>
+	
+					<div class="content"><h1 id="azure-functions-hosting-options">Azure Functions hosting options</h1></div>
+					
+		<div id="article-metadata" data-bi-name="article-metadata" data-test-id="article-metadata" class="page-metadata-container display-flex gap-xxs justify-content-space-between align-items-center flex-wrap-wrap">
+			 
+				<div id="user-feedback" class="margin-block-xxs display-none display-none-print" data-hide-on-archived="">
+					
+		<button id="user-feedback-button" data-test-id="conceptual-feedback-button" class="button button-sm button-clear button-primary display-none" type="button" data-bi-name="user-feedback-button" data-user-feedback-button="">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-like"></span>
+			</span>
+			<span>Feedback</span>
+		</button>
+	
+				</div>
+		  
+		</div>
+	 
+		<div data-id="ai-summary" class="display-none-print">
+			<div id="ms--ai-summary-cta" class="margin-top-xs display-flex align-items-center">
+				<span class="icon" aria-hidden="true">
+					<span class="docon docon-sparkle-fill gradient-text-vivid"></span>
+				</span>
+				<button id="ms--ai-summary" type="button" class="tag tag-sm tag-suggestion margin-left-xxs" data-test-id="ai-summary-cta" data-bi-name="ai-summary-cta" data-an="ai-summary">
+					<span class="ai-summary-cta-text">
+						Summarize this article for me
+					</span>
+				</button>
+			</div>
+			<!-- Slot where the client will render the summary card after the user clicks the CTA -->
+			<div id="ms--ai-summary-header" class="margin-top-xs"></div>
+		</div>
+	 
+		<nav id="center-doc-outline" class="doc-outline display-none-desktop display-none-print margin-bottom-sm" data-bi-name="intopic toc" aria-label="In this article"><!----><h2 id="ms--in-this-article" class="title is-6 margin-block-xs"><!---->In this article<!----></h2> <ol id="content-well-in-this-article-list" class="border-left padding-left-xxs"><!----><!----><li class=" "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#overview-of-plans" class=""><!---->Overview of plans<!----></a></li><!----><li class=" "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#operating-systemruntime" class=""><!---->Operating system support<!----></a></li><!----><li class=" "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#timeout" class=""><!---->Function app timeout duration<!----></a></li><!----><li class=" "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#language-support" class=""><!---->Language support<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#scale" class=""><!---->Scale<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#cold-start-behavior" class=""><!---->Cold start behavior<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#service-limits" class=""><!---->Service limits<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#networking-features" class=""><!---->Networking features<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#certificates" class=""><!---->Certificates<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#post-quantum-tls-key-exchange" class=""><!---->Post-quantum TLS key exchange<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#billing" class=""><!---->Billing<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#limitations-for-creating-new-function-apps-in-an-existing-resource-group" class=""><!---->Limitations for creating new function apps in an existing resource group<!----></a></li><!----><li class=" expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#next-steps" class=""><!---->Next steps<!----></a></li><!----><!----></ol> <button type="button" aria-expanded="false" data-show-more="" class="link-button font-weight-semibold font-size-sm margin-top-xxs margin-left-xs" aria-controls="content-well-in-this-article-list" data-title="Show 9 more" data-bi-name="show-more-btn"><span class="show-more-text "><!---->Show 9 more<!----></span><!----></button>  <!----></nav>
+	 <div class="content"><p>When you create a function app in Azure, you must choose a hosting option for your app. Azure provides you with these hosting options for your function code:</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Table 1" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Hosting option</th>
+<th>Service</th>
+<th>Availability</th>
+<th>Container support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>Azure Functions</td>
+<td>Generally available (GA)</td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-os-level-dependencies" data-linktype="relative-path">Linux (worker-only preview)</a></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td>Azure Functions</td>
+<td>GA</td>
+<td>Linux</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>Azure Functions</td>
+<td>GA</td>
+<td>Linux</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td>Azure Container Apps</td>
+<td>GA</td>
+<td>Linux</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong> (legacy)</td>
+<td>Azure Functions</td>
+<td>Windows - GA<br>Linux - Retired</td>
+<td>None</td>
+</tr>
+</tbody>
+</table></div>
+<div class="alert is-primary">
+<p class="alert-title"><span class="icon" aria-hidden="true"><span class="docon docon-status-info-outline"></span></span> Important</p>
+<p>The Consumption plan is a legacy hosting plan. For new serverless function apps, use the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a>. For existing Consumption plan apps, <a href="https://learn.microsoft.com/en-us/azure/azure-functions/migration/migrate-plan-consumption-to-flex" data-linktype="relative-path">migrate to the Flex Consumption plan</a>.</p>
+</div>
+<p>The Azure App Service infrastructure on both Linux and Windows virtual machines facilitates the Azure Functions hosting options. The hosting option you choose dictates the following behaviors:</p>
+<ul>
+<li>How your function app is scaled.</li>
+<li>The resources available to each function app instance.</li>
+<li>Support for advanced functionality, such as Azure Virtual Network connectivity.</li>
+<li>Support for Linux containers.</li>
+</ul>
+<p>The plan you choose also impacts the costs for running your function code. For more information, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#billing" data-linktype="self-bookmark">Billing</a>.</p>
+<p>This article provides a detailed comparison between the various hosting options. To learn more about running and managing your function code in Linux containers, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/container-concepts" data-linktype="relative-path">Linux container support in Azure Functions</a>.</p>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#overview-of-plans" aria-label="Section titled: Overview of plans"></a><h2 id="overview-of-plans" class="heading-anchor">Overview of plans</h2></div>
+<p>The following table summarizes the benefits of the various options for Azure Functions hosting.</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Overview of plans" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Option</th>
+<th>Benefits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>Experience fast horizontal scaling, with flexible compute options, virtual network integration, and serverless pay-as-you-go billing.<br><br>In the Flex Consumption plan, function instances dynamically scale out (up to 1,000) based on configured per-instance concurrency, incoming events, and per-function workloads for optimal efficiency.<br><br>Consider the Flex Consumption plan when:<br><br>✔ You need a serverless host for your function code, paying only for on-demand executions.<br>✔ You require virtual network connectivity for secure access to Azure resources.<br>✔ Your workloads are variable and can go from no activity to demanding rapid, event-driven scaling.<br>✔ You want to customize compute with memory sizes (512 MB, 2,048 MB, or 4,096 MB) and reduce cold starts via one or more pre-provisioned (always-ready) instances.<br>✔ Your app requires <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-os-level-dependencies" data-linktype="relative-path">OS-level dependencies supplied through a container image</a>.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td>Automatically scales based on demand using prewarmed workers, which run applications with no delay after being idle, runs on more powerful instances, and connects to virtual networks. <br><br>Consider the Azure Functions Premium plan in the following situations: <br><br>✔ Your function apps run continuously, or nearly continuously.<br>✔ You want more control of your instances and want to deploy multiple function apps on the same plan with event-driven scaling.<br>✔ You have a high number of small executions and a high execution bill, but low GB seconds in the Consumption plan.<br>✔ You need more CPU or memory options than are provided by consumption plans.<br>✔ Your code needs to run longer than the maximum execution time allowed on the Consumption plan.<br>✔ You require virtual network connectivity for secure access to Azure resources.<br>✔ You want to provide a custom Linux image in which to run your functions.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>Run your functions within an App Service plan at regular <a href="https://azure.microsoft.com/pricing/details/app-service/windows/" data-linktype="external">App Service plan rates</a>.<br><br>Best for long-running scenarios where <a href="https://learn.microsoft.com/en-us/azure/durable-task/common/what-is-durable-task" data-linktype="relative-path">Durable Functions</a> can't be used. Consider an App Service plan in the following situations:<br><br>✔ You have existing and underutilized virtual machines that are already running other App Service instances.<br>✔ You must have fully predictable billing, or you need to manually scale instances.<br>✔ You want to run multiple web apps and function apps on the same plan<br>✔ You need access to larger compute size choices.<br>✔ Full compute isolation and secure network access provided by an App Service Environment (ASE).<br>✔ Very high memory usage and high scale (ASE).</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td>Create and deploy containerized function apps in a fully managed environment hosted by Azure Container Apps.<br><br>Use the Azure Functions programming model to build event-driven, serverless, cloud native function apps. Run your functions alongside other microservices, APIs, websites, and workflows as container-hosted programs. Consider hosting your functions on Container Apps in the following situations:<br><br>✔ You want control of the container image and want to package custom libraries with your function code to support line-of-business apps.<br>✔ You need to migrate code execution from on-premises or legacy apps to cloud native microservices running in containers.<br>✔ When you want to avoid the overhead and complexity of managing Kubernetes clusters and dedicated compute.<br>✔ Your functions need high-end processing power provided by dedicated GPU compute resources.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong> (legacy)</td>
+<td>Pay for compute resources only when your functions are running (pay-as-you-go) with automatic scale on Windows.<br><br>On the Consumption plan, function instances are dynamically added and removed based on the number of incoming events.<br><br>Consider the Consumption plan when:<br><br>✔ You have a dependency on Windows. For example, using the full .NET Framework or Windows-specific features like certain PowerShell modules.<br>✔ You want a serverless billing model and pay only when your functions are running.<br><br>For new serverless function apps, use the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a> instead.</td>
+</tr>
+</tbody>
+</table></div>
+<p>The remaining tables in this article compare hosting options based on various features and behaviors.</p>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#operating-systemruntime" aria-label="Section titled: Operating system support"></a><h2 id="operating-systemruntime" class="heading-anchor">Operating system support</h2></div>
+<p>This table shows operating system support for the hosting options.</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Operating system support" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Hosting</th>
+<th>Linux<sup>1</sup> deployment</th>
+<th>Windows<sup>2</sup> deployment</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>✅ Code-only<br>✅ <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-os-level-dependencies" data-linktype="relative-path">Container (worker-only preview)</a></td>
+<td>❌ Not supported</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td>✅ Code-only<br>✅ Container</td>
+<td>✅ Code-only</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>✅ Code-only<br>✅ Container</td>
+<td>✅ Code-only</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td>✅ Container-only</td>
+<td>❌ Not supported</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong></td>
+<td>✅ Code-only (Retired)<br>❌ Container (not supported)</td>
+<td>✅ Code-only (legacy)</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>Linux is the only supported operating system for the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-reference-python" data-linktype="relative-path">Python runtime stack</a>.</li>
+<li>Windows deployments are code-only. Azure Functions doesn't currently support Windows containers.</li>
+</ol>
+<div class="alert is-primary">
+<p class="alert-title"><span class="icon" aria-hidden="true"><span class="docon docon-status-info-outline"></span></span> Important</p>
+<p>Function apps still running the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-versions#retired-versions" data-linktype="relative-path">end-of-life v3 runtime</a> on Linux in a Consumption plan stop running after September 30, 2026. To avoid service disruption, <a href="https://learn.microsoft.com/en-us/azure/azure-functions/migrate-version-3-version-4" data-linktype="relative-path">migrate your app to the v4 runtime</a>.</p>
+<p>The option to host function apps on Linux in a Consumption plan is retiring on 30 September 2028. The Linux Consumption plan isn't getting any new features or <a href="https://learn.microsoft.com/en-us/azure/azure-functions/supported-languages" data-linktype="relative-path">language versions</a>. Apps running on Windows in a Consumption plan aren't currently affected. <a href="https://learn.microsoft.com/en-us/azure/azure-functions/migration/migrate-plan-consumption-to-flex" data-linktype="relative-path">Migrate your apps to the Flex Consumption plan</a> before the retirement date.</p>
+</div>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#timeout" aria-label="Section titled: Function app timeout duration"></a><h2 id="timeout" class="heading-anchor">Function app timeout duration</h2></div>
+<p>The <code>functionTimeout</code> property in the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-host-json#functiontimeout" data-linktype="relative-path">host.json</a> project file sets the timeout duration for functions in a function app. This property applies specifically to function executions. After the trigger starts function execution, the function needs to return or respond within the timeout duration. When an execution exceeds this duration, a timeout error occurs and the language worker process restarts. For C# apps running in-process, the host process itself restarts. To avoid timeouts and subsequent process restarts, it's important to <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-best-practices#write-robust-functions" data-linktype="relative-path">write robust functions</a>. For more information, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/performance-reliability#make-sure-background-tasks-complete" data-linktype="relative-path">Improve Azure Functions performance and reliability</a>.</p>
+<p>The following table shows the default and maximum values (in minutes) for specific plans:</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Function app timeout duration" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Plan</th>
+<th>Default</th>
+<th>Maximum<sup>1</sup></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>30</td>
+<td>Unbounded<sup>2</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td>30</td>
+<td>Unbounded<sup>2</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>30</td>
+<td>Unbounded<sup>3</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td>30</td>
+<td>Unbounded<sup>4</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong></td>
+<td>5</td>
+<td>10</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>Regardless of the function app timeout setting, 230 seconds is the maximum amount of time that an HTTP triggered function can take to respond to a request. This limit exists because of the <a href="https://learn.microsoft.com/en-us/azure/app-service/faq-availability-performance-application-issues#why-does-my-request-time-out-after-230-seconds" data-linktype="relative-path">default idle timeout of Azure Load Balancer</a>. For longer processing times, consider using the <a href="https://learn.microsoft.com/en-us/azure/durable-task/durable-functions/durable-functions-http-features#async-operation-tracking" data-linktype="relative-path">Durable Functions async pattern</a> or <a href="https://learn.microsoft.com/en-us/azure/azure-functions/performance-reliability#avoid-long-running-functions" data-linktype="relative-path">defer the actual work and return an immediate response</a>.</li>
+<li>There's no maximum execution timeout duration enforced. However, the grace period given to a function execution is 60 minutes <a href="https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling#scale-in-behaviors" data-linktype="relative-path">during scale in</a> for the Flex Consumption and Premium plans, and a grace period of 10 minutes is given during platform updates.</li>
+<li>Requires the App Service plan be set to <a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan#always-on" data-linktype="absolute-path">Always On</a>. A grace period of 10 minutes is given during platform updates.</li>
+<li>When the <a href="https://learn.microsoft.com/en-us/azure/container-apps/scale-app#scale-definition" data-linktype="relative-path">minimum number of replicas</a> is set to zero, the default timeout depends on the specific triggers used in the app.</li>
+</ol>
+<p>These values assume that the Azure Functions host process starts and runs correctly. There's a maximum timeout of 60 seconds for the language-specific worker process to also start. The worker process startup timeout isn't currently configurable.</p>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#language-support" aria-label="Section titled: Language support"></a><h2 id="language-support" class="heading-anchor">Language support</h2></div>
+<p>For details on current native language stack support in Functions, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/supported-languages" data-linktype="relative-path">Supported languages in Azure Functions</a>.</p>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#scale" aria-label="Section titled: Scale"></a><h2 id="scale" class="heading-anchor">Scale</h2></div>
+<p>The following table compares the scaling behaviors of the various hosting plans.<br>
+Maximum instances are given on a per-function app (Consumption), per-plan (Premium/Dedicated), or per-function group (Flex Consumption) basis, unless otherwise indicated. In the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a>, the maximum instance count applies to the on-demand instances in each <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#per-function-scaling" data-linktype="relative-path">function group</a> rather than to the app's combined instances, and it doesn't include <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#always-ready-instances" data-linktype="relative-path">always ready instances</a>.</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Scale" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Plan</th>
+<th>Scale out</th>
+<th>Max # instances</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>Fast event-driven scaling decisions are calculated on a per-function basis, called <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#per-function-scaling" data-linktype="relative-path">per-function scaling</a>, which provides a more deterministic way of scaling the functions in your app. Except for HTTP, Blob storage (Event Grid), and Durable Functions, all other function trigger types in your app scale on independent instances. All HTTP triggers in your app scale together as a group on the same instances, as do all Blob storage (Event Grid) triggers. All Durable Functions triggers also share instances and scale together.</td>
+<td>1000<sup>1</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling" data-linktype="relative-path">Event driven</a>. Scale out automatically, even during periods of high load. Azure Functions infrastructure scales CPU and memory resources by adding more instances of the Functions host, based on the number of events that its functions are triggered on.</td>
+<td><strong>Windows:</strong> 100<sup>6</sup><br><strong>Linux:</strong> 20-100<sup>2,6</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>Manual/autoscale</td>
+<td>10-30<sup>3</sup><br>100 (ASE)</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling" data-linktype="relative-path">Event driven</a>. Scale out automatically, even during periods of high load. Azure Functions infrastructure scales CPU and memory resources by adding more instances of the Functions host, based on the number of events that its functions are triggered on.</td>
+<td>300-1000<sup>4</sup></td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling" data-linktype="relative-path">Event driven</a>. Automatic scale based on the source of events. Functions infrastructure scales resources by adding more instances of the function host, based on the number of incoming trigger events.</td>
+<td><strong>Windows:</strong> 200<br><strong>Linux:</strong> 100<sup>5</sup></td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>Flex Consumption plan has a regional subscription quota that limits the total memory usage of all instances across a given region. For more information, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#regional-subscription-memory-quotas" data-linktype="relative-path">Regional subscription memory quotas</a>. Flex Consumption plans currently only support Linux.</li>
+<li>In some regions, Linux apps on a Premium plan can scale to 100 instances. For more information, see the <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan#region-max-scale-out" data-linktype="relative-path">Premium plan article</a>.</li>
+<li>For specific limits for the various App Service plan options, see the <a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#azure-app-service-limits" data-linktype="relative-path">App Service plan limits</a>.</li>
+<li>On Container Apps, the default is 10 instances, but you can set the <a href="https://learn.microsoft.com/en-us/azure/container-apps/scale-app#scale-definition" data-linktype="relative-path">maximum number of replicas</a>, which has an overall maximum of 1000. This setting is honored as long as there's enough cores quota available. For more information, see <a href="https://learn.microsoft.com/en-us/azure/container-apps/quotas" data-linktype="absolute-path">Quotas for Azure Container Apps</a>. When you create your function app from the Azure portal, you're limited to 300 instances.</li>
+<li>During scale-out, there's currently a limit of 500 instances per subscription per hour for Linux apps on a Consumption plan.</li>
+<li>For private endpoint restricted http triggers, scaling out is limited to at most 20 instances.</li>
+</ol>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#cold-start-behavior" aria-label="Section titled: Cold start behavior"></a><h2 id="cold-start-behavior" class="heading-anchor">Cold start behavior</h2></div>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Cold start behavior" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Plan</th>
+<th>Details</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>Improved cold start even when scaled to zero. Supports <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#always-ready-instances" data-linktype="relative-path">always ready instances</a> to further reduce the delay when provisioning new instances.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td>Supports <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan#always-ready-instances" data-linktype="relative-path">always ready instances</a> to avoid cold starts by letting you maintain one or more <em>perpetually warm</em> instances.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>When it runs in a Dedicated plan, the Functions host can run continuously on a prescribed number of instances, which means that cold start isn't really an issue.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td>Depends on the <a href="https://learn.microsoft.com/en-us/azure/container-apps/scale-app#scale-definition" data-linktype="relative-path">minimum number of replicas</a>:<br> • When set to zero: apps can scale to zero when idle and some requests might have more latencies at startup.<br>• When set to one or more: the host process runs continuously, which means that cold start isn't an issue.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong></td>
+<td>Apps can scale to zero when idle, meaning some requests might have more latencies at startup. The consumption plan does have some optimizations to help decrease cold start time, including pulling from prewarmed placeholder functions that already have the host and language processes running.</td>
+</tr>
+</tbody>
+</table></div>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#service-limits" aria-label="Section titled: Service limits"></a><h2 id="service-limits" class="heading-anchor">Service limits</h2></div>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Service limits" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Resource</th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a>/<a href="https://learn.microsoft.com/en-us/azure/app-service/environment/overview" data-linktype="relative-path">ASE</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Default <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#timeout" data-linktype="absolute-path">timeout duration</a> (min)</td>
+<td>30</td>
+<td>30</td>
+<td>30</td>
+<td>30<sup>16</sup></td>
+<td>5</td>
+</tr>
+<tr>
+<td>Max <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#timeout" data-linktype="absolute-path">timeout duration</a> (min)</td>
+<td>unbounded<sup>9</sup></td>
+<td>unbounded<sup>9</sup></td>
+<td>unbounded<sup>2</sup></td>
+<td>unbounded<sup>17</sup></td>
+<td>10</td>
+</tr>
+<tr>
+<td>Max outbound connections (per instance)</td>
+<td>unbounded</td>
+<td>unbounded</td>
+<td>see <a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#azure-app-service-limits" data-linktype="absolute-path">App Service limits</a></td>
+<td>unbounded</td>
+<td>600 active (1200 total)</td>
+</tr>
+<tr>
+<td>Max request size (MB)<sup>3</sup></td>
+<td>210</td>
+<td>210</td>
+<td>210</td>
+<td>210</td>
+<td>210</td>
+</tr>
+<tr>
+<td>Max query string length<sup>3</sup></td>
+<td>4096</td>
+<td>4096</td>
+<td>4096</td>
+<td>4096</td>
+<td>4096</td>
+</tr>
+<tr>
+<td>Max request URL length<sup>3</sup></td>
+<td>8192</td>
+<td>8192</td>
+<td>8192</td>
+<td>8192</td>
+<td>8192</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/virtual-machines/acu" data-linktype="absolute-path">ACU</a> per instance</td>
+<td>210-840</td>
+<td>100-840/210-250<sup>10</sup></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/container-apps/billing" data-linktype="absolute-path">varies</a></td>
+<td>100</td>
+<td>varies</td>
+</tr>
+<tr>
+<td>Max memory (GB per instance)</td>
+<td>4<sup>14</sup></td>
+<td>3.5-14</td>
+<td>1.75-256/8-256</td>
+<td><a href="https://learn.microsoft.com/en-us/azure/container-apps/billing" data-linktype="absolute-path">varies</a></td>
+<td>1.5</td>
+</tr>
+<tr>
+<td>Max instance count (Windows&nbsp;|&nbsp;Linux)<sup>15</sup></td>
+<td>n/a&nbsp;|&nbsp;1000</td>
+<td>20-100</td>
+<td>10-30 (100 ASE)<sup>11</sup></td>
+<td>300-1000<sup>1</sup></td>
+<td>200&nbsp;|&nbsp;100</td>
+</tr>
+<tr>
+<td>Function apps per plan<sup>13</sup></td>
+<td>1</td>
+<td>100</td>
+<td>unbounded<sup>4</sup></td>
+<td>unbounded<sup>4</sup></td>
+<td>100</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/app-service/overview-hosting-plans" data-linktype="absolute-path">App Service plans</a></td>
+<td>n/a</td>
+<td>100 per resource group</td>
+<td>100 per resource group</td>
+<td>n/a</td>
+<td>100 per <a href="https://azure.microsoft.com/global-infrastructure/regions/" data-linktype="external">region</a></td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-deployment-slots" data-linktype="absolute-path">Deployment slots</a> per app<sup>12</sup></td>
+<td>n/a</td>
+<td>3</td>
+<td>1-20<sup>11</sup></td>
+<td>not supported</td>
+<td>2</td>
+</tr>
+<tr>
+<td>Storage (temporary)<sup>5</sup></td>
+<td>0.8 GB</td>
+<td>11-61 GB</td>
+<td>11-140 GB</td>
+<td>n/a</td>
+<td>0.5 GB</td>
+</tr>
+<tr>
+<td>Storage (persisted)</td>
+<td>0 GB<sup>7</sup></td>
+<td>250 GB</td>
+<td>10-1000 GB<sup>11</sup></td>
+<td>n/a</td>
+<td>1 GB<sup>6,7</sup></td>
+</tr>
+<tr>
+<td>Custom domains per app</td>
+<td>25<sup>8</sup></td>
+<td>500</td>
+<td>500</td>
+<td>not supported</td>
+<td>500<sup>8</sup></td>
+</tr>
+<tr>
+<td>Custom domain <a href="https://learn.microsoft.com/en-us/azure/app-service/configure-ssl-bindings" data-linktype="absolute-path">TSL/SSL support</a></td>
+<td>unbounded SNI SSL and one IP SSL connection included</td>
+<td>unbounded SNI SSL and one IP SSL connection included</td>
+<td>unbounded SNI SSL and one IP SSL connection included</td>
+<td>not supported</td>
+<td>unbounded SNI SSL connection included</td>
+</tr>
+</tbody>
+</table></div>
+<p>Notes on service limits:</p>
+<ol>
+<li>On Container Apps, you can set the <a href="https://learn.microsoft.com/en-us/azure/container-apps/scale-app#scale-definition" data-linktype="absolute-path">maximum number of replicas</a>, which the platform honors as long as there's enough cores quota available.</li>
+<li>Requires the App Service plan be set to <a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan#always-on" data-linktype="absolute-path">Always On</a>. Pay at standard <a href="https://azure.microsoft.com/pricing/details/app-service/" data-linktype="external">rates</a>. A grace period of 10 minutes is given for HTTP triggered functions during platform updates but not for other triggers.</li>
+<li>These limits are <a href="https://github.com/Azure/azure-functions-host/blob/dev/src/WebJobs.Script.WebHost/web.config" data-linktype="external">set in the host</a>.</li>
+<li>The actual number of function apps that you can host depends on the activity of the apps, the size of the machine instances, and the corresponding resource utilization.</li>
+<li>The storage limit is the total content size in temporary storage across all apps in the same App Service plan. For Consumption plans on Linux, the storage is currently 1.5 GB.</li>
+<li>Consumption plan uses an Azure Files share for persisted storage. When you provide your own Azure Files share, the specific share size limits depend on the storage account you set for <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-app-settings#website_contentazurefileconnectionstring" data-linktype="absolute-path">WEBSITE_CONTENTAZUREFILECONNECTIONSTRING</a>.</li>
+<li>On Linux, you must <a href="https://learn.microsoft.com/en-us/azure/azure-functions/storage-considerations#mount-file-shares" data-linktype="absolute-path">explicitly mount your own Azure Files share</a>.</li>
+<li>When your function app is hosted in a <a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="absolute-path">Consumption plan</a>, only the CNAME option is supported. For function apps in a <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="absolute-path">Premium plan</a> or an <a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="absolute-path">App Service plan</a>, you can map a custom domain using either a CNAME or an A record.</li>
+<li>There's no maximum execution timeout duration enforced. However, the grace period given to a function execution is 60 minutes <a href="https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling#scale-in-behaviors" data-linktype="relative-path">during scale in</a> and 10 minutes during platform updates.</li>
+<li>Workers are roles that host customer apps. Workers are available in three fixed sizes: One vCPU/3.5 GB RAM; Two vCPU/7 GB RAM; Four vCPU/14 GB RAM.</li>
+<li>See <a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#app-service-limits" data-linktype="absolute-path">App Service limits</a> for details.</li>
+<li>Including the production slot.</li>
+<li>There's currently a limit of 5,000 function apps in a given subscription.</li>
+<li>Flex Consumption plan instance sizes are currently defined as 512 MB, 2,048 MB, or 4,096 MB. For more information, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#instance-sizes" data-linktype="absolute-path">Instance memory</a>.</li>
+<li>For details, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#scale" data-linktype="relative-path">Scale</a> in the Hosting comparison article.</li>
+<li>When the <a href="https://learn.microsoft.com/en-us/azure/container-apps/scale-app#scale-definition" data-linktype="absolute-path">minimum number of replicas</a> is set to zero, the default timeout depends on the specific triggers used in the app.</li>
+<li>When the <a href="https://learn.microsoft.com/en-us/azure/container-apps/scale-app#scale-definition" data-linktype="relative-path">minimum number of replicas</a> is set to one or more.</li>
+</ol>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#networking-features" aria-label="Section titled: Networking features"></a><h2 id="networking-features" class="heading-anchor">Networking features</h2></div>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Networking features" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Feature</th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a>/<a href="https://learn.microsoft.com/en-us/azure/app-service/environment/overview" data-linktype="relative-path">ASE</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a><sup>1</sup></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-networking-options#inbound-access-restrictions" data-linktype="relative-path">Inbound access restrictions</a></td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅<sup>2</sup></td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-networking-options#private-endpoints" data-linktype="relative-path">Private endpoints (inbound)</a></td>
+<td>✅</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>❌</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-networking-options#service-endpoints" data-linktype="relative-path">Service endpoints (inbound)</a></td>
+<td>✅</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-networking-options#virtual-network-integration" data-linktype="relative-path">Virtual network integration (outbound)</a></td>
+<td>✅</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅<sup>3</sup></td>
+<td>✅</td>
+</tr>
+<tr>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-networking-options#hybrid-connections" data-linktype="relative-path">Hybrid Connections</a></td>
+<td>❌</td>
+<td>❌</td>
+<td>✅ (Windows only)</td>
+<td>✅ (Windows only)</td>
+<td>✅ (Windows only)</td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>For more information, see <a href="https://learn.microsoft.com/en-us/azure/container-apps/networking" data-linktype="relative-path">Networking in Azure Container Apps environment</a>.</li>
+<li>Managed through the Container Apps environment <a href="https://learn.microsoft.com/en-us/azure/container-apps/ip-restrictions" data-linktype="relative-path">ingress configuration</a>.</li>
+<li>The Dedicated/ASE plan also supports <a href="https://learn.microsoft.com/en-us/azure/app-service/configure-gateway-required-vnet-integration" data-linktype="relative-path">gateway-required virtual network integration</a>.</li>
+</ol>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#certificates" aria-label="Section titled: Certificates"></a><h2 id="certificates" class="heading-anchor">Certificates</h2></div>
+<p>You need to manage certificates when you use a custom domain name with your function app, when your function code authenticates to an external service using a client certificate, or when you require mutual TLS (mTLS). The default <code>*.azurewebsites.net</code> domain already has a platform-managed certificate. The following table shows certificate support across hosting plans:</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="table-wrapper inner-focus" tabindex="0" role="group" aria-label="Horizontally scrollable data"><table aria-label="Certificates" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Feature</th>
+<th><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to#configure-site-scoped-certificates" data-linktype="relative-path">Flex Consumption plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/app-service/configure-ssl-certificate" data-linktype="relative-path">Premium plan</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/app-service/configure-ssl-certificate" data-linktype="relative-path">Dedicated plan/ASE</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></th>
+<th><a href="https://learn.microsoft.com/en-us/azure/app-service/configure-ssl-certificate" data-linktype="relative-path">Consumption plan</a></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Managed certificates</td>
+<td>✅ <sup>2</sup></td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Private certificates (.pfx)</td>
+<td>✅ (3 per app)</td>
+<td>✅ (unlimited<sup>1</sup>)</td>
+<td>✅ (unlimited<sup>1</sup>)</td>
+<td><a href="https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-certificates" data-linktype="relative-path">✅</a></td>
+<td>✅ (unlimited<sup>1</sup>)</td>
+</tr>
+<tr>
+<td>Public certificates (.cer)</td>
+<td>✅ (3 per app)</td>
+<td>✅ (unlimited<sup>1</sup>)</td>
+<td>✅ (unlimited<sup>1</sup>)</td>
+<td>✅</td>
+<td>✅ (unlimited<sup>1</sup>)</td>
+</tr>
+<tr>
+<td>Import from Key Vault<sup>2</sup></td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Certificate model</td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to#configure-site-scoped-certificates" data-linktype="relative-path">Site-scoped</a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/app-service/overview-tls" data-linktype="relative-path">Webspace-scoped</a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/app-service/overview-tls" data-linktype="relative-path">Webspace-scoped</a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/container-apps/custom-domains-certificates" data-linktype="relative-path">Per-environment</a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/app-service/overview-tls" data-linktype="relative-path">Webspace-scoped</a></td>
+</tr>
+<tr>
+<td>Access from code</td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to#make-a-certificate-accessible-to-your-code" data-linktype="relative-path">Per-certificate toggle</a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-app-settings#website_load_certificates" data-linktype="relative-path"><code>WEBSITE_LOAD_CERTIFICATES</code></a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-app-settings#website_load_certificates" data-linktype="relative-path"><code>WEBSITE_LOAD_CERTIFICATES</code></a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/container-apps/certificates-overview" data-linktype="relative-path">Environment variables</a></td>
+<td><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-app-settings#website_load_certificates" data-linktype="relative-path"><code>WEBSITE_LOAD_CERTIFICATES</code></a></td>
+</tr>
+</tbody>
+</table></div>
+<ol>
+<li>Subject to <a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#azure-app-service-limits" data-linktype="relative-path">App Service plan limits</a>.</li>
+<li>Certificates imported from Key Vault are automatically synced within 24 hours after renewal.</li>
+</ol>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#post-quantum-tls-key-exchange" aria-label="Section titled: Post-quantum TLS key exchange"></a><h2 id="post-quantum-tls-key-exchange" class="heading-anchor">Post-quantum TLS key exchange</h2></div>
+<p>In public Azure, post-quantum TLS key exchange is a platform front-end capability for App Service-hosted function apps. This capability is separate from the certificate model for each hosting option. It applies to both Windows and Linux function apps. Clients that support TLS 1.3 and the hybrid group can negotiate <code>X25519MLKEM768</code> automatically. Clients that don't support the group use a supported classical key exchange.</p>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Post-quantum TLS key exchange" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Hosting option</th>
+<th>Post-quantum TLS key exchange</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Flex Consumption</td>
+<td>Platform managed; automatic negotiation with compatible clients, with classical fallback</td>
+</tr>
+<tr>
+<td>Consumption</td>
+<td>Platform managed; automatic negotiation with compatible clients, with classical fallback</td>
+</tr>
+<tr>
+<td>Premium</td>
+<td>Platform managed; automatic negotiation with compatible clients, with classical fallback</td>
+</tr>
+<tr>
+<td>Dedicated App Service plan</td>
+<td>Platform managed; automatic negotiation with compatible clients, with classical fallback</td>
+</tr>
+<tr>
+<td>App Service Environment</td>
+<td>Platform managed; automatic negotiation with compatible clients, with classical fallback</td>
+</tr>
+<tr>
+<td>Azure Container Apps</td>
+<td>Not supported; uses Azure Container Apps ingress instead of App Service front ends</td>
+</tr>
+</tbody>
+</table></div>
+<p>For protocol details, see <a href="https://learn.microsoft.com/en-us/azure/app-service/overview-tls#post-quantum-hybrid-key-exchange" data-linktype="relative-path">Post-quantum hybrid key exchange in Azure App Service</a>.</p>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#billing" aria-label="Section titled: Billing"></a><h2 id="billing" class="heading-anchor">Billing</h2></div>
+<div class="buttons buttons-right margin-bottom-none margin-top-sm"><!----><button class="button button-clear button-sm display-flex gap-xxs"><span class="icon" aria-hidden="true"><span class="docon docon-expand color-primary"></span></span><span><!---->Expand table<!----></span></button><!----></div><div class="inner-focus"><table aria-label="Billing" class="table table-sm margin-top-none" data-scrollable-table-init="">
+<thead>
+<tr>
+<th>Plan</th>
+<th>Details</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan" data-linktype="relative-path">Flex Consumption plan</a></strong></td>
+<td>Billing is based on number of executions, the memory of instances when they're actively executing functions, plus the cost of any <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#always-ready-instances" data-linktype="relative-path">always ready instances</a>. For more information, see <a href="https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan#billing" data-linktype="relative-path">Flex Consumption plan billing</a>.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-premium-plan" data-linktype="relative-path">Premium plan</a></strong></td>
+<td>Premium plan is based on the number of core seconds and memory used across needed and prewarmed instances. At least one instance per plan must always be kept warm. This plan provides the most predictable pricing.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/dedicated-plan" data-linktype="relative-path">Dedicated plan</a></strong></td>
+<td>You pay the same for function apps in an App Service Plan as you would for other App Service resources, like web apps.<br><br>For an ASE, there's a flat monthly rate that pays for the infrastructure and doesn't change with the size of the environment. There's also a cost per App Service plan vCPU. All apps hosted in an ASE are in the Isolated pricing model. For more information, see the <a href="https://learn.microsoft.com/en-us/azure/app-service/environment/overview#pricing" data-linktype="relative-path">ASE overview article</a>.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/container-apps/functions-overview" data-linktype="relative-path">Container Apps</a></strong></td>
+<td>Billing in Azure Container Apps is based on your plan type. For more information, see <a href="https://learn.microsoft.com/en-us/azure/container-apps/billing" data-linktype="relative-path">Billing in Azure Container Apps</a>.</td>
+</tr>
+<tr>
+<td><strong><a href="https://learn.microsoft.com/en-us/azure/azure-functions/consumption-plan" data-linktype="relative-path">Consumption plan</a></strong></td>
+<td>Pay only for the time your functions run. Billing is based on number of executions, execution time, and memory used.</td>
+</tr>
+</tbody>
+</table></div>
+<p>For a direct cost comparison between dynamic hosting plans (Consumption, Flex Consumption, and Premium), see the <a href="https://azure.microsoft.com/pricing/details/functions/" data-linktype="external">Azure Functions pricing page</a>. For pricing of the various Dedicated plan options, see the <a href="https://azure.microsoft.com/pricing/details/app-service" data-linktype="external">App Service pricing page</a>. For pricing Container Apps hosting, see <a href="https://azure.microsoft.com/pricing/details/container-apps/" data-linktype="external">Azure Container Apps pricing</a>.</p>
+<!---this needs to move into a troubleshooting how to article-->
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#limitations-for-creating-new-function-apps-in-an-existing-resource-group" aria-label="Section titled: Limitations for creating new function apps in an existing resource group"></a><h2 id="limitations-for-creating-new-function-apps-in-an-existing-resource-group" class="heading-anchor">Limitations for creating new function apps in an existing resource group</h2></div>
+<p>In some cases, when trying to create a new hosting plan for your function app in an existing resource group you might receive one of the following errors:</p>
+<ul>
+<li>The pricing tier isn't allowed in this resource group</li>
+<li>&lt;SKU_name&gt; workers aren't available in resource group &lt;resource_group_name&gt;</li>
+</ul>
+<p>These errors can occur when the following conditions are met:</p>
+<ul>
+<li>You create a function app in an existing resource group that has yet to contain another function app or web app. For example, Linux Consumption apps aren't supported in the same resource group as Linux Dedicated or Linux Premium plans.</li>
+<li>Your new function app is created in the same region as the previous app.</li>
+<li>The previous app is in some way incompatible with your new app. This incompatibility can occur between versions, operating systems, or is due to other platform-level features, such as availability zone support.</li>
+</ul>
+<p>Function app and web app plans are mapped to different pools of resources when they're created. Different plans require a different set of infrastructure capabilities. When you create an app in a resource group, that resource group is mapped and assigned to a specific pool of resources. If you try to create another plan in that resource group and the mapped pool doesn't have the required resources, the previously mentioned errors occur.</p>
+<p>If this situation happens, create your function app and hosting plan in a new resource group instead.</p>
+<div class="heading-wrapper" data-heading-level="h2"><a class="anchor-link docon docon-link" href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#next-steps" aria-label="Section titled: Next steps"></a><h2 id="next-steps" class="heading-anchor">Next steps</h2></div>
+<ul>
+<li><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-deployment-technologies" data-linktype="relative-path">Deployment technologies in Azure Functions</a></li>
+<li><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-reference" data-linktype="relative-path">Azure Functions developer guide</a></li>
+</ul>
+</div>
+					
+		<div id="ms--inline-notifications" class="margin-block-xs" data-bi-name="inline-notification"></div>
+	 
+		<div id="assertive-live-region" role="alert" aria-live="assertive" class="visually-hidden" aria-relevant="additions" aria-atomic="true"><div role="none">Reading mode disabled</div></div>
+		<div id="polite-live-region" role="status" aria-live="polite" class="visually-hidden" aria-relevant="additions" aria-atomic="true"></div>
+	
+					
+		<!-- feedback section -->
+		<section id="site-user-feedback-footer" class="font-size-sm margin-top-md display-none-print display-none-desktop" data-test-id="site-user-feedback-footer" data-bi-name="site-feedback-section">
+			<hr class="hr">
+			<h2 id="ms--feedback" class="title is-3">Feedback</h2>
+			<div class="display-flex flex-wrap-wrap align-items-center">
+				<p class="font-weight-semibold margin-xxs margin-left-none">
+					Was this page helpful?
+				</p>
+				<div class="buttons">
+					<button class="thumb-rating-button like button button-primary button-sm" data-test-id="footer-rating-yes" data-binary-rating-response="rating-yes" type="button" title="This article is helpful" data-bi-name="button-rating-yes" aria-pressed="false">
+						<span class="icon" aria-hidden="true">
+							<span class="docon docon-like"></span>
+						</span>
+						<span>Yes</span>
+					</button>
+					<button class="thumb-rating-button dislike button button-primary button-sm" id="standard-rating-no-button" data-test-id="footer-rating-no" data-binary-rating-response="rating-no" type="button" title="This article is not helpful" data-bi-name="button-rating-no" aria-pressed="false">
+						<span class="icon" aria-hidden="true">
+							<span class="docon docon-dislike"></span>
+						</span>
+						<span>No</span>
+					</button>
+					<details class="popover popover-top" id="mobile-help-popover" data-test-id="footer-feedback-popover">
+						<summary class="thumb-rating-button dislike button button-primary button-sm" data-test-id="details-footer-rating-no" data-binary-rating-response="rating-no" title="This article is not helpful" data-bi-name="button-rating-no" aria-pressed="false" data-bi-an="feedback-unhelpful-popover">
+							<span class="icon" aria-hidden="true">
+								<span class="docon docon-dislike"></span>
+							</span>
+							<span>No</span>
+						</summary>
+						<div class="popover-content width-200 width-300-tablet" role="dialog" aria-labelledby="popover-heading" aria-describedby="popover-description">
+							<p id="popover-heading" class="font-size-lg margin-bottom-xxs font-weight-semibold">
+								Need help with this topic?
+							</p>
+							<p id="popover-description" class="font-size-sm margin-bottom-xs">
+								Want to try using Ask Learn to clarify or guide you through this topic?
+							</p>
+							
+		<div class="buttons flex-direction-row flex-wrap justify-content-center gap-xxs">
+			<div>
+		<button class="button button-sm border inner-focus display-none margin-right-xxs" data-bi-name="ask-learn-assistant-entry-troubleshoot" data-test-id="ask-learn-assistant-modal-entry-mobile-feedback" data-ask-learn-modal-entry-feedback="" data-bi-an="feedback-unhelpful-popover" type="button" style="min-width: max-content;" aria-expanded="false" aria-label="Ask Learn">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+		</button>
+		<button class="button button-sm display-inline-flex display-none-desktop flex-shrink-0 margin-right-xxs border-color-ask-learn margin-right-xxs" data-bi-name="ask-learn-assistant-entry-troubleshoot" data-bi-an="feedback-unhelpful-popover" data-test-id="ask-learn-assistant-modal-entry-tablet-feedback" data-ask-learn-modal-entry-feedback="" type="button" style="min-width: max-content;" aria-expanded="false">
+			<span class="icon font-size-lg" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+			<span>Ask Learn</span>
+		</button>
+		<button class="button button-sm display-none flex-shrink-0 display-inline-flex-desktop margin-right-xxs border-color-ask-learn" data-bi-name="ask-learn-assistant-entry-troubleshoot" data-bi-an="feedback-unhelpful-popover" data-test-id="ask-learn-assistant-flyout-entry-feedback" data-ask-learn-flyout-entry-show-only="" data-flyout-button="toggle" type="button" style="min-width: max-content;" aria-expanded="false" aria-controls="ask-learn-flyout">
+			<span class="icon font-size-lg" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+			<span>Ask Learn</span>
+		</button>
+	</div>
+			<button type="button" class="button button-sm margin-right-xxs" data-help-option="suggest-fix" data-bi-name="feedback-suggest" data-bi-an="feedback-unhelpful-popover" data-test-id="suggest-fix">
+				<span class="icon" aria-hidden="true">
+					<span class="docon docon-feedback"></span>
+				</span>
+				<span> Suggest a fix? </span>
+			</button>
+		</div>
+	
+						</div>
+					</details>
+				</div>
+			</div>
+		</section>
+		<!-- end feedback section -->
+	
+				</div>
+				
+		<div id="ms--additional-resources-mobile" class="display-none-print">
+			<hr class="hr">
+			<h2 id="ms--additional-resources-mobile-heading" class="title is-3">
+				Additional resources
+			</h2>
+			
+		<section id="right-rail-recommendations-mobile" class="" data-bi-name="recommendations"></section>
+	 
+		<section id="right-rail-training-mobile" class="" data-bi-name="learning-resource-card"><!----> <article class="margin-top-md margin-top-sm-desktop"><!----><p class="font-weight-semibold font-size-md display-flex align-items-center"><span class="icon margin-right-xxs" aria-hidden="true"><span class="docon docon-cube-cone-ball-shapes"></span></span>Training<!----></p><div class="margin-top-xs position-relative"><!----><!----><div class="position-relative margin-top-xs"><!----> <p class="has-line-height-reset color-text-subtle font-size-xs font-weight-semibold"><!---->Learning path<!----></p> <p class="line-clamp-3"><a class="display-block inner-focus font-weight-semibold font-size-sm has-line-height-reset stretched-link" href="https://learn.microsoft.com/en-us/training/paths/introduction-cloud-infrastructure-apply-azure-skills-guided-projects/?source=recommendations"><!---->Introduction to Cloud Infrastructure: Apply Azure Skills in Guided Projects - Training<!----></a></p>  <p class="font-size-sm has-line-height-reset color-text-subtle margin-top-xxs line-clamp-3"><!---->Hands-on guided projects that are part of the Azure Infrastructure fundamentals content.<!----></p><!----></div><!----><div class="position-relative margin-top-sm"><!----> <p class="has-line-height-reset color-text-subtle font-size-xs font-weight-semibold"><!---->Certification<!----></p> <p class="line-clamp-3"><a class="display-block inner-focus font-weight-semibold font-size-sm has-line-height-reset stretched-link" href="https://learn.microsoft.com/en-us/credentials/certifications/agentic-ai-business-solutions-architect/?source=recommendations"><!---->Microsoft Certified: Agentic AI Business Solutions Architect Expert - Certifications<!----></a></p>  <p class="font-size-sm has-line-height-reset color-text-subtle margin-top-xxs line-clamp-3"><!---->As an AI-first solution architect, you lead the transformation of enterprise operations by envisioning and implementing AI-powered architecture.<!----></p><!----></div><!----><!----></div><!----></article><!----></section>
+	 
+		<section id="right-rail-events-mobile" class="" data-bi-name="events-card"></section>
+	
+		</div>
+	 
+		<div id="article-metadata-footer" data-bi-name="article-metadata-footer" data-test-id="article-metadata-footer" class="page-metadata-container">
+			<hr class="hr">
+			<ul class="metadata page-metadata" data-bi-name="page info" lang="en-us" dir="ltr">
+				<li class="visibility-hidden-visual-diff">
+			<span class="badge badge-sm text-wrap-pretty">
+				<span>Last updated on <local-time format="twoDigitNumeric" datetime="2026-11-17T19:39:00.000Z" data-article-date-source="calculated" class="">11/17/2026</local-time></span>
+			</span>
+		</li>
+			</ul>
+		</div>
+	
+			</div>
+		
+				</main>
+				<aside id="layout-body-aside" class="layout-body-aside  " data-bi-name="aside" aria-label="Additional resources">
+					
+		<div id="ms--additional-resources" class="right-container padding-sm display-none display-block-desktop height-full" data-bi-name="pageactions">
+			<div id="affixed-right-container" data-bi-name="right-column" class="position-sticky" style="top: 8px; max-height: 99795.5px; height: calc(-172.5px + 100vh);">
+				
+		<nav id="side-doc-outline" class="doc-outline border-bottom padding-bottom-xs margin-bottom-xs scrollbar-width-thin" data-bi-name="intopic toc" aria-label="In this article" style="overflow: auto; max-height: calc(100% - 40.5px);"><!----><h2 class="title is-6 margin-top-xxs margin-bottom-xs"><!---->In this article<!----></h2> <ol id="right-rail-in-this-article-list" class="padding-right-xxs"><!----><!----><li class="border-left-md padding-left-xxs border-color-primary"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#overview-of-plans" class="font-weight-semibold color-text" aria-current="true"><!---->Overview of plans<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#operating-systemruntime" class="color-text-subtle"><!---->Operating system support<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#timeout" class="color-text-subtle"><!---->Function app timeout duration<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#language-support" class="color-text-subtle"><!---->Language support<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#scale" class="color-text-subtle"><!---->Scale<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#cold-start-behavior" class="color-text-subtle"><!---->Cold start behavior<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#service-limits" class="color-text-subtle"><!---->Service limits<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#networking-features" class="color-text-subtle"><!---->Networking features<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs "><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#certificates" class="color-text-subtle"><!---->Certificates<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#post-quantum-tls-key-exchange" class="color-text-subtle"><!---->Post-quantum TLS key exchange<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#billing" class="color-text-subtle"><!---->Billing<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#limitations-for-creating-new-function-apps-in-an-existing-resource-group" class="color-text-subtle"><!---->Limitations for creating new function apps in an existing resource group<!----></a></li><!----><li class="border-left-md border-color-transparent padding-left-xxs expandable"><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#next-steps" class="color-text-subtle"><!---->Next steps<!----></a></li><!----><!----></ol> <button type="button" aria-expanded="false" data-show-more="" class="link-button font-weight-semibold font-size-sm margin-top-xxs margin-left-xxs" aria-controls="right-rail-in-this-article-list" data-title="Show 4 more" data-bi-name="show-more-btn"><span class="show-more-text "><!---->Show 4 more<!----></span><!----></button>  <!----></nav>
+	
+				<!-- Feedback -->
+				
+		<section id="ms--site-user-feedback-right-rail" class="font-size-sm display-none-print" data-test-id="site-user-feedback-right-rail" data-bi-name="site-feedback-right-rail">
+			<div class="display-flex flex-wrap-wrap align-items-center">
+				<p class="font-weight-semibold margin-xxs margin-left-none">
+					Was this page helpful?
+				</p>
+				<div class="display-flex flex-wrap-nowrap">
+					<button class="thumb-rating-button like inner-focus" data-test-id="right-rail-rating-yes" data-binary-rating-response="rating-yes" type="button" title="This article is helpful" aria-label="This article is helpful" data-bi-name="button-rating-yes" aria-pressed="false">
+						<span class="icon" aria-hidden="true">
+							<span class="docon docon-like"></span>
+						</span>
+					</button>
+					<button class="thumb-rating-button dislike inner-focus" id="right-rail-no-button" data-test-id="right-rail-rating-no" data-binary-rating-response="rating-no" type="button" title="This article is not helpful" aria-label="This article is not helpful" data-bi-name="button-rating-no" aria-pressed="false">
+						<span class="icon" aria-hidden="true">
+							<span class="docon docon-dislike"></span>
+						</span>
+					</button>
+					<details class="popover popover-right" id="help-popover" data-test-id="feedback-popover">
+						<summary tabindex="0" class="thumb-rating-button dislike inner-focus" data-test-id="details-right-rail-rating-no" data-binary-rating-response="rating-no" title="This article is not helpful" aria-label="This article is not helpful" data-bi-name="button-rating-no" aria-pressed="false" data-bi-an="feedback-unhelpful-popover">
+							<span class="icon" aria-hidden="true">
+								<span class="docon docon-dislike"></span>
+							</span>
+						</summary>
+						<div class="popover-content width-200 width-300-tablet" role="dialog" aria-labelledby="popover-heading-right-rail" aria-describedby="popover-description-right-rail">
+							<p id="popover-heading-right-rail" class="font-size-lg margin-bottom-xxs font-weight-semibold">
+								Need help with this topic?
+							</p>
+							<p id="popover-description-right-rail" class="font-size-sm margin-bottom-xs">
+								Want to try using Ask Learn to clarify or guide you through this topic?
+							</p>
+							
+		<div class="buttons flex-direction-row flex-wrap justify-content-center gap-xxs">
+			<div>
+		<button class="button button-sm border inner-focus display-none margin-right-xxs" data-bi-name="ask-learn-assistant-entry-troubleshoot" data-test-id="ask-learn-assistant-modal-entry-mobile-feedback" data-ask-learn-modal-entry-feedback="" data-bi-an="feedback-unhelpful-popover" type="button" style="min-width: max-content;" aria-expanded="false" aria-label="Ask Learn">
+			<span class="icon" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+		</button>
+		<button class="button button-sm display-inline-flex display-none-desktop flex-shrink-0 margin-right-xxs border-color-ask-learn margin-right-xxs" data-bi-name="ask-learn-assistant-entry-troubleshoot" data-bi-an="feedback-unhelpful-popover" data-test-id="ask-learn-assistant-modal-entry-tablet-feedback" data-ask-learn-modal-entry-feedback="" type="button" style="min-width: max-content;" aria-expanded="false">
+			<span class="icon font-size-lg" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+			<span>Ask Learn</span>
+		</button>
+		<button class="button button-sm display-none flex-shrink-0 display-inline-flex-desktop margin-right-xxs border-color-ask-learn" data-bi-name="ask-learn-assistant-entry-troubleshoot" data-bi-an="feedback-unhelpful-popover" data-test-id="ask-learn-assistant-flyout-entry-feedback" data-ask-learn-flyout-entry-show-only="" data-flyout-button="toggle" type="button" style="min-width: max-content;" aria-expanded="false" aria-controls="ask-learn-flyout">
+			<span class="icon font-size-lg" aria-hidden="true">
+				<span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span>
+			</span>
+			<span>Ask Learn</span>
+		</button>
+	</div>
+			<button type="button" class="button button-sm margin-right-xxs" data-help-option="suggest-fix" data-bi-name="feedback-suggest" data-bi-an="feedback-unhelpful-popover" data-test-id="suggest-fix">
+				<span class="icon" aria-hidden="true">
+					<span class="docon docon-feedback"></span>
+				</span>
+				<span> Suggest a fix? </span>
+			</button>
+		</div>
+	
+						</div>
+					</details>
+				</div>
+			</div>
+		</section>
+	
+			</div>
+		</div>
+	
+			  </aside> <section id="layout-body-flyout" class="layout-body-flyout " data-bi-name="flyout">
+					 <div class="height-full border-left background-color-body-medium" id="ask-learn-flyout"><!----><article class="chat-container  position-sticky top-0 " data-chat-container-name="ask-learn-flyout" data-test-id="chat-login-ask-learn-flyout"><div class="chat-container-header"><header class="display-flex justify-content-center align-items-center padding-xs"><h2 class="font-size-md padding-right-xxs"><!----><div class="font-weight-semibold"><span class="icon" aria-hidden="true"><span class="docon docon-chat-sparkle-fill gradient-ask-learn-logo"></span></span><span><!---->Ask Learn<!----></span></div><!----></h2><span class="badge badge-filled badge-sm"><!---->Preview<!----></span><div class="margin-left-auto display-flex flex-wrap-no-wrap align-items-stretch"><!----><button type="button" class="button button-clear inner-focus modal-close" data-flyout-button="close" data-autofocus="" data-bi-an="ask-learn-assistant" data-bi-name="close-chat" aria-label="Close"><span class="icon" aria-hidden="true"><span class="docon docon-navigate-close"></span></span></button><!----></div></header></div><div class="text-align-center padding-top-xl padding-inline-md"><p class="margin-bottom-lg"><!---->Ask Learn is an AI assistant that can answer questions, clarify concepts, and define terms using trusted Microsoft documentation.<!----></p><p class="margin-bottom-lg"><!---->Please sign in to use Ask Learn.<!----></p><a href="https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale#" class="docs-sign-in button button-primary button-filled button-sm"><!---->Sign in<!----></a></div></article><!----></div>
+			  </section> <div class="layout-body-footer " data-bi-name="layout-footer">
+		<footer id="footer" data-test-id="footer" data-bi-name="footer" class="footer-layout padding-xs padding-sm-desktop has-default-focus border-top" role="contentinfo">
+			<div class="display-flex gap-xs flex-wrap-wrap is-full-height padding-right-lg-desktop">
+				
+		<a data-mscc-ic="false" href="https://learn.microsoft.com/en-us/locale?target=https%3A%2F%2Flearn.microsoft.com%2Fen-us%2Fazure%2Fazure-functions%2Ffunctions-scale" data-bi-name="select-locale" class="locale-selector-link flex-shrink-0 button button-sm button-clear external-link-indicator" id="" title="" aria-label="Content language selector. Currently set to English (United States)."><span class="icon" aria-hidden="true"><span class="docon docon-world"></span></span><span class="local-selector-link-text">English (United States)</span></a>
+	 <div class="ccpa-privacy-link" data-ccpa-privacy-link="">
+		
+		<a data-mscc-ic="false" href="https://aka.ms/yourcaliforniaprivacychoices" data-bi-name="your-privacy-choices" class="button button-sm button-clear flex-shrink-0 external-link-indicator" id="" title="">
+		<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 14" xml:space="preserve" height="16" width="43" aria-hidden="true" focusable="false">
+			<path d="M7.4 12.8h6.8l3.1-11.6H7.4C4.2 1.2 1.6 3.8 1.6 7s2.6 5.8 5.8 5.8z" style="fill-rule:evenodd;clip-rule:evenodd;fill:#fff"></path>
+			<path d="M22.6 0H7.4c-3.9 0-7 3.1-7 7s3.1 7 7 7h15.2c3.9 0 7-3.1 7-7s-3.2-7-7-7zm-21 7c0-3.2 2.6-5.8 5.8-5.8h9.9l-3.1 11.6H7.4c-3.2 0-5.8-2.6-5.8-5.8z" style="fill-rule:evenodd;clip-rule:evenodd;fill:#06f"></path>
+			<path d="M24.6 4c.2.2.2.6 0 .8L22.5 7l2.2 2.2c.2.2.2.6 0 .8-.2.2-.6.2-.8 0l-2.2-2.2-2.2 2.2c-.2.2-.6.2-.8 0-.2-.2-.2-.6 0-.8L20.8 7l-2.2-2.2c-.2-.2-.2-.6 0-.8.2-.2.6-.2.8 0l2.2 2.2L23.8 4c.2-.2.6-.2.8 0z" style="fill:#fff"></path>
+			<path d="M12.7 4.1c.2.2.3.6.1.8L8.6 9.8c-.1.1-.2.2-.3.2-.2.1-.5.1-.7-.1L5.4 7.7c-.2-.2-.2-.6 0-.8.2-.2.6-.2.8 0L8 8.6l3.8-4.5c.2-.2.6-.2.9 0z" style="fill:#06f"></path>
+		</svg>
+	
+			<span>Your Privacy Choices</span></a>
+	
+	</div>
+				<div class="flex-shrink-0">
+		<div class="dropdown has-caret-up">
+			<button data-test-id="theme-selector-button" class="dropdown-trigger button button-clear button-sm inner-focus theme-dropdown-trigger" aria-controls="{{ themeMenuId }}" aria-haspopup="true" aria-expanded="false" data-bi-name="theme">
+				<span class="icon" aria-hidden="true"><span class="docon docon-sun"></span></span>
+				<span>Theme</span>
+				<span class="icon expanded-indicator" aria-hidden="true">
+					<span class="docon docon-chevron-down-light"></span>
+				</span>
+			</button>
+			<div class="dropdown-menu" id="{{ themeMenuId }}" role="menu">
+				<ul class="theme-selector padding-xxs" data-test-id="theme-dropdown-menu" role="none">
+					<li class="theme display-block" role="none">
+						<button class="button button-clear button-sm theme-control button-block justify-content-flex-start text-align-left is-selected" role="menuitemradio" aria-checked="true" data-theme-to="light" tabindex="-1">
+							<span class="theme-light margin-right-xxs">
+								<span class="theme-selector-icon border display-inline-block has-body-background" aria-hidden="true">
+									<svg class="svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 14">
+										<rect width="22" height="14" class="has-fill-body-background"></rect>
+										<rect x="5" y="5" width="12" height="4" class="has-fill-secondary"></rect>
+										<rect x="5" y="2" width="2" height="1" class="has-fill-secondary"></rect>
+										<rect x="8" y="2" width="2" height="1" class="has-fill-secondary"></rect>
+										<rect x="11" y="2" width="3" height="1" class="has-fill-secondary"></rect>
+										<rect x="1" y="1" width="2" height="2" class="has-fill-secondary"></rect>
+										<rect x="5" y="10" width="7" height="2" rx="0.3" class="has-fill-primary"></rect>
+										<rect x="19" y="1" width="2" height="2" rx="1" class="has-fill-secondary"></rect>
+									</svg>
+								</span>
+							</span>
+							<span> Light </span>
+						</button>
+					</li>
+					<li class="theme display-block" role="none">
+						<button class="button button-clear button-sm theme-control button-block justify-content-flex-start text-align-left" role="menuitemradio" aria-checked="false" data-theme-to="dark" tabindex="-1">
+							<span class="theme-dark margin-right-xxs">
+								<span class="border theme-selector-icon display-inline-block has-body-background" aria-hidden="true">
+									<svg class="svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 14">
+										<rect width="22" height="14" class="has-fill-body-background"></rect>
+										<rect x="5" y="5" width="12" height="4" class="has-fill-secondary"></rect>
+										<rect x="5" y="2" width="2" height="1" class="has-fill-secondary"></rect>
+										<rect x="8" y="2" width="2" height="1" class="has-fill-secondary"></rect>
+										<rect x="11" y="2" width="3" height="1" class="has-fill-secondary"></rect>
+										<rect x="1" y="1" width="2" height="2" class="has-fill-secondary"></rect>
+										<rect x="5" y="10" width="7" height="2" rx="0.3" class="has-fill-primary"></rect>
+										<rect x="19" y="1" width="2" height="2" rx="1" class="has-fill-secondary"></rect>
+									</svg>
+								</span>
+							</span>
+							<span> Dark </span>
+						</button>
+					</li>
+					<li class="theme display-block" role="none">
+						<button class="button button-clear button-sm theme-control button-block justify-content-flex-start text-align-left" role="menuitemradio" aria-checked="false" data-theme-to="high-contrast" tabindex="-1">
+							<span class="theme-high-contrast margin-right-xxs">
+								<span class="border theme-selector-icon display-inline-block has-body-background" aria-hidden="true">
+									<svg class="svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 14">
+										<rect width="22" height="14" class="has-fill-body-background"></rect>
+										<rect x="5" y="5" width="12" height="4" class="has-fill-secondary"></rect>
+										<rect x="5" y="2" width="2" height="1" class="has-fill-secondary"></rect>
+										<rect x="8" y="2" width="2" height="1" class="has-fill-secondary"></rect>
+										<rect x="11" y="2" width="3" height="1" class="has-fill-secondary"></rect>
+										<rect x="1" y="1" width="2" height="2" class="has-fill-secondary"></rect>
+										<rect x="5" y="10" width="7" height="2" rx="0.3" class="has-fill-primary"></rect>
+										<rect x="19" y="1" width="2" height="2" rx="1" class="has-fill-secondary"></rect>
+									</svg>
+								</span>
+							</span>
+							<span> High contrast </span>
+						</button>
+					</li>
+				</ul>
+			</div>
+		</div>
+	</div>
+			</div>
+			<ul class="links" data-bi-name="footerlinks">
+				<li class="manage-cookies-holder"></li>
+				<li>
+		
+		<a data-mscc-ic="false" href="https://learn.microsoft.com/en-us/principles-for-ai-generated-content" data-bi-name="aiDisclaimer" class=" external-link-indicator" id="" title="">AI Disclaimer</a>
+	
+	</li><li>
+		
+		<a data-mscc-ic="false" href="https://learn.microsoft.com/en-us/previous-versions/" data-bi-name="archivelink" class=" external-link-indicator" id="" title="">Previous Versions</a>
+	
+	</li> <li>
+		
+		<a data-mscc-ic="false" href="https://techcommunity.microsoft.com/t5/microsoft-learn-blog/bg-p/MicrosoftLearnBlog" data-bi-name="bloglink" class=" external-link-indicator" id="" title="">Blog</a>
+	
+	</li> <li>
+		
+		<a data-mscc-ic="false" href="https://learn.microsoft.com/en-us/contribute" data-bi-name="contributorGuide" class=" external-link-indicator" id="" title="">Contribute</a>
+	
+	</li><li>
+		
+		<a data-mscc-ic="false" href="https://go.microsoft.com/fwlink/?LinkId=521839" data-bi-name="privacy" class=" external-link-indicator" id="" title="">Privacy</a>
+	
+	</li><li>
+		
+		<a data-mscc-ic="false" href="https://go.microsoft.com/fwlink/?linkid=2259814" data-bi-name="consumer-health-privacy" class=" external-link-indicator" id="" title="">Consumer Health Privacy</a>
+	
+	</li><li>
+		
+		<a data-mscc-ic="false" href="https://learn.microsoft.com/en-us/legal/termsofuse" data-bi-name="termsofuse" class=" external-link-indicator" id="" title="">Terms of Use</a>
+	
+	</li><li>
+		
+		<a data-mscc-ic="false" href="https://www.microsoft.com/legal/intellectualproperty/Trademarks/" data-bi-name="trademarks" class=" external-link-indicator" id="" title="">Trademarks</a>
+	
+	</li>
+				<li>© Microsoft 2026</li>
+			</ul>
+		</footer>
+	
+			<noscript><img src="https://learn.microsoft.com/akam/13/pixel_d847c2e?a=dD1hMmEyYTQyYTZlOGE5NzMxZWYxYmVkNzRkZjg3NjA1MDczY2M1YzE5JmpzPW9mZg==" style="visibility: hidden; position: absolute; left: -999px; top: -999px;" /></noscript>
+		</div></body></html>

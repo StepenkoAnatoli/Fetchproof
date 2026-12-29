@@ -1,0 +1,41 @@
+{
+  "topic": "Stripe and Adyen currency minor-unit amount encoding rules for USD, JPY, CLP, CVE, IDR, ISK, UGX, HUF, TWD, and BHD across charges, manual payouts, and Checkout payments",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 5,
+  "maxSearches": 2,
+  "prefer": [
+    "docs.stripe.com",
+    "docs.adyen.com"
+  ],
+  "queries": [
+    {
+      "q": "site:docs.stripe.com/currencies HUF TWD ISK UGX payout zero-decimal",
+      "why": "U-1",
+      "prefer": [
+        "docs.stripe.com"
+      ]
+    },
+    {
+      "q": "site:docs.adyen.com currency-codes minor units BHD CLP CVE IDR ISK UGX HUF TWD",
+      "why": "U-3",
+      "prefer": [
+        "docs.adyen.com"
+      ]
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://docs.stripe.com/currencies",
+      "type": "P",
+      "why": "U-1"
+    },
+    {
+      "url": "https://docs.adyen.com/development-resources/currency-codes",
+      "type": "P",
+      "why": "U-3"
+    }
+  ]
+}

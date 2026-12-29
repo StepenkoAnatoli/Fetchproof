@@ -1,0 +1,21 @@
+{
+  "task": "H02",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582512,
+  "end_epoch": 1798582601,
+  "elapsed_s": 89,
+  "firecrawl_commands": [
+    "firecrawl search \"site:learn.microsoft.com Azure Functions Flex Consumption hosting plan scaling groups always ready quota\" --limit 5",
+    "firecrawl search \"site:learn.microsoft.com Azure Functions Flex Consumption billing metering free grant GB-s minimum\" --limit 5",
+    "firecrawl scrape https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan --only-main-content",
+    "firecrawl scrape https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling --only-main-content",
+    "firecrawl scrape https://azure.microsoft.com/en-us/pricing/details/functions/ --only-main-content",
+    "firecrawl scrape 'https://learn.microsoft.com/en-us/azure/azure-functions/functions-consumption-costs?tabs=flex-consumption-plan' --only-main-content"
+  ],
+  "credits_before": 1909,
+  "credits_after": 1886,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against Microsoft Learn Flex Consumption hosting, event-driven scaling, consumption-costs, and Azure Functions pricing pages."
+}

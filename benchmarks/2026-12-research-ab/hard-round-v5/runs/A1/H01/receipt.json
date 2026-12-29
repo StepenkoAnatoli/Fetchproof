@@ -1,0 +1,19 @@
+{
+  "task": "H01",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582430,
+  "end_epoch": 1798582505,
+  "elapsed_s": 75,
+  "firecrawl_commands": [
+    "firecrawl search \"site:cloud.google.com/pubsub/pricing\" --limit 5",
+    "firecrawl search \"site:cloud.google.com/pubsub/quotas\" --limit 5",
+    "firecrawl scrape https://cloud.google.com/pubsub/pricing --only-main-content",
+    "firecrawl scrape https://docs.cloud.google.com/pubsub/quotas --only-main-content"
+  ],
+  "credits_before": 1915,
+  "credits_after": 1909,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against official Google Cloud Pub/Sub pricing and quotas documentation."
+}

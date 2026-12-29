@@ -1,0 +1,33 @@
+{
+  "topic": "Kubernetes PodDisruptionBudget v1.24 to v1.25 migration, maxUnavailable rounding, v1.36 unhealthyPodEvictionPolicy, and disruption scope",
+  "notes": "Collect official Kubernetes PDB configuration, disruptions concepts, and API deprecation guide docs.",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 5,
+  "maxSearches": 1,
+  "prefer": [
+    "kubernetes.io"
+  ],
+  "queries": [
+    {
+      "q": "site:kubernetes.io PodDisruptionBudget \"policy/v1beta1\" \"empty\" selector \"v1.25\"",
+      "why": "Closes U-01"
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://kubernetes.io/docs/tasks/run-application/configure-pdb/",
+      "why": "Closes U-01, U-02, U-03"
+    },
+    {
+      "url": "https://kubernetes.io/docs/concepts/workloads/pods/disruptions/",
+      "why": "Closes U-02, U-04"
+    },
+    {
+      "url": "https://kubernetes.io/docs/reference/using-api/deprecation-guide/",
+      "why": "Closes U-01"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "task": "H03",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582608,
+  "end_epoch": 1798582723,
+  "elapsed_s": 115,
+  "firecrawl_commands": [
+    "firecrawl search \"site:docs.python.org/3.13/library/sqlite3.html autocommit transaction control\" --limit 3",
+    "firecrawl search \"site:sqlite.org/foreignkeys.html PRAGMA foreign_keys transaction deferred\" --limit 3",
+    "firecrawl scrape https://docs.python.org/3.13/library/sqlite3.html --only-main-content",
+    "firecrawl scrape https://sqlite.org/foreignkeys.html --only-main-content"
+  ],
+  "credits_before": 1886,
+  "credits_after": 1865,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against Python 3.13 sqlite3 docs and SQLite foreignkeys.html; 8/8 offline unittest tests passed on CPython 3.13.5."
+}

@@ -1,0 +1,9 @@
+# Evidence
+
+One row per fetched page. `Raw` points at the cached page text under `research/raw/`,
+which is what makes the claim checkable - a row without raw evidence fails preflight.
+
+| ID | Retrieved | Type | URL | Finding | Raw |
+|---|---|---|---|---|---|
+| E-01 | 2026-12-29 | P | https://docs.python.org/3.13/library/sqlite3.html | Official Python 3.13 sqlite3 docs: modern PEP 249 transaction control uses `Connection.autocommit = False` (recommended over legacy `isolation_level`), which ensures a transaction is always open (connect, commit, and rollback each implicitly open a `BEGIN DEFERRED` transaction); `autocommit = True` enables SQLite autocommit mode (no open transaction); `with con:` commits or rolls back on exit but does NOT close the connection, and Python 3.13 emits a ResourceWarning if `close()` is not called [quote: The recommended way of controlling transaction behaviour is through the `Connection.autocommit` attribute] [quote: The context manager neither implicitly opens a new transaction nor closes the connection.] | research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.md |
+| E-02 | 2026-12-29 | P | https://www.sqlite.org/foreignkeys.html | Official SQLite Foreign Key Support docs: foreign keys are disabled by default and enabled per connection with `PRAGMA foreign_keys = ON;`; changing `PRAGMA foreign_keys` inside a multi-statement transaction (when not in autocommit mode) silently does nothing [quote: It is not possible to enable or disable foreign key constraints in the middle of a] [quote: Attempting to do so does not return an error; it simply has no effect.]; `DEFERRABLE INITIALLY DEFERRED` defers foreign key enforcement until transaction COMMIT. | research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.md |

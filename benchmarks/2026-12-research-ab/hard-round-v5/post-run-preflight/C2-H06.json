@@ -1,0 +1,115 @@
+{
+  "note": "Post-run verification on a sandbox copy; not a log saved during the original run.",
+  "run": "C2",
+  "task": "H06",
+  "exit_code": 0,
+  "seconds": 0.2747,
+  "stdout": {
+    "pass": true,
+    "counts": {
+      "pass": 12,
+      "warn": 4,
+      "fail": 0
+    },
+    "evidencePolicy": "pluralist",
+    "findings": [
+      {
+        "severity": "pass",
+        "check": "discovery-contract",
+        "rule": "contract",
+        "detail": "4 unknowns, all with a valid status"
+      },
+      {
+        "severity": "pass",
+        "check": "citations",
+        "rule": "citations",
+        "detail": "5 evidence rows, each with a cached page; 4 quotes found in their capture"
+      },
+      {
+        "severity": "pass",
+        "check": "provenance",
+        "rule": "chain-intact",
+        "detail": "chain of 6 entries verifies"
+      },
+      {
+        "severity": "pass",
+        "check": "transport-provenance",
+        "rule": "transport",
+        "detail": "every cited capture names its transport"
+      },
+      {
+        "severity": "pass",
+        "check": "gate-integrity",
+        "rule": "gate",
+        "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+      },
+      {
+        "severity": "pass",
+        "check": "unknown-closure",
+        "rule": "closure",
+        "detail": "4 closed, 0 known-unknown"
+      },
+      {
+        "severity": "pass",
+        "check": "subtopic-coverage",
+        "rule": "coverage",
+        "detail": "9 subtopics, every universal dimension present"
+      },
+      {
+        "severity": "pass",
+        "check": "capture-completeness",
+        "rule": "completeness",
+        "detail": "no closed unknown rests on a partial capture alone"
+      },
+      {
+        "severity": "pass",
+        "check": "evidence-supersession",
+        "rule": "supersession",
+        "detail": "no evidence row has been re-collected"
+      },
+      {
+        "severity": "pass",
+        "check": "collection-attempts",
+        "rule": "attempts",
+        "detail": "every known-unknown was reached for"
+      },
+      {
+        "severity": "pass",
+        "check": "hygiene",
+        "rule": "hygiene",
+        "detail": "no duplicate rows, no uncited captures"
+      },
+      {
+        "severity": "pass",
+        "check": "corpus-shape",
+        "rule": "shape",
+        "detail": "the corpus parses cleanly"
+      },
+      {
+        "severity": "warn",
+        "check": "corroboration",
+        "rule": "one-voice",
+        "detail": "U-1 cites 2 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+      },
+      {
+        "severity": "warn",
+        "check": "corroboration",
+        "rule": "one-voice",
+        "detail": "U-2 cites 2 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+      },
+      {
+        "severity": "warn",
+        "check": "corroboration",
+        "rule": "one-voice",
+        "detail": "U-3 cites 2 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+      },
+      {
+        "severity": "warn",
+        "check": "corroboration",
+        "rule": "one-voice",
+        "detail": "U-4 cites 2 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+      }
+    ]
+  },
+  "stderr": ""
+}

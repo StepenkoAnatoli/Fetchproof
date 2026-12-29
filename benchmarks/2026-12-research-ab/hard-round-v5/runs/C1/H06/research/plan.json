@@ -1,0 +1,34 @@
+{
+  "topic": "Android 14 target SDK 34 SCHEDULE_EXACT_ALARM, USE_EXACT_ALARM, backup restore vs OTA upgrade, and OnAlarmListener",
+  "notes": "Collect official Android 14 exact alarm behavior change docs and AlarmManager scheduling/API docs.",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 5,
+  "maxSearches": 1,
+  "prefer": [
+    "developer.android.com",
+    "support.google.com"
+  ],
+  "queries": [
+    {
+      "q": "site:developer.android.com OnAlarmListener SCHEDULE_EXACT_ALARM process",
+      "why": "Closes U-04"
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://developer.android.com/about/versions/14/changes/schedule-exact-alarms",
+      "why": "Closes U-01, U-02, U-03"
+    },
+    {
+      "url": "https://developer.android.com/develop/background-work/services/alarms/schedule",
+      "why": "Closes U-01, U-03, U-04"
+    },
+    {
+      "url": "https://developer.android.com/reference/android/app/AlarmManager",
+      "why": "Closes U-04"
+    }
+  ]
+}

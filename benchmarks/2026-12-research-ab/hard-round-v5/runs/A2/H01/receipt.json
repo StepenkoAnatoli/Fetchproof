@@ -1,0 +1,19 @@
+{
+  "task": "H01",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798584015,
+  "end_epoch": 1798584105,
+  "elapsed_s": 90,
+  "firecrawl_commands": [
+    "firecrawl scrape \"https://cloud.google.com/pubsub/pricing\" --only-main-content",
+    "firecrawl scrape \"https://cloud.google.com/pubsub/quotas\" --only-main-content",
+    "firecrawl scrape \"https://cloud.google.com/pubsub/pricing\" --only-main-content -o /tmp/h01_pricing.md",
+    "firecrawl scrape \"https://cloud.google.com/pubsub/quotas\" --only-main-content -o /tmp/h01_quotas.md"
+  ],
+  "credits_before": 1674,
+  "credits_after": 1659,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "4 firecrawl scrape calls (2 initial + 2 re-scrapes after TS session restart) of official cloud.google.com/pubsub/pricing and cloud.google.com/pubsub/quotas."
+}

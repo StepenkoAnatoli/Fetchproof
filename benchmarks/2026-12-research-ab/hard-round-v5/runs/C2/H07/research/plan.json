@@ -1,0 +1,37 @@
+{
+  "topic": "Google Play Console active devices metric definition, timezone, user vs device metrics, and Cloud Storage monthly install CSV export schema",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 6,
+  "maxSearches": 3,
+  "prefer": [
+    "support.google.com",
+    "developer.android.com"
+  ],
+  "queries": [
+    {
+      "q": "site:support.google.com/googleplay/android-developer \"Active Device Installs\" OR \"Active devices\" \"30 days\" time zone",
+      "why": "U-2",
+      "prefer": [
+        "support.google.com"
+      ]
+    },
+    {
+      "q": "site:support.google.com/googleplay/android-developer \"Installed audience\" \"Monthly active users\" OR \"Daily active users\" devices",
+      "why": "U-3",
+      "prefer": [
+        "support.google.com"
+      ]
+    },
+    {
+      "q": "site:support.google.com/googleplay/android-developer \"pubsite_prod_rev\" \"stats/installs\" \"_country.csv\" \"Active Device Installs\"",
+      "why": "U-4",
+      "prefer": [
+        "support.google.com"
+      ]
+    }
+  ],
+  "urls": []
+}

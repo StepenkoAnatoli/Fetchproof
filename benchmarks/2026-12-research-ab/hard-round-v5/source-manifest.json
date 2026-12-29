@@ -1,0 +1,677 @@
+[
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-harga-pub-sub-google-cloud-google-73b53907.md",
+    "bytes": 24755,
+    "sha256": "cbf7cb8ada13457378c542d2e2f04b324b561ae286a29a19a5d04a98595ee46e"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-harga-pub-sub-google-cloud-google-73b53907.source.html",
+    "bytes": 734851,
+    "sha256": "b1fa4a3148d08d87817ad553550be77663af1a825b160c3d23d5ba8b602eb40c"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pre-os-do-pub-sub-google-cloud-google-bdc150de.md",
+    "bytes": 27729,
+    "sha256": "51e1a7d2aa1f197fbabd9d2fd039e0e76dc980b47856988f56bb44f31be94a4d"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pre-os-do-pub-sub-google-cloud-google-bdc150de.source.html",
+    "bytes": 745921,
+    "sha256": "602c74fcf9bdb6f02bffb13070111d0925bf3817cfb6f4bb3a128653a29ce419"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-google-cloud-documentation-google-f0c43b8d.md",
+    "bytes": 16566,
+    "sha256": "a27a0c3e08f24620648703534a0881dddc3f508ae44858bbef5265e59a083feb"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-google-cloud-documentation-google-f0c43b8d.source.html",
+    "bytes": 167397,
+    "sha256": "8f9162b1015beef141ae781386179d4a48aafd3cca6d78a0a6616ad3b0fc7a4c"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-pricing-google-cloud-google-675054bc.md",
+    "bytes": 23670,
+    "sha256": "3dd593d3c0b5754c4fe4b6687dd6e74bfdaf677b8333a71572df933b3ac4d3fb"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-pricing-google-cloud-google-675054bc.source.html",
+    "bytes": 737740,
+    "sha256": "e36885d4434e6da5cb38c01e9d5f75997609fcd2a311e672bded5f7777c4c3ae"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-77c48544.md",
+    "bytes": 17117,
+    "sha256": "730e96eebc909b670c6671ce31e1a18e24b70963d92ed1fee93317f83b7d3b6f"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-77c48544.source.html",
+    "bytes": 163904,
+    "sha256": "f0fefd90a82cf9901171d273c5a90f6ea0a5ec121111f0c6cc75066427f49236"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-b2b6639b.md",
+    "bytes": 17275,
+    "sha256": "b587d5fac5a70bc128653101900c683d04adf36cafc8cdf311dc837a4ab203b1"
+  },
+  {
+    "path": "runs/C1/H01/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-b2b6639b.source.html",
+    "bytes": 165593,
+    "sha256": "7ab3318c55525d1dfe683a919018ba576592aa13d9b2feef0c17af9fb89c1ac4"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-fdb6b1fc.md",
+    "bytes": 39465,
+    "sha256": "2aa67f133b9fa070450362f546859e4456e7c28d1b2d082fadc8c24d358064a5"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-fdb6b1fc.source.html",
+    "bytes": 192564,
+    "sha256": "9d8f5fd90705495c195eb96ab435900f34db27bef9f4e8ab62e70ee4ff8916d8"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-azure-functions-scale-and-hosting-micros-microsoft-723a8f2b.md",
+    "bytes": 40123,
+    "sha256": "e351c6197c7ecf31244252f32408dc5f7f413c2ad27e9518576654854dde0895"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-azure-functions-scale-and-hosting-micros-microsoft-723a8f2b.source.html",
+    "bytes": 195795,
+    "sha256": "08ea5142733c00db40de1f3103143314494b236cbdf8f3d2510982c3c77733ec"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-create-and-manage-function-apps-in-a-fle-microsoft-d7cd5451.md",
+    "bytes": 100823,
+    "sha256": "3dfb86e7e9caefcc4e46938f61759a6575851dd21ab5eaf6e16731e44d7a0fb8"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-create-and-manage-function-apps-in-a-fle-microsoft-d7cd5451.source.html",
+    "bytes": 355779,
+    "sha256": "40d532b47dc7eb6fa508f08737233978ee1df32405660eccea6ea4972f136ffe"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-estimating-consumption-based-costs-in-az-microsoft-0e2eb5fb.md",
+    "bytes": 46296,
+    "sha256": "05bfda886f137caa90a156a46160cd6adecfb3dd065c81cf7d38e715309936e8"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-estimating-consumption-based-costs-in-az-microsoft-0e2eb5fb.source.html",
+    "bytes": 213667,
+    "sha256": "ee042248955351a7453e3f02901cea7d1ceab3652174d6e3f9c6c355b9abc49d"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-monitoring-data-reference-for-azure-func-microsoft-80dd4212.md",
+    "bytes": 28873,
+    "sha256": "271dd4dcdacca90a49b35b3d786dd739c237f97485c21ee353731e63168c9d3d"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-monitoring-data-reference-for-azure-func-microsoft-80dd4212.source.html",
+    "bytes": 178140,
+    "sha256": "b7d7c640e025408d672a469e055af74c2a9bd3460ec22a345985a135020f5fad"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-pricing-functions-microsoft-azure-microsoft-7b952c14.md",
+    "bytes": 16525,
+    "sha256": "0b7b5ff09271160682ba119425b14642b8457c921477086c062fb76d83f446ad"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-pricing-functions-microsoft-azure-microsoft-7b952c14.source.html",
+    "bytes": 668499,
+    "sha256": "3ca6a240fbe12b7b1eccfa1e56ddddb6c7c9bcd7121175fad31d7124a20fc2aa"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-reliability-in-azure-functions-microsoft-microsoft-3951b566.md",
+    "bytes": 37055,
+    "sha256": "3f205cc18fb99cc82ca6dddbf9a9c86f135095ea5b75380eba3b6b207e13029a"
+  },
+  {
+    "path": "runs/C1/H02/research/raw/2026-12-29-reliability-in-azure-functions-microsoft-microsoft-3951b566.source.html",
+    "bytes": 186736,
+    "sha256": "5230e8d6939a25797ae4326b86100f667db40d7918664b7861466309703f49df"
+  },
+  {
+    "path": "runs/C1/H03/research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.md",
+    "bytes": 40306,
+    "sha256": "a4238052d1e267bf49ab3027c61398c4fe87cc4e96a59b949215bee353832791"
+  },
+  {
+    "path": "runs/C1/H03/research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.source.html",
+    "bytes": 50151,
+    "sha256": "5c1ab2cfb9b1bc23ed47d75fa518b9ff466c7e46d90027a3d46fb331165f8da5"
+  },
+  {
+    "path": "runs/C1/H03/research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.md",
+    "bytes": 109867,
+    "sha256": "f4d00687866f7ab42629875906422b7d8c2b100619550db18f44d7e5ec542af3"
+  },
+  {
+    "path": "runs/C1/H03/research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.source.html",
+    "bytes": 351350,
+    "sha256": "fe7377da018812f0914ae4dc55a5c1af51751b59966d838ef42db954d0ecaa39"
+  },
+  {
+    "path": "runs/C1/H04/research/raw/2026-12-29-queue-a-synchronized-queue-class-python--python-48567b2b.md",
+    "bytes": 15369,
+    "sha256": "1f6ce216a6fdf0baef3681d7f50abc5f8800374d88f840face4133d78a6306c9"
+  },
+  {
+    "path": "runs/C1/H04/research/raw/2026-12-29-queue-a-synchronized-queue-class-python--python-48567b2b.source.html",
+    "bytes": 64462,
+    "sha256": "670e5a54d20cd0f886efcb4866a3e97186c0538fb6c8e8f456a1d9b05e18ef7e"
+  },
+  {
+    "path": "runs/C1/H04/research/raw/2026-12-29-queue-py-githubusercontent-afd9c515.md",
+    "bytes": 13808,
+    "sha256": "9b8ad85c6e98b9a7942da64625f7112cfcc9e5a4d450fb6d488346d02efe5dbd"
+  },
+  {
+    "path": "runs/C1/H05/research/raw/2026-12-29-currency-codes-and-minor-units-adyen-doc-adyen-948b1ee3.md",
+    "bytes": 7856,
+    "sha256": "3fa165fec4ba342da57be40fe91b27e95ba42fc970fb6cac0b0f34fb83ad841e"
+  },
+  {
+    "path": "runs/C1/H05/research/raw/2026-12-29-currency-codes-and-minor-units-adyen-doc-adyen-948b1ee3.source.html",
+    "bytes": 328432,
+    "sha256": "9f55f8d36a401b46913830a27c808d5d0538bc875cfc2d040a0e4b0d1ebdec0e"
+  },
+  {
+    "path": "runs/C1/H05/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-122e8c28.md",
+    "bytes": 14495,
+    "sha256": "305d4746524f48d830123006b431169d07b0a7d3a26679f35fb04bad7092584c"
+  },
+  {
+    "path": "runs/C1/H05/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-122e8c28.source.html",
+    "bytes": 2785422,
+    "sha256": "ca4015093078548e7469c83e116e1c65d2d7a48adbd7642c1ae5da7ab3f1fdad"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-alarmmanager-api-reference-android-devel-android-7bb310d8.md",
+    "bytes": 61087,
+    "sha256": "90c73a52cd451c106addf326927e1158f023c5e4957ed0dd627e04193bf8d876"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-alarmmanager-api-reference-android-devel-android-7bb310d8.source.html",
+    "bytes": 2479670,
+    "sha256": "e82fb74e9e25107df505c91c5c96524d10f2c16a5cbc49a7178d9e7a81bec416"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-1318cacc.md",
+    "bytes": 33062,
+    "sha256": "028728ba1964670a654b1b1310d735d6b0845e31716f7cc14041a8471f394a66"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-1318cacc.source.html",
+    "bytes": 375047,
+    "sha256": "9aba4ef9b8b4896dd80ad5bd08872a965eb14cf3bc353c6f9afbf951951a26cd"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-c1c2c121.md",
+    "bytes": 32870,
+    "sha256": "d6b6dbfc987f40cef5939cf4915e9313f99a0b7c8721a8eefb7fc3e46386763e"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-c1c2c121.source.html",
+    "bytes": 375051,
+    "sha256": "e817cc9a287d4425c56dae56a55b9f271829623c05921719ddf49d7e239d05fa"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-exact-alarms-are-denied-by-defa-android-c18f9c3b.md",
+    "bytes": 11755,
+    "sha256": "a304c97f6d647e93ddf221d2736736720f7619fb5b5130cafba4efe159ba7b07"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-exact-alarms-are-denied-by-defa-android-c18f9c3b.source.html",
+    "bytes": 287195,
+    "sha256": "54e7c523ad82b60c4af144a7cf6e4d44a121423adcfeb00a1dc1a3566f6fffc0"
+  },
+  {
+    "path": "runs/C1/H06/research/raw/2026-12-29-schedule-exact-alarms-md-android-40c5e614.md",
+    "bytes": 11365,
+    "sha256": "02b6464a9e89b57b9c63e69b04d2674ce310acebfd0005ce3fbba87a9029c150"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-a60094ec.md",
+    "bytes": 45825,
+    "sha256": "7c9ee4246180a5f5eeacaa75d61f653c2e2ed1dcace6102b3c25554aa5184c4f"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-a60094ec.source.html",
+    "bytes": 1800180,
+    "sha256": "a5f2befbb4cdece36778682e106f8cdd4e2f0bbdc4d1a4d4424dd70b08d4699c"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-monatliche-berichte-herunterladen-und-ex-google-e4669299.md",
+    "bytes": 54135,
+    "sha256": "4ac6b48bb120af49ed00216c69d9cd0128b1d871cd4e37e1bda19cbb3cd00a02"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-monatliche-berichte-herunterladen-und-ex-google-e4669299.source.html",
+    "bytes": 1811476,
+    "sha256": "0a043f55ed0ef6af0bedbb92dae64c0da9545175129d2fa4499c4667a1465828"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-review-your-app-s-data-per-release-play--google-d2994367.md",
+    "bytes": 3666,
+    "sha256": "8f6cd8b16ee4e8652a19dc2696b001dfd04c0f8c706e978b5bacb05d7670516b"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-review-your-app-s-data-per-release-play--google-d2994367.source.html",
+    "bytes": 1711804,
+    "sha256": "e502bc29d62a93c61b0d2bb14c85268bde9a6238af4af6c6b9f9f97cdaa6c6f7"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-troubleshoot-app-statistics-problems-pla-google-004c8b30.md",
+    "bytes": 3411,
+    "sha256": "564486d46c622df635cd6fe290d76e305531ff6ddca82389c30a298d5ee450ed"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-troubleshoot-app-statistics-problems-pla-google-004c8b30.source.html",
+    "bytes": 1725324,
+    "sha256": "a6e2f996ccab7ace1ada6221c0f2556ebe85e01cd0d25eb142320bc626901e1a"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-understanding-recent-changes-to-report-m-google-cf218034.md",
+    "bytes": 3074,
+    "sha256": "725261f140f75a3027a27c3ce58b8729475dff60a472bf7aa95d4e466a90b218"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-understanding-recent-changes-to-report-m-google-cf218034.source.html",
+    "bytes": 1716619,
+    "sha256": "ecd0133782c7a5f62f2ef783b08bd2493923a544fb7adbb6ff8fdbe25ef7dd08"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-view-and-understand-your-app-s-quality-a-google-37957c8a.md",
+    "bytes": 15166,
+    "sha256": "110c6d8a6a3181ef03edb493a47ef2e94bd7cc0df0fbae1a61641b096d0d5957"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-view-and-understand-your-app-s-quality-a-google-37957c8a.source.html",
+    "bytes": 1709860,
+    "sha256": "8aa161209cf1f789ffa217ce875162ef86d5c2d1c92460c466f7dab10647b394"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-88dcebee.md",
+    "bytes": 10256,
+    "sha256": "d629d3217e93e89f894c33e0ed22ff70359e82794a0b0b579b8bae1dfa32df3c"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-88dcebee.source.html",
+    "bytes": 1739879,
+    "sha256": "1f1991ba5d8f20337ab7a5c6cd9c27e9e4690a6d34c7f31722c430d29953baa2"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-e0803144.md",
+    "bytes": 10159,
+    "sha256": "246b2fef299daa3d4d6feea1799f39524f9df9ec02f8c70cf1c3f63ae95d633c"
+  },
+  {
+    "path": "runs/C1/H07/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-e0803144.source.html",
+    "bytes": 1739515,
+    "sha256": "44823322936a6a9220d19c824b46664e638f9e445e8ea726dece40ffdf815b24"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-concepts-kubernetes-kubernetes-8f92b657.md",
+    "bytes": 2295599,
+    "sha256": "910d3bcbb932946071e97edb4520a1c338507d334c373c3c395838fc2c51ef8d"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-concepts-kubernetes-kubernetes-8f92b657.source.html",
+    "bytes": 4310314,
+    "sha256": "1a962fee7bcb51d6063812b3b9739c6b7289c49b21ee08212ef56d82bb936636"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-deprecated-api-migration-guide-kubernete-kubernetes-0fc64549.md",
+    "bytes": 22042,
+    "sha256": "26b2bbd29b0475ffd3ae49f73150b2bca5933fef4155ebfac91cb9d0e139bd12"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-deprecated-api-migration-guide-kubernete-kubernetes-0fc64549.source.html",
+    "bytes": 596948,
+    "sha256": "e6acfade6507dc55e4ad6b9c8d2cc0321ec90cf3929877daabb7d56408d1934b"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-disruptions-kubernetes-kubernetes-b2cb58aa.md",
+    "bytes": 21811,
+    "sha256": "4a5da348413753738ed73a20bb5fb0803cafdf7b5b2c12cc16f870b77f7a1a9f"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-disruptions-kubernetes-kubernetes-b2cb58aa.source.html",
+    "bytes": 592914,
+    "sha256": "ff57b4986bc5feb2c34c140b0624d02a6e543791c72ebf6c1d3a351a78f2a694"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-5bb56977.md",
+    "bytes": 17237,
+    "sha256": "df06e36dd0935ff0b8f3ec500b13cd060d234371b1c81f1e68937c97337c6113"
+  },
+  {
+    "path": "runs/C1/H08/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-5bb56977.source.html",
+    "bytes": 597235,
+    "sha256": "9724ae3cffc84d0f98d026c245d26cc21f76e8516e2138809eb455c0d01549c5"
+  },
+  {
+    "path": "runs/C2/H01/research/raw/2026-12-29-filter-messages-from-a-subscription-pub--google-0703d972.md",
+    "bytes": 26870,
+    "sha256": "e92909e62b4a6ff70791f8ca1f7baaa4dbfd7a99f2da9db487a3d5c97094871b"
+  },
+  {
+    "path": "runs/C2/H01/research/raw/2026-12-29-filter-messages-from-a-subscription-pub--google-0703d972.source.html",
+    "bytes": 325647,
+    "sha256": "d43ce63da1b79fbb05e9fb4f79f8f7592e9704c998fa20788530a26754bc9fc7"
+  },
+  {
+    "path": "runs/C2/H01/research/raw/2026-12-29-pub-sub-pricing-google-cloud-google-675054bc.md",
+    "bytes": 23670,
+    "sha256": "3dd593d3c0b5754c4fe4b6687dd6e74bfdaf677b8333a71572df933b3ac4d3fb"
+  },
+  {
+    "path": "runs/C2/H01/research/raw/2026-12-29-pub-sub-pricing-google-cloud-google-675054bc.source.html",
+    "bytes": 737727,
+    "sha256": "23321dce80ba9f891839dc5282dae99c7f27c41f204dd35dc227a052e93ca7a4"
+  },
+  {
+    "path": "runs/C2/H01/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-b2b6639b.md",
+    "bytes": 17275,
+    "sha256": "b587d5fac5a70bc128653101900c683d04adf36cafc8cdf311dc837a4ab203b1"
+  },
+  {
+    "path": "runs/C2/H01/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-b2b6639b.source.html",
+    "bytes": 166377,
+    "sha256": "f8f1df5d30152266ae71455cb9ebb2e87b5dd64d27fe77ed7002b79183d38658"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-05a64d99.md",
+    "bytes": 40521,
+    "sha256": "e23eeb5de6a97fdf7d25104a412d80a67c7c4332e992680cc2bf9a624f38dccd"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-05a64d99.source.html",
+    "bytes": 194537,
+    "sha256": "76e2582d976a7f43cde18d0f4c4eb21c6c5fb98716325d575a8c2f809520e2b1"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-fdb6b1fc.md",
+    "bytes": 39465,
+    "sha256": "2aa67f133b9fa070450362f546859e4456e7c28d1b2d082fadc8c24d358064a5"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-fdb6b1fc.source.html",
+    "bytes": 192565,
+    "sha256": "4f6f78236208e74690682d8b8c525c0f4c118bd1a38ceba1a39e3a1e08a4a4dd"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-create-and-manage-function-apps-in-a-fle-microsoft-d7cd5451.md",
+    "bytes": 100823,
+    "sha256": "3dfb86e7e9caefcc4e46938f61759a6575851dd21ab5eaf6e16731e44d7a0fb8"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-create-and-manage-function-apps-in-a-fle-microsoft-d7cd5451.source.html",
+    "bytes": 355892,
+    "sha256": "5aac8573f49a86a6075905bbe63a65069dc7e66c5bb1bee4cbb39e4e75a3d537"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-estimating-consumption-based-costs-in-az-microsoft-0e2eb5fb.md",
+    "bytes": 46296,
+    "sha256": "05bfda886f137caa90a156a46160cd6adecfb3dd065c81cf7d38e715309936e8"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-estimating-consumption-based-costs-in-az-microsoft-0e2eb5fb.source.html",
+    "bytes": 213665,
+    "sha256": "360b28b9e40399cb57e86c7c254ea78408520269a8ed8c77fd0924a7bd1b8ed9"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-pricing-functions-microsoft-azure-microsoft-7b952c14.md",
+    "bytes": 16525,
+    "sha256": "0b7b5ff09271160682ba119425b14642b8457c921477086c062fb76d83f446ad"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-pricing-functions-microsoft-azure-microsoft-7b952c14.source.html",
+    "bytes": 668450,
+    "sha256": "61cdea4fe9987a9b57cd067fce94f5d454a959368dc199fba89f791ed19fb1a9"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-reliability-recommendations-azure-adviso-microsoft-75efe880.md",
+    "bytes": 479538,
+    "sha256": "92a1f9a1f8c122a274e31b63d4cc8dd3df1f166a0a9c19ea6fe9977c70b5cccf"
+  },
+  {
+    "path": "runs/C2/H02/research/raw/2026-12-29-reliability-recommendations-azure-adviso-microsoft-75efe880.source.html",
+    "bytes": 876578,
+    "sha256": "2292fed7dced8e310c490ce337b1ca0fc5c7877e96c98571d14a6f840a07859a"
+  },
+  {
+    "path": "runs/C2/H03/research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.md",
+    "bytes": 40306,
+    "sha256": "a4238052d1e267bf49ab3027c61398c4fe87cc4e96a59b949215bee353832791"
+  },
+  {
+    "path": "runs/C2/H03/research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.source.html",
+    "bytes": 50151,
+    "sha256": "5c1ab2cfb9b1bc23ed47d75fa518b9ff466c7e46d90027a3d46fb331165f8da5"
+  },
+  {
+    "path": "runs/C2/H03/research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.md",
+    "bytes": 109867,
+    "sha256": "f4d00687866f7ab42629875906422b7d8c2b100619550db18f44d7e5ec542af3"
+  },
+  {
+    "path": "runs/C2/H03/research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.source.html",
+    "bytes": 351350,
+    "sha256": "fe7377da018812f0914ae4dc55a5c1af51751b59966d838ef42db954d0ecaa39"
+  },
+  {
+    "path": "runs/C2/H04/research/raw/2026-12-29-queue-a-synchronized-queue-class-python--python-48567b2b.md",
+    "bytes": 15369,
+    "sha256": "1f6ce216a6fdf0baef3681d7f50abc5f8800374d88f840face4133d78a6306c9"
+  },
+  {
+    "path": "runs/C2/H04/research/raw/2026-12-29-queue-a-synchronized-queue-class-python--python-48567b2b.source.html",
+    "bytes": 64462,
+    "sha256": "670e5a54d20cd0f886efcb4866a3e97186c0538fb6c8e8f456a1d9b05e18ef7e"
+  },
+  {
+    "path": "runs/C2/H04/research/raw/2026-12-29-queue-py-githubusercontent-afd9c515.md",
+    "bytes": 13808,
+    "sha256": "9b8ad85c6e98b9a7942da64625f7112cfcc9e5a4d450fb6d488346d02efe5dbd"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-conversions-md-stripe-d3d4a389.md",
+    "bytes": 13130,
+    "sha256": "6db9bb93341186e9070903e6c2700f0cb01ff27d8cd3f7c6d632d7dfada1ea32"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-currency-codes-and-minor-units-adyen-doc-adyen-db3f264c.md",
+    "bytes": 7849,
+    "sha256": "642790396863d56b747d4016a35010463d30f7c41ec96180340159543ae34e32"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-currency-codes-and-minor-units-adyen-doc-adyen-db3f264c.source.html",
+    "bytes": 328421,
+    "sha256": "94dd179b1d0402811e5bc80b786f9315a5ea229c128340bb1e1d1994289c2541"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-currency-codes-json-adyen-61d74603.md",
+    "bytes": 18131,
+    "sha256": "34c92ed78a038a32f98c14be64a49ef70c43f51b5e3fc1f7ba5af0783e6e1a5d"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-currency-codes-json-adyen-61d74603.source.html",
+    "bytes": 17802,
+    "sha256": "b0bb2d7c7987592fce647659ed1ee4e35308c106287e86cec5cc7363fa96f220"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-122e8c28.md",
+    "bytes": 14495,
+    "sha256": "305d4746524f48d830123006b431169d07b0a7d3a26679f35fb04bad7092584c"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-122e8c28.source.html",
+    "bytes": 2817429,
+    "sha256": "f55fe9e94f8ef95075e5cca4eca319f443c5983e905f7486b08d8c219ab39b92"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-abb8fd06.md",
+    "bytes": 15185,
+    "sha256": "5777df0e8826bb5539034f9fc2659dbb2febc5f83661d670bd6586a522016bf6"
+  },
+  {
+    "path": "runs/C2/H05/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-abb8fd06.source.html",
+    "bytes": 3291170,
+    "sha256": "f3f8b74acd728e04fa492fdde63c8e55af987f0c28cabf3400d3ec7fafd3313b"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-alarmmanager-onalarmlistener-api-referen-android-af9db9be.md",
+    "bytes": 2257,
+    "sha256": "8b13c7e9a02ece2cdbda7b4500ac38a94d8f0eaf47e7457df881f0c19c92e6f0"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-alarmmanager-onalarmlistener-api-referen-android-af9db9be.source.html",
+    "bytes": 2259606,
+    "sha256": "53fc5270fb492abd4f84c9272c347b0c9975c92b10f30179f883e329be40e591"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-1318cacc.md",
+    "bytes": 33062,
+    "sha256": "028728ba1964670a654b1b1310d735d6b0845e31716f7cc14041a8471f394a66"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-1318cacc.source.html",
+    "bytes": 375045,
+    "sha256": "7a3716d5792c35b98a863b6f77a2b13620b65b7351301a1827e8df62de2346a6"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-c1c2c121.md",
+    "bytes": 32870,
+    "sha256": "d6b6dbfc987f40cef5939cf4915e9313f99a0b7c8721a8eefb7fc3e46386763e"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-alarms-background-work-android--android-c1c2c121.source.html",
+    "bytes": 375048,
+    "sha256": "7e6883acae940a27e99575eb53f32c365d5c0a496e2bbc27de4416cf3641bb7a"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-exact-alarms-are-denied-by-defa-android-c18f9c3b.md",
+    "bytes": 11755,
+    "sha256": "a304c97f6d647e93ddf221d2736736720f7619fb5b5130cafba4efe159ba7b07"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-exact-alarms-are-denied-by-defa-android-c18f9c3b.source.html",
+    "bytes": 287195,
+    "sha256": "df03fd34b0a0cf6a64cff071c23627b5d0d8c2de1e03a4e0c3f2e282930fbbb2"
+  },
+  {
+    "path": "runs/C2/H06/research/raw/2026-12-29-schedule-exact-alarms-md-android-40c5e614.md",
+    "bytes": 11365,
+    "sha256": "02b6464a9e89b57b9c63e69b04d2674ce310acebfd0005ce3fbba87a9029c150"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-descarga-y-exporta-informes-mensuales-ay-google-8621db34.md",
+    "bytes": 53453,
+    "sha256": "d199e7f17edcb6a986d8038991045b9e6b0f9ac43b1dbc8117bdbd2503be835e"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-descarga-y-exporta-informes-mensuales-ay-google-8621db34.source.html",
+    "bytes": 1810998,
+    "sha256": "c95457aeb8a085b8b9fb345aa76ead09cb11ba68d2bf87abb05c8217b1836dd2"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-7998857b.md",
+    "bytes": 45883,
+    "sha256": "97778a44012b31f1eb7c16b7c4f4a4fd80e3640e0d8c265164940897f170b1b4"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-7998857b.source.html",
+    "bytes": 1800696,
+    "sha256": "558744101191838bbf81571f1313ac894435ea1c4d68d228d00d0a1c63746cae"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-meaning-of-data-fields-given-by-google-p-google-14d3d3e5.md",
+    "bytes": 6369,
+    "sha256": "b6bb182aa414e271367edcb72fefc6560af4c3aa4f93c08e22ce02b0476ba335"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-meaning-of-data-fields-given-by-google-p-google-14d3d3e5.source.html",
+    "bytes": 2136921,
+    "sha256": "287931046b42ce82ac8ecc5f8a301f4fc47890388d8a18da071c8cf1a9286b36"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-50cfbcce.md",
+    "bytes": 10215,
+    "sha256": "e5be05bab149a5ebc08cf4d30d5460bdb0e7b84e98ceaf7ec96d2186fceb7a63"
+  },
+  {
+    "path": "runs/C2/H07/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-50cfbcce.source.html",
+    "bytes": 1739555,
+    "sha256": "4ebd7ed5685777f0d6a851f025d041b8c3fd36b4e8a0a6cc4c0e172db7ecc5c0"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-deprecated-api-migration-guide-kubernete-kubernetes-0fc64549.md",
+    "bytes": 22042,
+    "sha256": "26b2bbd29b0475ffd3ae49f73150b2bca5933fef4155ebfac91cb9d0e139bd12"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-deprecated-api-migration-guide-kubernete-kubernetes-0fc64549.source.html",
+    "bytes": 596948,
+    "sha256": "e6acfade6507dc55e4ad6b9c8d2cc0321ec90cf3929877daabb7d56408d1934b"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-disruption-budget-kubernetes-kubernetes-9c719ad5.md",
+    "bytes": 15274,
+    "sha256": "b943060696c1ad2037d3210f318ea6256ecd342597255c65d76de85ee1266699"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-disruption-budget-kubernetes-kubernetes-9c719ad5.source.html",
+    "bytes": 683210,
+    "sha256": "6b4143f61ca7dd4e4fbd0009cfab89b8945c2d17d5fa7f7b4ed6244f816d712f"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-disruptions-kubernetes-kubernetes-b2cb58aa.md",
+    "bytes": 21811,
+    "sha256": "4a5da348413753738ed73a20bb5fb0803cafdf7b5b2c12cc16f870b77f7a1a9f"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-disruptions-kubernetes-kubernetes-b2cb58aa.source.html",
+    "bytes": 592914,
+    "sha256": "ff57b4986bc5feb2c34c140b0624d02a6e543791c72ebf6c1d3a351a78f2a694"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-especificando-un-presupuesto-de-interrup-kubernetes-036410af.md",
+    "bytes": 17297,
+    "sha256": "63e8a2b611081f24ff5e1aa58a731e7c478ed773d8a7248c9c6b999f0eaae61e"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-especificando-un-presupuesto-de-interrup-kubernetes-036410af.source.html",
+    "bytes": 645960,
+    "sha256": "e1ca5ab4b52fb1c29c700ea10d66ed64765df761dcdd6d5b1e72188487c18f96"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-poddisruptionbudget-kubernetes-kubernetes-715422fe.md",
+    "bytes": 78485,
+    "sha256": "2544c0726589b881799ef3f63a0d77b18066167f908813e28db49da93aaaf532"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-poddisruptionbudget-kubernetes-kubernetes-715422fe.source.html",
+    "bytes": 666327,
+    "sha256": "940a93b7a2265b6a97367fd820313967364c492c8e77abc89879b6ecf04d630f"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-1e40ff23.md",
+    "bytes": 16022,
+    "sha256": "743f8c139d95c96f27ec74b770baeef6fbe1c0b3c596703a658fe741fd6a55bc"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-1e40ff23.source.html",
+    "bytes": 579388,
+    "sha256": "dcfbceb481d4afde1e5557d6ec17da5be1bd2afd5b48d574e79e52faaf0fd3f4"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-5bb56977.md",
+    "bytes": 17237,
+    "sha256": "df06e36dd0935ff0b8f3ec500b13cd060d234371b1c81f1e68937c97337c6113"
+  },
+  {
+    "path": "runs/C2/H08/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-5bb56977.source.html",
+    "bytes": 597235,
+    "sha256": "9724ae3cffc84d0f98d026c245d26cc21f76e8516e2138809eb455c0d01549c5"
+  }
+]

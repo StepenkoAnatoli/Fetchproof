@@ -1,0 +1,20 @@
+{
+  "task": "H06",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582911,
+  "end_epoch": 1798582987,
+  "elapsed_s": 76,
+  "firecrawl_commands": [
+    "firecrawl search \"site:developer.android.com SCHEDULE_EXACT_ALARM Android 14 denied by default backup restore upgrade\" --limit 5",
+    "firecrawl search \"site:developer.android.com AlarmManager OnAlarmListener setExact exact alarm permission\" --limit 5",
+    "firecrawl scrape https://developer.android.com/about/versions/14/changes/schedule-exact-alarms --only-main-content",
+    "firecrawl scrape https://developer.android.com/develop/background-work/services/alarms --only-main-content",
+    "firecrawl scrape https://developer.android.com/reference/android/app/AlarmManager --only-main-content"
+  ],
+  "credits_before": 1851,
+  "credits_after": 1834,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified against developer.android.com Android 14 schedule-exact-alarms, background-work/services/alarms, and AlarmManager API reference."
+}

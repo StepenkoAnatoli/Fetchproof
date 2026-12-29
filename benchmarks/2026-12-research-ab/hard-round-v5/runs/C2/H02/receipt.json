@@ -1,0 +1,17 @@
+{
+  "task": "H02",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798584531,
+  "end_epoch": 1798584676,
+  "elapsed_s": 145,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 6,
+  "firecrawl_searches": 2,
+  "credits_before": 1629,
+  "credits_after": 1614,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Initial search returned a WT.mc_id tracking-parameter duplicate of flex-consumption-plan and an unrelated Azure Advisor page (consuming 2 scrapes); needed a second 1-credit direct fetch via plan-pricing.json for azure.microsoft.com/en-us/pricing/details/functions/ to verify exact free grant numbers."
+}
