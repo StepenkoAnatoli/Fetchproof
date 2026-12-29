@@ -3,6 +3,18 @@
 Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 `fetchproof/lib/core.mjs`; a release is tagged `v<version>` (ADR-0116).
 
+## Unreleased
+
+- **Tested: a collection killed at any of its writes** (the independent audit 2026-11-04, E3). A process is killed at each write of a page,
+  and half-way through one, and the collection is run again. It ends with one row and one ledger entry for each page, and it pays again
+  only for a page whose entry had not been written. A ledger line cut in half is refused, with the repair named. No code changed. Two
+  tests more, offline.
+- **Documented: a first refused commit with no account and no install, what each state of a research means, and one screen for agents**
+  (the independent audits, 2026-11-04, FP-027, FP-076 and FP-080). README has "See it refuse a commit first", which changes nothing
+  outside one new folder and which the suite runs as it is printed, and a table that says what `READY`, `FAIL`, `PASS` and
+  `buildAuthorized` stand for and what comes next. The repository's `AGENTS.md` opens with five commands and the four conditions of an
+  approved build. One test more, offline.
+
 ## 0.10.0 — 2026-12-28
 
 The first release under the name Fetchproof. The kit's folder, its variables and its files were renamed, the release-evidence tool is
