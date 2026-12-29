@@ -2107,8 +2107,8 @@ test('doctor asks pre-merge-commit and pre-applypatch for their executable bit t
 // ADR-0312: the commit hook reads the mark and every command the config, so doctor names a machine where they differ, and how to end it.
 test('doctor warns where the mark the commit hook reads and the config differ, either way, and is silent where they agree', () => {
   for (const [failOpen, marked, said, fix] of [
-    [true, true, /says fail-open, and the commit hook still blocks/, /install-hooks\.mjs --fail-open/],
-    [false, false, /says fail-closed, and the commit hook does not know/, /install-hooks\.mjs --fail-closed/],
+    [true, true, /says fail-open, and the commit hook still blocks/, /install-hooks\.mjs"? --fail-open/],
+    [false, false, /says fail-closed, and the commit hook does not know/, /install-hooks\.mjs"? --fail-closed/],
     [true, false], [false, true],
   ]) {
     const { dir, env } = machine({ config: { failOpen } });
