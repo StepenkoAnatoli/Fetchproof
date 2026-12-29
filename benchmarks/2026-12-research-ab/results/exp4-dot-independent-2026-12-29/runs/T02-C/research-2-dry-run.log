@@ -12,4 +12,3 @@ cached     1
 failed     0
 spent      0 (budget consumed: collected + failed)
 at most    3 page fetch(es) and 0 search(es) on firecrawl-cli - on Firecrawl at least 1 credit a page and 1 more for each page of a PDF, up to 2 credits a search (5 results asked for); a cached page costs nothing
-

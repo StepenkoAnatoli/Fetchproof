@@ -68,4 +68,3 @@ Search failures - a map drafted from failed searches looks like a map of a quiet
 ## Outlines seen in the material
 
 _No outlines - none of these pages is captured yet. `--max-scrapes <n>` captures the first n; their headings appear here._
-

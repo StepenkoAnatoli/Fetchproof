@@ -8,4 +8,3 @@
 - Other tool calls: 1 environment tool discovery, 1 environment list, 1 environment attach, 1 file-write command (this call).
 - Model/version/token usage and monetary cost: not visible, not estimated. No paid services invoked.
 - Sources: GitHub Docs canonical rate-limit guidance, rate-limit endpoints, REST best practices. All three opened via ordinary web search tool.
-

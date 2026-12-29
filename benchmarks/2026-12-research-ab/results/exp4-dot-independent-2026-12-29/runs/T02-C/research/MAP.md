@@ -80,4 +80,3 @@ Candidate pages:
 ## Outlines seen in the material
 
 _No outlines - none of these pages is captured yet. `--max-scrapes <n>` captures the first n; their headings appear here._
-

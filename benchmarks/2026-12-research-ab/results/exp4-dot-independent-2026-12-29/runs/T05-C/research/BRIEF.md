@@ -54,9 +54,9 @@ None. No unknown is declared KNOWN-UNKNOWN.
 ## Decision
 
 Implement pagination.mjs first: GET via injected Fetch-compatible callable; preserve supplied URLs, interpret Link next relation and stop only when it disappears. Check status before JSON, treat 204 as empty, append plain arrays or a unique item-array object ignoring metadata. Reject ambiguous schemas and repeated continuation URLs. No implicit retries, auth, network calls, URL mutation, data snapshot promise, or guarantee of uncapped search matches. Test mock arrays, wrapped arrays, 204, failures, arbitrary next URLs and stopping.
- 
+
 ## Next steps
 
 Run mock-only Node tests and record limitations in ANSWER.md.
- 
+
 <!-- fetchproof:brief-draft body=23cd46abf891919d inputs=7b66d2898222f4a1 gate=pass -->
