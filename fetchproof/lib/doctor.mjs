@@ -19,7 +19,7 @@ import { settingsReport, hooksOff, readsInstead, installThere, leftInOldFolder, 
 import { recordOverride } from './provenance.mjs';
 import { readOverrides, malformedOverridesDetail } from './corpus.mjs';
 import { probeFirecrawl, selectTransport, TRANSPORT_NAMES, SEARCH_PROVIDER_NAMES } from './transport.mjs';
-import { loadConfig, configPath, CONFIG_KEY_HOLDS } from './machine.mjs';
+import { loadConfig, configPath, CONFIG_KEY_HOLDS, failClosedMark, markedFailClosed } from './machine.mjs';
 import { cliInstallSpec, cliCompatibility } from './firecrawl.mjs';
 import { nodeLine, nodeHonoursEnvProxy, proxyFor, unusableProxy, unusableForFetch, proxyRemedy, envProxyChoice, internalRedirectsSetting, INTERNAL_REDIRECTS_VARIABLE, INSTALL_STATED_FLOOR } from './runtime.mjs';
 import { upstreamRefusal, parseUpstream } from './browser-guard.mjs';
@@ -89,6 +89,15 @@ export function machineHealth({ env = process.env, gitPaths = {}, probe = probeF
             `repair ${read.source}${read.resolvedFrom === 'snapshot' ? `; ${read.snapshotSource} holds the last one that parsed` : ''}`));
   } else {
     out.push(f('pass', 'machine-config', `${read.state} (${read.source}); posture: ${post.failOpen ? 'fail-open' : 'fail-closed'}`));
+  }
+  // The commit hook reads the mark and every command the config, so where the two differ one of them is not what the operator
+  // set (ADR-0312). Not asked of a config that cannot be read and has no snapshot: what it says is not known.
+  if (post.exitCode !== 2 && markedFailClosed(env) === post.failOpen) {
+    out.push(post.failOpen
+      ? f('warn', 'posture-mark', `${read.source} says fail-open, and the commit hook still blocks a commit the gate cannot judge: ${failClosedMark(env)} marks this machine fail-closed`,
+        `${kitCommand('install-hooks.mjs', '--fail-open')} - or --fail-closed, if that is what you mean`)
+      : f('warn', 'posture-mark', `${read.source} says fail-closed, and the commit hook does not know: ${failClosedMark(env)} is not there, so a commit the gate cannot judge is allowed`,
+        kitCommand('install-hooks.mjs', '--fail-closed')));
   }
   const old = oldNameConfig(env);
   if (old) {

@@ -7,13 +7,8 @@
 # Three properties this file exists to hold:
 #
 #   1. FAIL-OPEN, LOUDLY, when node or the kit is missing or cannot start. A broken gate must not brick
-#      the machine. The posture reader below - the file it reads, and the states it reads
-#      it in - is the ONE deliberate duplication of lib/machine.mjs, and tests pin it to
-#      that module: in every state, and to configPath's file for each variable that names it.
-#      Where the two still read a config apart, the hook is the stricter reader, and the
-#      tests hold both codes (ADR-0234, amended 2026-11-13) - but in one corner, where git
-#      cannot be asked: a config absent from a folder of 259 characters or more behind a link
-#      the MSYS or Cygwin runtime made (`windows_reads`; ADR-0234, amended 2026-11-27).
+#      the machine. On a machine set to fail closed it blocks: a file beside the kit's folder says so
+#      (`fail_closed`, ADR-0312), as neither node nor the kit can be asked here.
 #
 #   2. THE STAGED PATH LIST IS DATA, NOT ARGUMENTS. It arrives on a pipe. The old loop
 #      appended two arguments per path to the positional parameters, re-copying the whole
@@ -23,9 +18,6 @@
 #   3. A WATCHDOG KILL IS AN INTERNAL ERROR, NOT A VERDICT. It is named on stderr and
 #      then decided by the same posture as any other broken gate - never a hang, and
 #      never a silent pass.
-#
-# Exit-code vocabulary, shared with `bin/gate.mjs --posture`:
-#   0 allow   1 a config that parses says fail-closed   2 unreadable and resolved to blocking
 
 set -u
 
@@ -35,7 +27,7 @@ _lib="${0%/*}/hand-on.sh"
 [ "$_lib" != "$0/hand-on.sh" ] || _lib="$(dirname "$0")/hand-on.sh"
 [ -f "$_lib" ] && . "$_lib"
 
-# The home folder lib/core.mjs's homeDir() names - the one kitHome and configPath join `.agents`
+# The home folder lib/core.mjs's homeDir() names - the one kitHome joins `.agents`
 # to when FETCHPROOF_HOME is unset - as node itself answers: os.homedir() when that is absolute,
 # else the account's own folder. Asked where the variable os.homedir() reads holds no home node
 # keeps as it is; empty with no node. The modules are imported, as code given to `-e` can under
@@ -79,9 +71,8 @@ slashed() {
 # HOME is that folder only where node reads HOME. In a Windows sh os.homedir() reads USERPROFILE
 # and never HOME, and the two can name two folders: git hands its hooks HOMEDRIVE and HOMEPATH as
 # HOME when the environment has no HOME and that folder exists (a domain's home share), and an
-# operator may set HOME. The hook then looked for the kit and its config under HOME while the
-# install, doctor and `gate.mjs --posture` used USERPROFILE's: it said the kit was not deployed on
-# every commit and decided each by a posture file nothing else reads (found 2026-11-09, the
+# operator may set HOME. The hook then looked for the kit under HOME while the
+# install and doctor used USERPROFILE's: it said the kit was not deployed on every commit (found 2026-11-09, the
 # question ADR-0234 left open; ADR-0242). So there the folder is USERPROFILE, each backslash a
 # slash, when it is one os.homedir() returns and homeDir() keeps - absolute, and three characters
 # or more, below which os.homedir() throws - else node's own answer, else HOME. HOME itself is
@@ -111,23 +102,18 @@ fi
 # relative path against the working directory - git runs this hook from the top level, and the gate below runs from there
 # too - and `.`, `..` and repeated separators resolved in the text, whether the folders exist or not. In a Windows sh
 # (`uname -s` says *_NT*: Git for Windows, MSYS2, Cygwin), where node splits at either separator and a drive letter or a
-# leading `//` begins an absolute path, so does this. FETCHPROOF_HOME's kit and FETCHPROOF_CONFIG's file are both named
-# through it, as kitHome and configPath name them: taken as typed, a `..` after a name that is not a folder - `none/..`,
-# `afile/..` - or a trailing `/.` named no kit and no file here while node found both, so the posture decided every commit
-# by the default while the gate, doctor and `gate.mjs --posture` read the file (the phase-2 review of the gates and hooks,
-# round 3, 2026-11-15, finding 5; ADR-0234).
+# leading `//` begins an absolute path, so does this. FETCHPROOF_HOME's kit is named through it, as kitHome names it: taken
+# as typed, a `..` after a name that is not a folder - `none/..`, `afile/..` - or a trailing `/.` named no kit here while
+# node found one (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 5).
 #
 # There a path written with the prefix Windows reads to lift its length limit or to name a device - `//?/` or `//./`, of
 # either separator - before a drive letter is that drive's path, and before `UNC/` the share's: lib/core.mjs's plainPath,
-# and the file node opens. Taken as written, git (`windows_reads`) could open no file so named, and `//./` lost its `.`
-# here and read as a share that is not there, so every such config, and a kit so named, read fail-closed whatever it said
-# (round 5, 2026-11-27, finding 5).
+# and the file node opens. Taken as written, `//./` lost its `.` here and read as a share that is not there (round 5,
+# 2026-11-27, finding 5).
 #
 # There the working directory is taken as Windows spells it (`pwd -W`, which Git for Windows' sh has; else as `pwd -P`
-# spells it): the runtime hands a Windows program a path of its own spelling unconverted where it holds an apostrophe,
-# and git opened no config so named (`windows_reads`), so in a repository below C:/Users/O'Brien a relative
-# FETCHPROOF_CONFIG read fail-closed whatever it said (found beside the phase-2 review of the tests and harness, round 7,
-# 2026-12-23).
+# spells it): the runtime hands a Windows program a path of its own spelling unconverted where it holds an apostrophe, as
+# below C:/Users/O'Brien (found beside the phase-2 review of the tests and harness, round 7, 2026-12-23).
 resolve_text() {
   _p="$1" _win= _root=/ _out=
   if windows_sh; then
@@ -168,39 +154,6 @@ else
   KIT_HOME="$PROFILE_HOME/.agents/fetchproof"
 fi
 
-# The posture is read from the file lib/machine.mjs's configPath names, in its order - the
-# path-precedence contract, under which a higher authority is never silently replaced by a lower
-# one: FETCHPROOF_CONFIG; else fetchproof.config.json in the `.agents` root FETCHPROOF_HOME
-# selects, the folder that holds the kit's (agentsHome there); else the profile's `.agents`.
-# This hook skipped the second, so with FETCHPROOF_HOME set `install-hooks.mjs --fail-closed`
-# wrote, and doctor and `gate.mjs --posture` read, a file it never read, and a commit the gate
-# could not judge was allowed on a machine doctor called fail-closed (found 2026-11-09, writing
-# the README's "When the commit gate cannot judge"; ADR-0234).
-#
-# The config beside FETCHPROOF_HOME's folder is path.dirname(path.resolve(FETCHPROOF_HOME)) with the
-# file's name, as agentsHome names it (resolve_text, above).
-if [ -n "${FETCHPROOF_CONFIG:-}" ]; then
-  # lib/machine.mjs drops trailing separators of both kinds from FETCHPROOF_CONFIG (#367) and then
-  # resolves it; tested as typed, `fp.json/` - or `fp.json\` on Windows - named no file here and
-  # the posture fell to the absent default. A relative value resolves against the top level git
-  # runs this hook from, which is where lib/machine.mjs resolves it from any subdirectory.
-  CONFIG="$FETCHPROOF_CONFIG"
-  while :; do
-    case "$CONFIG" in
-      ?*/|?*\\) CONFIG="${CONFIG%?}" ;;
-      *) break ;;
-    esac
-  done
-  resolve_text "$CONFIG"
-  CONFIG="$_root$_out"
-elif [ -n "${FETCHPROOF_HOME:-}" ]; then
-  resolve_text "$FETCHPROOF_HOME"
-  case "$_out" in */*) _out="${_out%/*}/" ;; *) _out= ;; esac
-  CONFIG="$_root${_out}fetchproof.config.json"
-else
-  CONFIG="$PROFILE_HOME/.agents/fetchproof.config.json"
-fi
-
 # The operator's bound on the whole gate, read in the one grammar lib/gate.mjs reads it in
 # (gateTimeoutSeconds): seconds, with an optional fraction and an optional s, m, h or d, and at
 # most nine digits before the point. timeout(1) takes more - a sign, an exponent, hex - and
@@ -226,233 +179,23 @@ if [ -n "$OPERATOR_TIMEOUT" ] && ! gate_timeout_readable "$OPERATOR_TIMEOUT"; th
 fi
 GATE_TIMEOUT="${OPERATOR_TIMEOUT:-120}"
 
-# --- the self-contained posture reader -------------------------------------------
+# --- the posture, when the gate cannot say ----------------------------------------
 #
-# Mirrors lib/machine.mjs's THREE states: absent / readable / unreadable. Readable is what
-# JSON.parse reads as an object - `object_shaped` reads JSON's grammar, in sed - so a config cut
-# short (`{"failOpen": fal`), the state this reader exists to catch, is unreadable, and so is
-# every other text the module cannot parse. It had been the text's shape alone, a `{` first and
-# a `}` last, and a config of that shape JSON.parse refuses was read by its words: fail-open,
-# most of them, where the module fails closed (the phase-2 review of the gates and hooks, round
-# 2, 2026-11-13, R3). ADR-0234's amendment of 2026-11-13 names what is still not mirrored.
+# A machine set to fail closed has a file, fetchproof.fail-closed, beside the kit's folder; that it is there is all this hook
+# reads (ADR-0312). lib/machine.mjs writes it from `failOpen` in the machine config, and only `install-hooks.mjs --fail-open`
+# takes it out. It is looked for beside the kit this hook belongs to first, named by the path git ran, which no variable of the
+# committer's moves; and beside the kit FETCHPROOF_HOME names, as a hook run from a checkout has nothing beside it.
 #
-# A failOpen that is PRESENT and not the unquoted word true is fail-closed (ADR-0121), as
-# lib/machine.mjs resolves it: a quoted "false", a quoted "true", a number. The reader used to
-# look for the word false alone, so `"failOpen": "false"` read as fail-open here and in the
-# module both (found 2026-10-02, break-test). Absent stays fail-open: absence is not a typo.
-# EVERY failOpen key the file names must say true, then a comma, a closing brace or the end of
-# its line: the module reads the top-level key alone, the last of two where a file names it
-# twice, and a line saying true had been taken for the whole file, so a fail-closed config
-# holding a nested or an earlier `"failOpen": true` read fail-open here (round 2, R3). A key
-# spelled with an escape (`"fail\u004fpen"`) is one this grep cannot see, so a file that
-# escapes a letter reads fail-closed. The grep reads the text with each escaped backslash - a
-# pair of them - taken out first, as JSON reads them, pairing from the left, so an escape is the
-# backslash that ends an odd run of them: a Windows path through a folder named u0045678, whose
-# backslashes JSON doubles, escapes nothing and reads here as the module reads it, where the grep
-# of the raw text had read it fail-closed (the phase-2 review of the gates and hooks, round 3,
-# 2026-11-15, finding 4, a regression of round 2's change). Where this reads fail-closed a config
-# the module reads fail-open, the hook is the stricter reader, in two classes, not a list of
-# shapes (ADR-0234, amended 2026-11-13, 2026-11-14 and 2026-11-15): a file that escapes a
-# character from U+0040 to U+007F anywhere - a backslash no backslash escapes, then u, 00 and a
-# hex pair from 40 to 7f - in any key or value, whatever it says of failOpen; and a "failOpen"
-# anywhere - a key at any depth, a string's value, an array's element - that is not followed on
-# its own line by a colon, true and a comma, a closing brace or the line end: a nested key saying
-# false, null or {} beside a top-level true or none, a key and its true on two lines, false and
-# then true.
-fail_open_in() {
-  if LC_ALL=C sed 's/\\\\//g' "$1" | grep -q '\\u00[4-7][0-9a-fA-F]'; then return 1; fi
-  grep -q '"failOpen"' "$1" || return 0
-  ! LC_ALL=C sed -e 's/"failOpen"[[:space:]]*:[[:space:]]*true[[:space:]]*\([,}]\)/\1/g' \
-    -e 's/"failOpen"[[:space:]]*:[[:space:]]*true[[:space:]]*$//' "$1" | grep -q '"failOpen"'
-}
-
-# The text of $1 as JSON's tokens, a character each, as far as sed tells them apart line by line:
-# each string S, each number and each of true, false and null V, and { } [ ] : , as they are, with
-# white space dropped, and the one byte-order mark at the very start that parseJson in
-# lib/core.mjs drops (Windows Notepad writes one). A string holds no TAB or CR and no escape JSON
-# lacks; a number has no leading zero (that 0 is made an X); and an S, V or X the file holds is
-# made an X first. So what JSON.parse refuses is left as a text no value reduces to.
-json_tokens() {
-  _tab=$(printf '\011')
-  _cr=$(printf '\015')
-  LC_ALL=C sed -e "1s/^$(printf '\357\273\277')//" -e 'y/SV/XX/' \
-    -e 's/\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]/\\n/g' \
-    -e 's|"[^"\\'"$_tab$_cr"']*\(\\["\\/bfnrt][^"\\'"$_tab$_cr"']*\)*"|S|g' \
-    -e 's/^/ /' -e 's/\([^0-9.eE+-]-\{0,1\}\)0\([0-9]\)/\1X\2/g' \
-    -e 's/-\{0,1\}[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\([eE][-+]\{0,1\}[0-9][0-9]*\)\{0,1\}/V/g' \
-    -e 's/true/V/g' -e 's/false/V/g' -e 's/null/V/g' "$1" | LC_ALL=C tr -d ' \011\012\015'
-}
-
-# The tokens on stdin, each innermost {}, [], {S:x,...} and [x,...] taken for the value V it is,
-# x a value, until none is left: a text JSON.parse reads as one value is then one V.
-json_value() {
-  LC_ALL=C sed -e ':a' -e 's/{}/V/g' -e 's/\[]/V/g' -e 's/{S:[SV]\(,S:[SV]\)*}/V/g' \
-    -e 's/\[[SV]\(,[SV]\)*]/V/g' -e 'ta'
-}
-
-# Whether $1 parses to a JSON object, as JSON.parse reads it after parseJson drops a byte-order
-# mark: a regular file holding no control character but TAB, LF and CR, the only ones JSON takes
-# (tr's [:space:] class had taken a form feed or a vertical tab beside the object for white
-# space), whose tokens begin with { and are one value. A trailing comma, `{failOpen: false}`
-# typed as JavaScript, a comment, `truee`, two objects, a comma or a colon left out had each read
-# as a config here, most of them fail-open, where the module fails closed (round 2, R3).
-object_shaped() {
-  [ -f "$1" ] || return 1
-  [ "$(LC_ALL=C tr -d '\011\012\015\040-\377' < "$1" | wc -c | tr -d ' ')" = 0 ] || return 1
-  _tokens=$(json_tokens "$1")
-  case "$_tokens" in
-    '{'*) ;;
-    *) return 1 ;;
-  esac
-  [ "$(printf '%s\n' "$_tokens" | json_value)" = V ]
-}
-
-# Whether a Windows program, as node is one, opens the file $1 or enters the folder $1 this shell sees, in a Windows sh;
-# yes anywhere else. That shell follows the links the MSYS and Cygwin runtimes make - a `sys` link, Cygwin's WSL-style
-# reparse point, a `.lnk` - and node does not: through a folder that is such a link this reader read a config node could
-# not look at (EACCES), fail-open where lib/machine.mjs failed closed (the phase-2 review of the gates and hooks, round 4,
-# 2026-11-15, finding 2). git is asked, the program that runs this hook: Git for Windows' git.exe reads the filesystem as
-# Windows reads it - through a link Windows makes and a junction, which node follows too, and not through those. A git
-# the MSYS or Cygwin runtime itself builds reads as this shell does, and this says yes there, as this reader did before;
-# so does a sh with no git on PATH. Asked without the repository's variables git exports to its hooks (githooks(5)).
-#
-# And asked so that only the filesystem can refuse, as node is refused (round 5, 2026-11-27, finding 4): git had found a
-# repository above the folder and died setting it up - a .git file naming a folder that is gone, a config it cannot
-# parse - and refused a path of 260 characters or more, which node reads, so the hook failed closed on a fail-open
-# machine with no config at all, naming a link that was not there. So the folder is entered by `git version`, which sets
-# up no repository, and the file is read with GIT_DIR naming a folder that is not there - by a short name, as git
-# refuses a GIT_DIR longer than PATH_MAX less 40 - and with core.longpaths, which lifts the length limit as node's reads
-# do. git cannot enter a folder of 259 characters or more at all (SetCurrentDirectory takes MAX_PATH less two; measured
-# on git 2.55.0.windows.5), so it is not asked there and this says yes, as this shell reads it: behind a link the MSYS
-# or Cygwin runtime made, a config absent from such a folder reads absent here and unreadable in lib/machine.mjs, the
-# one place this reader is the looser (ADR-0234, amended 2026-11-27).
-windows_reads() {
-  windows_sh || return 0
-  command -v git >/dev/null 2>&1 || return 0
-  if [ -d "$1" ]; then
-    [ "${#1}" -lt 259 ] || return 0
-    ( unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
-      git -C "$1" version >/dev/null 2>&1 )
-  elif [ -f "$1" ]; then
-    ( unset GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY
-      GIT_DIR=/nonexistent-fetchproof-git-dir
-      export GIT_DIR
-      git -c core.longpaths=true hash-object --no-filters -- "$1" >/dev/null 2>&1 )
-  fi
-}
-
-# Whether a path `[ -e ]` does not see is absent as lib/core.mjs's presence reads one - nothing at the name (ENOENT), or a
-# file where a folder of the path should be (ENOTDIR) - rather than one that cannot be looked at: behind a folder this
-# user may not search or list, where every look inside fails (EACCES or EPERM: mode 0 on Linux or macOS, a deny on
-# Windows), or listed in its folder and not to be seen (a link that loops or names nothing). The nearest folder of the
-# path that is there must be one this user may search and list, and must not list the next name. Such a config is there
-# and cannot be read: unreadable, where this reader and lib/machine.mjs had both read it as absent, the fail-open default
-# (the phase-2 review of the gates and hooks, round 3, 2026-11-15, finding 8; ADR-0234). In a Windows sh that folder must
-# also be one a Windows program enters (`windows_reads`), and a UNC path's walk stops at its share, //server/share: a share
-# that is not there, or a server that cannot be reached, is no folder node can look in (libuv gives UNKNOWN, not ENOENT),
-# and the walk had gone on to //server, whose listing lacked the share, or to this shell's root, and answered absent (the
-# same review, round 4, finding 3). The device namespaces //?/ and //./ are no share. A drive's walk stops at its root
-# the same way: a drive letter Windows has and cannot reach - a removable drive with no medium, a mapped drive whose
-# server is gone - is no folder node can look in either (UNKNOWN: libuv maps neither ERROR_NOT_READY nor the network
-# errors to ENOENT), and its root, which has no folder above it to list, had read as absent (round 5, 2026-11-27,
-# finding 3). The letters Windows has are those the runtime's mount table lists, /proc/mounts (MinGit ships no mount
-# program); a letter it does not list is one Windows does not have, absent to node too (ENOENT).
-seen_absent() {
-  _up="$1" _name= _share= _drive=
-  if windows_sh; then
-    slashed "$1"
-    _up=$_slashed
-    case "$_up" in
-      //[?.]/*) ;;
-      //*/*) _share="${_up#//}" _rest="${_up#//*/}"
-        _share="//${_share%%/*}/${_rest%%/*}" ;;
-      [A-Za-z]:/*) _drive="${_up%%/*}" ;;
-    esac
-  fi
-  while ! [ -e "$_up" ]; do
-    if [ -n "$_share" ] && [ "$_up" = "$_share" ]; then
-      _unseen="the share $_share cannot be reached"
-      return 1
-    fi
-    if [ -n "$_drive" ] && [ "$_up" = "$_drive/" ] && grep -qi "^$_drive " /proc/mounts 2>/dev/null; then
-      _unseen="the drive $_drive cannot be reached"
-      return 1
-    fi
-    case "$_up" in
-      */*) _name="${_up##*/}" _was="$_up" _up="${_up%/*}"
-        case "$_up" in ''|[A-Za-z]:) _up="$_up/" ;; esac
-        [ "$_up" != "$_was" ] || return 0 ;;
-      *) _name="$_up" _up=.
-        break ;;
-    esac
+# The hook had read the config itself, about 250 lines of sh that parsed JSON as node does, from the file FETCHPROOF_CONFIG or
+# FETCHPROOF_HOME named, so a committer's environment turned a fail-closed machine back (ADR-0002, ADR-0234).
+fail_closed() {
+  resolve_text "$0"
+  _from="$_root$_out"
+  for _kit in "${_from%/githooks/*}" "$KIT_HOME"; do
+    _mark="${_kit%/*}/fetchproof.fail-closed"
+    if [ -e "$_mark" ] || [ -h "$_mark" ]; then return 0; fi
   done
-  [ -d "$_up" ] || return 0
-  _unseen="$_up is a folder this user may not search"
-  [ -x "$_up" ] || return 1
-  _unseen="$_up is a folder this user may not list"
-  _listed=$(ls -1a "$_up" 2>/dev/null) || return 1
-  _nl='
-'
-  _unseen="its folder lists it, and it is not to be seen: a link that names nothing or loops"
-  case "$_nl$_listed$_nl" in *"$_nl$_name$_nl"*) return 1 ;; esac
-  _unseen="git, a Windows program as node is, cannot enter $_up - it may be a link the MSYS or Cygwin runtime made, which node does not follow, or a folder this user may not enter"
-  windows_reads "$_up" || return 1
-  return 0
-}
-
-# A path where nothing is, is absent: the fail-open default answers. Anything else there that is not
-# a config this reader can read - a folder included, which it had read as absent while lib/machine.mjs
-# found a path that holds no config and failed closed - is unreadable, and a snapshot is held only in
-# the shape a config is read in: the module holds one that parses to an object, and a snapshot of any
-# other shape, `[1, 2]` or one cut short, had been grepped for "failOpen" here and read fail-open (the
-# phase-2 review of the gates and hooks, 2026-11-10, F7). In a Windows sh a config or a snapshot that is
-# a link is unreadable too: this shell follows the links the MSYS and Cygwin runtimes make - a `sys` or
-# `lnk` link, Cygwin's WSL-style reparse point - which node reads as a file holding the link, as no file,
-# or not at all, so a link to a fail-open file read fail-open here where lib/machine.mjs failed closed
-# (round 3, finding 6; ADR-0234). A link Windows itself makes, node reads through, and the snapshot
-# beside it had been held whatever the file it names said since: a fail-closed file read fail-open here
-# from a snapshot the module wrote before that file was edited (round 4, 2026-11-15, finding 1). So what
-# the link names is read first, and a config there that says fail-closed is fail-closed: what the module
-# reads through a link Windows makes, and stricter than it where node reads less there; anything else
-# holds the snapshot, as before - a snapshot that says fail-open is then never looser than the module,
-# which reads such a file fail-open, or holds the same snapshot. And a config or a snapshot a Windows
-# program cannot open is one node cannot read either (`windows_reads`, round 4, finding 2).
-posture_without_kit() {
-  _file="$1" _linked=
-  windows_sh && _linked=yes
-  if ! [ -e "$_file" ]; then
-    seen_absent "$_file" && return 0
-    _unread="cannot be looked at ($_unseen)"
-  elif ! windows_reads "$_file"; then
-    _unread="cannot be opened by a Windows program, as node is one (git could not open it - it may be a link the MSYS or Cygwin runtime made, which node does not follow, a file this user may not read, or one another program holds)"
-  elif [ -n "$_linked" ] && [ -h "$_file" ]; then
-    if object_shaped "$_file" && ! fail_open_in "$_file"; then return 1; fi
-    _unread="is a link, which this shell follows and node may not"
-  elif object_shaped "$_file"; then
-    fail_open_in "$_file" || return 1
-    return 0
-  elif [ -f "$_file" ]; then
-    _unread="does not parse"
-  else
-    _unread="is not a file"
-  fi
-
-  # unreadable: hold the last config that parsed, and with nothing to hold, fail CLOSED - saying why a snapshot that is
-  # there is not held, where it had said there was none that parses (round 5, 2026-11-27, finding 4).
-  _snapshot="$_file.last-good"
-  _held="there is no last-good snapshot that parses"
-  if [ -n "$_linked" ] && [ -h "$_snapshot" ]; then
-    _held="its last-good snapshot is a link, which this shell follows and node may not"
-  elif object_shaped "$_snapshot"; then
-    if windows_reads "$_snapshot"; then
-      echo "research gate: $_file $_unread; using the last config that parsed" >&2
-      fail_open_in "$_snapshot" || return 1
-      return 0
-    fi
-    _held="its last-good snapshot cannot be opened by a Windows program, as node is one"
-  fi
-  echo "research gate: $_file $_unread and $_held - failing CLOSED" >&2
-  return 2
+  return 1
 }
 
 # Once the commit is allowed, what git would have run without the kit has its say (ADR-0112):
@@ -493,9 +236,7 @@ refuse() {
 # module" (round 5, 2026-11-26, finding 6).
 decide_without_gate() {
   _why="$1" _doctor= _whose= _own= _self=$0
-  posture_without_kit "$CONFIG"
-  _posture=$?
-  if [ "$_posture" -eq 0 ]; then
+  if ! fail_closed; then
     case "${_ran-}" in
       *fetchproof-node-no-gate) ;;
       *) [ -f "$KIT_HOME/bin/doctor.mjs" ] && _doctor="$KIT_HOME/bin/doctor.mjs" ;;

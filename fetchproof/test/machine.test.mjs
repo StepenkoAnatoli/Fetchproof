@@ -145,6 +145,65 @@ test('an ABSENT config still reads as collector - ADR-0010\'s default is untouch
   assert.equal(collectionPolicy(env).mayCollect, true);
 });
 
+// ADR-0312: the commit hook reads the mark, not the config, so a config edited by hand has to reach it: the gate sees to it at each commit.
+// Codex, on pull request 454: every read of the config did, so a dry run marked the machine.
+test('a config that says fail-closed marks the machine when the gate runs, no read of it does, and nothing but the flag takes the mark out', () => {
+  const agents = tempDir('fp-mark-keep-');
+  const env = { ...process.env, FETCHPROOF_HOME: path.join(agents, 'fetchproof') };
+  delete env.FETCHPROOF_CONFIG;
+  const file = configPath(env);
+  const { keepMark, markFailClosed } = machineLib;
+  const marked = () => machineLib.markedFailClosed(env);
+  for (const text of ['{"failOpen": true}', '{}', '{"failOpen": fal']) {
+    writeText(file, text);
+    fs.rmSync(`${file}.last-good`, { force: true });
+    keepMark(env);
+    assert.equal(marked(), false, `${text} marked the machine`);
+  }
+  for (const text of ['{"failOpen": false}', '{"failOpen": "false"}']) {
+    markFailClosed(false, env);
+    writeText(file, text);
+    loadConfig(env);
+    posture(env);
+    assert.equal(marked(), false, 'a read marked the machine');
+    keepMark(env);
+    assert.equal(marked(), true, `${text} did not mark the machine`);
+  }
+  writeText(file, '{"failOpen": true}');
+  keepMark(env);
+  assert.equal(marked(), true, 'something but the flag took the mark out');
+  markFailClosed(false, env);
+  const elsewhere = { ...env, FETCHPROOF_CONFIG: envWith('{"failOpen": false}').file };
+  keepMark(elsewhere);
+  assert.equal(marked(), false, "a commit under one shell's FETCHPROOF_CONFIG marked the machine");
+  keepMark(elsewhere, { anyConfig: true });
+  assert.equal(marked(), true, 'an install did not, whatever names the config');
+});
+
+// Codex, on pull request 454: `--fail-open` saved the config and took the mark out after the gate had read the config as closed, and the gate
+// put the mark back.
+test('a mark put there by the gate while --fail-open ran does not stay', () => {
+  const agents = tempDir('fp-mark-race-');
+  const env = { ...process.env, FETCHPROOF_HOME: path.join(agents, 'fetchproof') };
+  delete env.FETCHPROOF_CONFIG;
+  const file = configPath(env);
+  writeText(file, '{"failOpen": false}');
+  const real = fs.readFileSync;
+  let raced = false;
+  fs.readFileSync = (p, ...rest) => {
+    const text = real(p, ...rest);
+    if (!raced && typeof p === 'string' && path.resolve(p) === path.resolve(file)) {
+      raced = true;
+      fs.writeFileSync(file, '{"failOpen": true}');
+      machineLib.markFailClosed(false, env);
+    }
+    return text;
+  };
+  try { machineLib.keepMark(env); } finally { fs.readFileSync = real; }
+  assert.equal(raced, true, 'the config was not read by readFileSync - this test is vacuous');
+  assert.equal(machineLib.markedFailClosed(env), false, 'the machine is marked, and its config says fail-open');
+});
+
 test('unreadable: a truncated config holds the last one that parsed - every knob, not just failOpen', () => {
   const { env, file } = envWith('{"failOpen": fal', {
     snapshot: JSON.stringify({ failOpen: false, role: 'builder', evidencePolicy: 'strict', editGate: { mode: 'hard-block' } }),
@@ -817,8 +876,12 @@ test('install-hooks --mode over a config another program will not let it read wr
     '};',
     '',
   ].join('\n'));
+  // The kit in a home of its own: the run marks the machine beside the kit's folder (ADR-0312), which is not to be this checkout's.
+  const agents = tempDir('fp-mode-agents-');
+  fs.symlinkSync(KIT_ROOT, path.join(agents, 'fetchproof'), 'junction');
+  const mark = path.join(agents, 'fetchproof.fail-closed');
   const isolated = {
-    ...env, FETCHPROOF_HOME: KIT_ROOT, FETCHPROOF_EDIT_GATE_SETTINGS: settings,
+    ...env, FETCHPROOF_HOME: path.join(agents, 'fetchproof'), FETCHPROOF_EDIT_GATE_SETTINGS: settings,
     FETCHPROOF_INSTALL_STATE: path.join(dir, 'install.json'), GIT_CONFIG_GLOBAL: path.join(dir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1',
   };
   const shown = () => fs.readdirSync(dir).sort().map((name) => [name, fs.statSync(path.join(dir, name)).isFile() ? fs.readFileSync(path.join(dir, name), 'utf8') : '']);
@@ -833,6 +896,7 @@ test('install-hooks --mode over a config another program will not let it read wr
     assert.doesNotMatch(run.stderr, /\n\s+at /, said);
     assert.doesNotMatch(run.stdout, /commit gate|edit gate|would set|would register/, said);
     assert.deepEqual(shown(), before, `${said}\na file was written`);
+    assert.equal(fs.existsSync(mark), false, `${said}\nthe machine was marked`);
   }
   // The other program lets go: the mode is saved, and the settings file registered for it.
   const run = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'install-hooks.mjs'), '--mode', 'off'], {
@@ -841,6 +905,7 @@ test('install-hooks --mode over a config another program will not let it read wr
   assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
   assert.equal(JSON.parse(readText(file)).editGate.mode, 'off');
   assert.match(readText(settings), /edit-gate\.mjs/);
+  assert.equal(fs.existsSync(mark), true, 'the config says fail-closed, and the commit hook was not told');
 });
 
 // Found 2026-10-11: the browser transport and its error messages tell the operator to set

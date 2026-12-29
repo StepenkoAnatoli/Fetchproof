@@ -145,24 +145,16 @@ machine. A gate that cannot start includes a node on `PATH` that does not run - 
 manager's shim with no version set, a `NODE_OPTIONS` node refuses - and, in a Windows sh, a kit
 folder that is a link only that shell follows. A gate that fails while it judges a gated project
 blocks the commit either way.
-`install-hooks.mjs --fail-closed` writes `"failOpen": false` into the machine config, and the
-hook blocks those three cases too when it reads that file. It reads the posture when it runs,
-from the file the commands read: the one `FETCHPROOF_CONFIG` names when that is set, else
-`fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names when that is set, else
-`~/.agents/fetchproof.config.json`. There, as for the kit the hook runs, `~` is the folder node
-calls home: on Windows `USERPROFILE`, whatever `HOME` holds. A file that is not there leaves it
-fail-open, as a config
-that leaves `failOpen` out does. One that is there and cannot be read - a file this user may
-not read or another program holds, one behind a folder this user may not search or a Windows
-program does not enter, on a share or a drive that cannot be reached, or, read by the hook in a
-Windows sh, a link, whose file is read first and blocks where it says fail-closed - is held to
-the last config that parsed beside it, and with none fails closed (ADR-0234). On a fail-closed machine, then, a committer's environment can
-still let a commit through unjudged, with the same line on stderr and nothing recorded: either
-variable pointing the posture at a file that is not there, together with `FETCHPROOF_HOME`
-naming a folder that holds no kit, a `PATH` without node, or a `FETCHPROOF_GATE_TIMEOUT` shorter
-than the gate takes - and a `FETCHPROOF_HOME` whose folder holds no kit and has no config beside
-it does both. `FETCHPROOF_HOME` naming another copy of the kit hands the verdict to that copy's
-gate. Like `--no-verify`, these are the committer's to set. The watchdog's bound is 120 s unless
+`install-hooks.mjs --fail-closed` has the hook block those three cases too. It writes `"failOpen": false` into the machine config
+and puts a file, `fetchproof.fail-closed`, beside the kit's folder: `~/.agents/fetchproof.fail-closed`, or in the folder that holds
+the one `FETCHPROOF_HOME` names. That it is there is all the commit hook reads, as it may have neither node nor the kit to ask
+(ADR-0312). It looks from its own path first, so no variable of a committer's turns a fail-closed machine back: not
+`FETCHPROOF_HOME`, `FETCHPROOF_CONFIG`, a `PATH` without node or a short `FETCHPROOF_GATE_TIMEOUT`. A config that you edit by hand
+to `false` puts the file there at the next commit in any repository. One that you edit back to `true` leaves it: run
+`install-hooks.mjs --fail-open`. `doctor` warns, `posture-mark`, where the file and the config differ. With `FETCHPROOF_CONFIG` set
+only the flags and an install put the file there. What a committer can still do is `git commit --no-verify`, a `core.hooksPath` of the
+repository's own, and a `FETCHPROOF_HOME` that names another copy of the kit, whose gate then judges.
+The watchdog's bound is 120 s unless
 `FETCHPROOF_GATE_TIMEOUT` sets one (the kit's own checkout adds its suite's budget, ADR-0142),
 and `doctor` warns, `gate-watchdog`, when the verdict of the project it runs in takes half that
 bound or more, and names the value to set (ADR-0220).
@@ -918,7 +910,7 @@ every command. Every key is optional, and `doctor` warns of one the kit does not
 | `serpapiKey` | a key | none | SerpAPI search; the environment variable `SERPAPI_API_KEY` works too |
 | `searxngUrl` | a URL | none | a SearXNG instance for search |
 | `browserPath` | a full path | the usual install paths | the Chromium or Chrome the `browser` transport runs; read before `FETCHPROOF_BROWSER` (ADR-0088) |
-| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a node on `PATH` that does not run, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook reads it at commit time, from the file the commands read - `FETCHPROOF_CONFIG` when that is set, else the one beside `FETCHPROOF_HOME`'s folder when that is set, else `~/.agents/fetchproof.config.json` - so a committer's environment can turn `false` back, as [How it works](#how-it-works) says |
+| `failOpen` | `true`, `false` | `true` | what a gate does when it cannot judge: the commit gate when it cannot start (node or the kit missing, a node on `PATH` that does not run, a kit that cannot load), fails before it has found a gated project (a `research/` it cannot read, or a staged list git cannot give at a top level with no gate marker, included), or is stopped by its watchdog - an error while it judges a gated project blocks whatever this says; the edit gate when it cannot read the hook's payload (one that does not parse, or is not a JSON object), cannot tell which file a call edits (an edit tool's call that names none, or a payload that names no tool and no file, where the cwd's project allows it), cannot tell whether the project is gated, or its verdict fails (`false`: answered by `editGate.mode`, not allowed). With `false`, and `editGate.mode` not `off`, `install-hooks.mjs` registers the edit-time gate with `onFailure: "block"` and a 120 s timeout, so a hook that cannot start, crashes or runs past 120 s blocks the edit, where Claude Code otherwise lets it through - on Claude Code v2.1.295 or later; what an older one does with the field is unverified, and on Windows without Git Bash Claude Code blocks a failing hook whatever the posture (ADR-0245). `install-hooks.mjs --fail-closed` sets both; after `failOpen` or `editGate.mode` is changed another way, run `install-hooks.mjs --edit-only` again - `doctor` names a registration the posture does not match. The commit hook does not read this key: it reads whether `fetchproof.fail-closed` is beside the kit's folder, which the two flags and a `false` here put there, as [How it works](#how-it-works) says |
 | `editGate.mode` | `ask`, `hard-block`, `off` | `ask` | the Claude Code edit-time gate; `install-hooks.mjs --mode` sets it |
 | `editGate.approve` | `true`, `false` | `false` | with `true`, Claude Code does not ask you before an edit that the edit-time gate judged and has no objection to, where the file is below the folder the session works in or in a git repository; your home folder, a folder above it, `/` and a whole Windows drive count as neither, nor under WSL does a Windows profile. Your own ask and deny rules still hold, and it still asks about any other file, and about one that decides permissions or the gates, such as `.claude/settings.json`, a git hook or this file. With `false` the gate says nothing of such an edit, and Claude Code asks as it would without the kit. `install-hooks.mjs --approve on` or `off` sets it, with `--edit-only` where only that gate is installed, and it counts only in the config beside the deployed kit, not in another that `FETCHPROOF_CONFIG` names (ADR-0298) |
 | `editGate.settingsPath` | a path | `~/.claude/settings.json` | where the edit-time gate is registered |
@@ -939,7 +931,7 @@ environment:
 | `FETCHPROOF_ALLOW_INTERNAL_REDIRECTS` | `1` lifts the keyless and browser transports' refusal of a redirect into this machine's network, and of a page there that a search found; `0` holds every request to a public page's rule, so a name you asked for that resolves into it is refused too (ADR-0110, ADR-0155, ADR-0299) |
 | `FETCHPROOF_GATE_TIMEOUT` | the commit hook's watchdog, default 120 s (more in the kit's own checkout): a number of seconds, or a number ending in `s`, `m`, `h` or `d`; `0` runs the gate unwatched, and any other value is named and ignored (ADR-0142) |
 | `FETCHPROOF_HOME` | the deployed kit, default `~/.agents/fetchproof`: where `install.mjs` deploys, where `install-hooks.mjs` points the gates, and the kit whose gate the commit hook runs |
-| `FETCHPROOF_CONFIG` | this config file. Unset, the commands, the edit-time gate and the commit hook's posture reader read `fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names, else `~/.agents/fetchproof.config.json` |
+| `FETCHPROOF_CONFIG` | this config file. Unset, the commands and the edit-time gate read `fetchproof.config.json` beside the folder `FETCHPROOF_HOME` names, else `~/.agents/fetchproof.config.json` |
 | `FETCHPROOF_INSTALL_STATE` | the install record, default `~/.agents/fetchproof.install.json` |
 | `FETCHPROOF_EDIT_GATE_SETTINGS` | the Claude Code settings file `install-hooks.mjs` registers the edit-time gate in and `doctor` looks for it in, before `editGate.settingsPath` |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own: the folder it reads in place of `~/.claude`. `editGate.settingsPath` and `skillRoots` default to its `settings.json` and `skills`, so run the installs and `doctor` with the value your Claude Code starts with (ADR-0063). It takes the variable from the `env` of its `settings.json` as well; the kit does not, and there `install-hooks.mjs` and `doctor` name the folder. A value that is not a full path is passed over |

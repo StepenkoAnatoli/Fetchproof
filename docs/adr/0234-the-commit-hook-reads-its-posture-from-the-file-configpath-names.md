@@ -1,7 +1,7 @@
 # ADR-0234 — The commit hook reads its posture from the file `configPath` names, the one beside `FETCHPROOF_HOME`'s folder included
 
-- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14, on 2026-11-15, on 2026-11-26, on 2026-11-27 and on 2026-12-23, below)
-- **Status:** accepted
+- **Date:** 2026-11-09 (amended 2026-11-10, twice on 2026-11-13, on 2026-11-14, on 2026-11-15, on 2026-11-26, on 2026-11-27 and on 2026-12-23, below; its reader replaced on 2026-12-29)
+- **Status:** accepted; superseded in part by [ADR-0312](0312-a-machine-set-to-fail-closed-is-marked-by-a-file-the-commit-hook-looks-for.md) (2026-12-29): the hook reads no config any more. How it names the kit's folder, and what is said of `lib/machine.mjs`, stands
 - **Area:** `fetchproof/githooks/pre-commit` (which file the posture reader reads: `agents_config`
   and the choice of `CONFIG`; its header); `README.md` ("When the commit gate cannot judge", the
   `failOpen` and `FETCHPROOF_CONFIG` rows, the paragraph under the variables); the githooks entry

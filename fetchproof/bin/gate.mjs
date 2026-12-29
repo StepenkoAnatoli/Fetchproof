@@ -65,7 +65,7 @@ modules = modules.map((exports) => new Proxy(exports, {
 const [
   { parseFlags, flagList, refuseUnknownFlags, checkFlagValues, kitCommand, PATHS, resolve, exists, isDirectory },
   { evaluate, readStagedPaths, splitPathList, stdinIsReadable, gatedState, unreadableMarker, stagedProjects, trackedContracts, SUITE_RULE, headEvidenceRemoval },
-  { posture },
+  { posture, keepMark },
   { recordDiagnostic },
   { printableLine, printableJson, printsAsTyped, printsInCommand },
 ] = modules;
@@ -104,6 +104,10 @@ if (flags.posture) {
 
 const cwd = process.cwd();
 const gate = flags.gate === 'edit' ? 'edit' : 'commit';
+
+// The commit hook runs this in every repository, gated or not, and it is there that the hook will need the mark of a machine whose config
+// was edited by hand to fail closed (ADR-0312). What it cannot write, doctor names; the verdict does not wait for it.
+if (gate === 'commit') try { keepMark(); } catch { /* doctor: posture-mark */ }
 
 // Short-circuit on the gating predicate first: the edit gate pays node's startup on
 // every tool call, and an ungated project must cost as little as possible.

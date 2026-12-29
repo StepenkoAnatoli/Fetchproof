@@ -580,12 +580,9 @@ test('a check count the docs state is the registry\'s', async () => {
   }
 });
 
-// Independent audit 2026-11-04, FP-044 (D-2): "`--fail-closed` inverts" the fail-open posture, while
-// the commit hook reads the posture at commit time - from the file FETCHPROOF_CONFIG names, else
-// ~/.agents/fetchproof.config.json, and a file that is not there is fail-open - so a committer's
-// environment can still let a commit through unjudged. The README stopped saying it; CONTEXT.md, the
-// root contract's decisions and `install-hooks --help` still did.
-test('nothing says --fail-closed inverts the fail-open posture, and install-hooks --help says where the hook reads it', () => {
+// Independent audit 2026-11-04, FP-044 (D-2): "`--fail-closed` inverts" the fail-open posture, while the commit hook took it from a file the
+// committer's variables named. It reads a file beside the kit's folder now (ADR-0312), and each page that says what the setting does says so.
+test('nothing says --fail-closed inverts the fail-open posture, and each page on it names the file the commit hook reads', () => {
   const LF = String.fromCharCode(10);
   for (const rel of [...OPERATOR_DOCS, 'CONTEXT.md', 'research/DISCOVERY.md', 'fetchproof/bin/install-hooks.mjs']) {
     for (const [n, line] of readDoc(rel).split(LF).entries()) {
@@ -594,24 +591,12 @@ test('nothing says --fail-closed inverts the fail-open posture, and install-hook
   }
   const help = readDoc('fetchproof/bin/install-hooks.mjs').split('--fail-closed  ')[1]?.split('process.exit(0)')[0] ?? '';
   assert.ok(help.includes('failOpen'), 'the --fail-closed line of install-hooks --help was not found - this test is vacuous');
-  assert.ok(help.includes('FETCHPROOF_CONFIG') && help.includes('at each commit'), `install-hooks --help does not say where and when the commit hook reads the posture:${LF}${help}`);
-});
-
-// The phase-2 review of the gates and hooks (2026-11-10), F4: `install-hooks --help` and CONTEXT.md's **fail open**
-// said the commit hook reads the file FETCHPROOF_CONFIG names, else ~/.agents/fetchproof.config.json - the hook as it
-// was before it read the file configPath names (ADR-0234). With FETCHPROOF_HOME set it reads fetchproof.config.json
-// beside the folder that names, as README.md says, so an operator who followed either text and made the machine
-// fail-closed in the profile's file left it fail-open. Both name the three files in the hook's order.
-test('install-hooks --help and CONTEXT.md name the config beside FETCHPROOF_HOME\'s folder, in the order the hook reads them', () => {
-  const LF = String.fromCharCode(10);
-  const help = readDoc('fetchproof/bin/install-hooks.mjs').split('--fail-closed  ')[1]?.split('process.exit(0)')[0] ?? '';
-  assert.ok(help.includes('at each commit'), 'the paragraph of install-hooks --help was not found - this test is vacuous');
-  const failOpen = readDoc('CONTEXT.md').split(LF).find((line) => line.startsWith('| **fail open** |')) ?? '';
-  assert.ok(failOpen.includes('FETCHPROOF_CONFIG'), 'the fail open term was not found - this test is vacuous');
-  for (const [where, text] of [['install-hooks --help', help.split(LF).join(' ')], ['CONTEXT.md, fail open', failOpen]]) {
-    const order = ['FETCHPROOF_CONFIG', 'FETCHPROOF_HOME', '~/.agents/fetchproof.config.json'].map((name) => text.indexOf(name));
-    assert.ok(order[0] >= 0 && order[0] < order[1] && order[1] < order[2],
-      `${where} does not name the config beside FETCHPROOF_HOME's folder between FETCHPROOF_CONFIG's and the profile's:${LF}${text}`);
+  const readme = readDoc('README.md');
+  const cannotJudge = readme.slice(readme.indexOf('**When the commit gate cannot judge.**')).split(`${LF}${LF}`)[0];
+  const key = readme.split(LF).find((line) => line.startsWith('| `failOpen` |')) ?? '';
+  const term = readDoc('CONTEXT.md').split(LF).find((line) => line.startsWith('| **fail-closed mark** |')) ?? '';
+  for (const [where, text] of Object.entries({ 'install-hooks --help': help, 'README.md, When the commit gate cannot judge': cannotJudge, 'README.md, failOpen': key, 'CONTEXT.md, fail-closed mark': term })) {
+    assert.ok(text.includes('fetchproof.fail-closed'), `${where} does not name the file the commit hook reads: ${text.slice(0, 300)}`);
   }
 });
 
