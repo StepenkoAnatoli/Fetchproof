@@ -1,0 +1,5 @@
+exit_code: 0
+
+SIMULATED ONLY. All usage and costs below are fictional.
+{'id': 'S00-C', 'operation': 'VALID_PASS', 'termination': 'submitted', 'submitted': True, 'brief': True, 'usd': 0.008, 'input': 4000, 'output': 800, 'seconds': 0.0, 'overrun': False}
+{'id': 'S00-C', 'operation': 'VALID_BLOCK', 'termination': 'submitted', 'submitted': True, 'brief': False, 'usd': 0.007, 'input': 3500, 'output': 700, 'seconds': 0.0, 'overrun': False}

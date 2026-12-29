@@ -1,0 +1,26 @@
+{
+  "topic": "Dependency-free Node 22 GitHub REST paginated client with rate-limit handling",
+  "urls": [
+    {
+      "url": "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api",
+      "why": "U-1",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+      "why": "U-2, U-3, U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/en/rest/guides/scripting-with-the-rest-api-and-javascript",
+      "why": "U-1, U-5",
+      "type": "P"
+    },
+    {
+      "url": "https://nodejs.org/en/blog/announcements/v22-release-announce",
+      "why": "U-5",
+      "type": "P"
+    }
+  ],
+  "queries": []
+}

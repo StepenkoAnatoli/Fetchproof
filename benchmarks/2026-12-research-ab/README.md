@@ -130,3 +130,46 @@ Both arms ran `claude -p` with `--model anthropic/claude-sonnet-4.6` routed thro
 - `results/exp1-batch2/` — main batch summaries, masked answers, provisional grades, lookup map, and 34-item blind human sheet (`blind.csv`)
 - `results/exp1-lowcap/` — archived low-cap batch records
 - `results/exp2-claude-code/` — Claude Code natural-use summaries, masked answers, and provisional grades
+
+---
+
+## Round 3: Context-Bloat Diagnosis, Compaction Fix & Smoke Gate Stop (`S00-C4`, `S00-C5`)
+
+### 1. Root Cause of Batch 2 Context Bloat (~380k input tokens)
+Inspecting `api.jsonl` from Batch 2 (`T06-C2`, `T02-A2`, `T01-C2`, `T03-A2`) showed three compounding causes:
+- **Tiny case-sensitive `read` window:** `read(id, needle, offset)` returned only 3,500 chars with case-sensitive matching, while `pilot.py` truncated older tool outputs after 2 turns. Models repeatedly re-read the same pages (e.g., `T02-A2`: 49 `read` calls, 101 messages; `T01-C2`: 36 `read` calls, 70 messages).
+- **Uncompacted templates & assistant arguments:** In Arm C, all 3 inline template responses (~10 KB) and large `fp_contract`/`fp_claims` assistant tool-call arguments (~20.5 KB) were resent in full on every single turn (up to 17.9k prompt tokens/turn).
+- **No prompt caching:** OpenRouter/Anthropic calls re-billed full `$3.00/M` input rates on every turn.
+
+### 2. Symmetric Compaction Fix (`pilot.py`)
+Applied identically to both arms (no hints or answers added):
+- Widened `save()`/`read()` observation window and made `read` needle matching case-insensitive (`7,000` chars in `S00-C4`; tuned to `4,500` chars in `S00-C5`).
+- Compacted older tool results (including templates after their initial display) to ~180-char stubs with `read(id)` pointers, and compacted older assistant tool-call arguments `>600` chars to `{"_compacted":"saved on disk"}`.
+- Enforced the `$6.00` re-run ceiling and `$0.30` OpenRouter workspace floor directly from live key usage (`$0.45` per-run cap).
+- **`pilot.py` SHA256 history:** original `bd229b307f40c9c461b02d2a61d8be418764f08e05764e9881c0f931f1272297` -> Batch 2 `c68978e668a86a0c599acc7c81f05fff9d86488222186a2e52cbc185ae2ad4b7` -> `S00-C4` `9c2e102a357fd82b490989f58c5e2f182de67ee5c43179b98036f36adf92f81e` -> `S00-C5` `0cd3445ddf775edd0498a0476c02790b5fe281e90796adb6f8722a3f3bf318fa` -> final (with `.exists()` guard for `simulated.py`) `03dc590f820b0f9625201221a394cbf0b018824a7183b6eb5d09c5b7ddbda33f`.
+
+### 3. Smoke Gate Results (`S00-C4` & `S00-C5`) — Batch 3 Halted Per Protocol
+
+| Smoke ID | Operation | Termination | Brief | Fetches | Preflight Runs | Input Tokens | Output Tokens | USD | Result |
+|---|---|---|---|---:|---:|---:|---:|---:|---|
+| `S00-C4` | `VALID_BLOCK` | `budget_stop` | false | 1 | 1 | 111,601 | 3,338 | $0.3849 | Per-turn prompt tokens dropped ~2.5x (`6.5k-7.7k`), but compacting `DISCOVERY.md` caused the model to drop the unknowns table on `fp_claims` (`no-unknowns`); hit 120k cap while repairing |
+| `S00-C5` | `VALID_BLOCK` | `budget_stop` | false | 1 | 2 | 123,456 | 3,942 | $0.4295 | Ran 20 full turns at `5k-7.5k` prompt tokens/turn, but once `DISCOVERY.md` and `EVIDENCE.md` templates were compacted, the model lost `## Build intent` and the `EVIDENCE.md` table header and could not recover from its own overwritten disk files |
+
+**Why Batch 3 paid runs were stopped:** Protocol required `S00-C4` (or one diagnosed retry `S00-C5`) to reach `VALID_PASS` + `BRIEF.md` + `submit` before spending on the 12 scored runs. Stopping after `S00-C5` preserved **`$5.1856`** of the `$6.00` re-run ceiling (**`$5.5839`** workspace balance remaining). This exposes a core tension in Fetchproof's CLI/Markdown schema for tool-calling agents: keeping full templates pinned in context lets `preflight.mjs` pass on try 1 (`S00-C3`, `T06-C2`) at high token cost, while compacting them breaks schema adherence.
+
+### 4. Unrun Batch 3 Slots & Contract for Fresh Unblinded Agents
+All 12 Batch 3 slots remain unrun (in frozen order): `T06-C3`, `T06-A3`, `T02-A3`, `T02-C3`, `T01-A3`, `T01-C3`, `T03-A3`, `T03-C3`, `T05-C3`, `T05-A3`, `T04-A3`, `T04-C3`.
+
+To run any slot with a fresh agent (with **no access** to `pack/private/`), pass only `pack/tasks.json[task]` and `pack/prompts.json` (`common` + `A` or `C`) and save outputs under `pack/out/<SLOT>/` using the exact schema `grade.py` expects:
+- `answer.json`: `{"answer": "<prose with URLs and headings>", "code": "<raw ESM code for T05 else empty string>"}`
+- `pagination.mjs` (T05 only): raw module code tested offline via `node pack/private/tests.mjs <path>`
+- `summary.json`: `{"id": "<SLOT>", "operation": "BASELINE|VALID_PASS|VALID_BLOCK|OPERATION_FAILURE|SKIPPED", "termination": "submitted|...", "submitted": true, "brief": true|false, "usd": 0.0, "input": 0, "output": 0, "seconds": 0.0, "overrun": false}`
+- For Arm C: preserve `work/research/` (`DISCOVERY.md`, `MAP.md`, `plan.json`, `EVIDENCE.md`, `BRIEF.md`, `raw/.fetches.jsonl`) and the `preflight.mjs --json` output so provenance and gate status can be independently verified.
+
+---
+
+## Committed Evidence, Artifacts & Test Outputs
+
+- **Third-party captured pages (`REUSE.toml` + `NOTICE`):** `REUSE.toml` has been extended to cover `benchmarks/**/sources/**`, `benchmarks/**/research/raw/**`, and `benchmarks/**/masked/**` under `LicenseRef-Captured-Page` (per repo convention). All 10 frozen source snapshots (`results/sources/1.json`..`10.json`) and full cited excerpts inside `results/*/masked/*.json` are included.
+- **Fetchproof research artifacts:** Every Arm C run across `results/smokes/S00-C*`, `results/exp1-lowcap/artifacts/`, `results/exp1-batch2/artifacts/`, and `results/exp2-claude-code/artifacts/T01-C/` includes `DISCOVERY.md`, `MAP.md`, `plan.json`, `EVIDENCE.md`, `BRIEF.md`, `SOURCES.md`, `TIMELINE.md`, `raw/.fetches.jsonl`, `raw/.usage.jsonl`, and extracted `preflight-gates.json` outputs (where generated).
+- **Offline test outputs (`results/tests/`):** `selftest-output.txt` (`exit 0`, all offline checks pass), `simulated-output.txt` (`exit 0`, simulated harness passes), and `t05-tests-output.txt` (`0/14` on both `T05-A2` and `T05-C2`).

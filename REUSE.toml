@@ -11,6 +11,9 @@ path = [
   "docs/decisions/*/research/raw/**",
   "fetchproof/test/fixtures/firecrawl-*.json",
   "fetchproof/test/fixtures/serpapi-*.json",
+  "benchmarks/**/sources/**",
+  "benchmarks/**/research/raw/**",
+  "benchmarks/**/masked/**",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = "the owner of each captured page - see NOTICE"

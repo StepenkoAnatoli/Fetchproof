@@ -1,0 +1,58 @@
+[
+  {
+    "at": 1798579663.7802706,
+    "rc": 1,
+    "stdout": "{\n  \"pass\": false,\n  \"counts\": {\n    \"pass\": 8,\n    \"warn\": 2,\n    \"fail\": 5\n  },\n  \"evidencePolicy\": \"pluralist\",\n  \"findings\": [\n    {\n      \"severity\": \"fail\",\n      \"check\": \"discovery-contract\",\n      \"rule\": \"build-intent\",\n      \"detail\": \"research/DISCOVERY.md has no \\\"## Build intent\\\" heading - the gate reads the intent from under that exact heading\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"discovery-contract\",\n      \"rule\": \"no-unknowns\",\n      \"detail\": \"the contract enumerates no blocking unknowns - a contract with no unknowns makes no claim\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"citations\",\n      \"rule\": \"evidence-unparsed\",\n      \"detail\": \"research/EVIDENCE.md holds no evidence table (a header row of ID | Retrieved | Type | URL | Finding | Raw, outside a code block or an HTML comment) - every citation rests on a row of that table, so none can be checked; restore the file (from git, or from the handoff it came in) rather than editing the citations that now point at nothing\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"provenance\",\n      \"rule\": \"chain-intact\",\n      \"detail\": \"chain of 2 entries verifies\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"transport-provenance\",\n      \"rule\": \"transport\",\n      \"detail\": \"every cited capture names its transport\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"gate-integrity\",\n      \"rule\": \"gate\",\n      \"detail\": \"no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"unknown-closure\",\n      \"rule\": \"closure\",\n      \"detail\": \"0 closed, 0 known-unknown\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"subtopic-coverage\",\n      \"rule\": \"covered-by-unknown-that-does-not-exist\",\n      \"detail\": \"5 COVERED rows of research/MAP.md cite unknowns, and no unknown is read from research/DISCOVERY.md, so none can be looked up - discovery-contract names what is wrong there; put that right first\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"capture-completeness\",\n      \"rule\": \"completeness\",\n      \"detail\": \"no closed unknown rests on a partial capture alone\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"evidence-supersession\",\n      \"rule\": \"supersession\",\n      \"detail\": \"no evidence row has been re-collected\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"collection-attempts\",\n      \"rule\": \"attempts\",\n      \"detail\": \"every known-unknown was reached for\"\n    },\n    {\n      \"severity\": \"warn\",\n      \"check\": \"hygiene\",\n      \"rule\": \"uncited-capture\",\n      \"detail\": \"research/raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.md was collected but no evidence row cites it\"\n    },\n    {\n      \"severity\": \"warn\",\n      \"check\": \"hygiene\",\n      \"rule\": \"uncited-capture\",\n      \"detail\": \"research/raw/2026-12-29-reading-files-with-node-js-node-js-learn-nodejs-69851a6e.md was collected but no evidence row cites it\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"corpus-shape\",\n      \"rule\": \"evidence-unparsed\",\n      \"detail\": \"research/EVIDENCE.md holds no evidence table (a header row of ID | Retrieved | Type | URL | Finding | Raw, outside a code block or an HTML comment) - a gated project keeps its evidence table there; restore the file rather than editing the citations that now point at nothing\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"corroboration\",\n      \"rule\": \"support\",\n      \"detail\": \"no closed unknown to weigh\"\n    }\n  ]\n}\n"
+  },
+  {
+    "at": 1798579663.7835612,
+    "gate": [
+      "VALID_BLOCK",
+      {
+        "BRIEF.md": "0837995a8f3e7f1e5f7009c86e45273fa777369a9c97f3d4f9e565e0a8b58395",
+        "DISCOVERY.md": "8dc114a788df518ae97eed59bb6b2a357491b71b66d1a4f2d726337945e5925a",
+        "EVIDENCE.md": "00974fd6bd665ba5fff78304a7b9913b7caaa2d5e98ff39deb4bfb8792470e05",
+        "MAP.md": "503d6aaff299281cb545326ba7834d03997834be02b90c1b65584337932c2e9b",
+        "SOURCES.md": "1d3e959466260918593fb1eb9bad5a3f5c7086772f35538373f0c769c6fc9edb",
+        "TIMELINE.md": "0374574d7bd6b41ff299af987241aa3398bcd0a8ff1eef6b355de4e0f020504b",
+        "kit.json": "07cc68cc2f95b59bb83680eae77bda8e0f0291bcac76eee7e413cbcd6a33a460",
+        "plan.json": "6253f6a4c126a6d0988b55f64b518d2f88c753cd5400cd41c73fe09de5423fbb",
+        "raw/.fetches.jsonl": "a483e5be97ac5f6f3e6962b6d24480684690a81be5601ff8f58ef5a6a1d82485",
+        "raw/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "raw/.usage.jsonl": "faae014e568a2373db2eeda61277c5a7d352e0a10494bbd269c8c04fd5611131",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.md": "2eea3cd70c4e5507fa6377417c57df7f91e5d0629acee34d10c4e1fa02e5b8e2",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.source.html": "02cd39916d3c927d00762153e4e08ab563c14c69d9cef95acd9b6b0328d4f95c",
+        "raw/2026-12-29-reading-files-with-node-js-node-js-learn-nodejs-69851a6e.md": "3f52739dfa9c031a27f7c5a032821f2fd9673cde283c998d8f5017774829b8ae",
+        "raw/2026-12-29-reading-files-with-node-js-node-js-learn-nodejs-69851a6e.source.html": "d09f5f50dd166253bfc89f128a4586867f0db8aaae610c36599a10879449f5c0"
+      }
+    ]
+  },
+  {
+    "at": 1798579692.6769505,
+    "rc": 1,
+    "stdout": "{\n  \"pass\": false,\n  \"counts\": {\n    \"pass\": 8,\n    \"warn\": 2,\n    \"fail\": 5\n  },\n  \"evidencePolicy\": \"pluralist\",\n  \"findings\": [\n    {\n      \"severity\": \"fail\",\n      \"check\": \"discovery-contract\",\n      \"rule\": \"build-intent\",\n      \"detail\": \"research/DISCOVERY.md has no \\\"## Build intent\\\" heading - the gate reads the intent from under that exact heading\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"discovery-contract\",\n      \"rule\": \"no-unknowns\",\n      \"detail\": \"the contract enumerates no blocking unknowns - a contract with no unknowns makes no claim\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"citations\",\n      \"rule\": \"evidence-unparsed\",\n      \"detail\": \"research/EVIDENCE.md holds no evidence table (a header row of ID | Retrieved | Type | URL | Finding | Raw, outside a code block or an HTML comment) - every citation rests on a row of that table, so none can be checked; restore the file (from git, or from the handoff it came in) rather than editing the citations that now point at nothing\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"provenance\",\n      \"rule\": \"chain-intact\",\n      \"detail\": \"chain of 2 entries verifies\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"transport-provenance\",\n      \"rule\": \"transport\",\n      \"detail\": \"every cited capture names its transport\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"gate-integrity\",\n      \"rule\": \"gate\",\n      \"detail\": \"no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"unknown-closure\",\n      \"rule\": \"closure\",\n      \"detail\": \"0 closed, 0 known-unknown\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"subtopic-coverage\",\n      \"rule\": \"covered-by-unknown-that-does-not-exist\",\n      \"detail\": \"5 COVERED rows of research/MAP.md cite unknowns, and no unknown is read from research/DISCOVERY.md, so none can be looked up - discovery-contract names what is wrong there; put that right first\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"capture-completeness\",\n      \"rule\": \"completeness\",\n      \"detail\": \"no closed unknown rests on a partial capture alone\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"evidence-supersession\",\n      \"rule\": \"supersession\",\n      \"detail\": \"no evidence row has been re-collected\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"collection-attempts\",\n      \"rule\": \"attempts\",\n      \"detail\": \"every known-unknown was reached for\"\n    },\n    {\n      \"severity\": \"warn\",\n      \"check\": \"hygiene\",\n      \"rule\": \"uncited-capture\",\n      \"detail\": \"research/raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.md was collected but no evidence row cites it\"\n    },\n    {\n      \"severity\": \"warn\",\n      \"check\": \"hygiene\",\n      \"rule\": \"uncited-capture\",\n      \"detail\": \"research/raw/2026-12-29-reading-files-with-node-js-node-js-learn-nodejs-69851a6e.md was collected but no evidence row cites it\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"corpus-shape\",\n      \"rule\": \"evidence-unparsed\",\n      \"detail\": \"research/EVIDENCE.md holds no evidence table (a header row of ID | Retrieved | Type | URL | Finding | Raw, outside a code block or an HTML comment) - a gated project keeps its evidence table there; restore the file rather than editing the citations that now point at nothing\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"corroboration\",\n      \"rule\": \"support\",\n      \"detail\": \"no closed unknown to weigh\"\n    }\n  ]\n}\n"
+  },
+  {
+    "at": 1798579692.6800191,
+    "gate": [
+      "VALID_BLOCK",
+      {
+        "BRIEF.md": "0837995a8f3e7f1e5f7009c86e45273fa777369a9c97f3d4f9e565e0a8b58395",
+        "DISCOVERY.md": "b69bd09c14e468ab823500e8a3d4c06486296d7875364db3cb887934d2d8ef81",
+        "EVIDENCE.md": "9283c1b8eba4865e992aa09abad3ceb273e77eb38414d7407ca4eff981e9ffee",
+        "MAP.md": "503d6aaff299281cb545326ba7834d03997834be02b90c1b65584337932c2e9b",
+        "SOURCES.md": "1d3e959466260918593fb1eb9bad5a3f5c7086772f35538373f0c769c6fc9edb",
+        "TIMELINE.md": "0374574d7bd6b41ff299af987241aa3398bcd0a8ff1eef6b355de4e0f020504b",
+        "kit.json": "07cc68cc2f95b59bb83680eae77bda8e0f0291bcac76eee7e413cbcd6a33a460",
+        "plan.json": "6253f6a4c126a6d0988b55f64b518d2f88c753cd5400cd41c73fe09de5423fbb",
+        "raw/.fetches.jsonl": "a483e5be97ac5f6f3e6962b6d24480684690a81be5601ff8f58ef5a6a1d82485",
+        "raw/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "raw/.usage.jsonl": "faae014e568a2373db2eeda61277c5a7d352e0a10494bbd269c8c04fd5611131",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.md": "2eea3cd70c4e5507fa6377417c57df7f91e5d0629acee34d10c4e1fa02e5b8e2",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.source.html": "02cd39916d3c927d00762153e4e08ab563c14c69d9cef95acd9b6b0328d4f95c",
+        "raw/2026-12-29-reading-files-with-node-js-node-js-learn-nodejs-69851a6e.md": "3f52739dfa9c031a27f7c5a032821f2fd9673cde283c998d8f5017774829b8ae",
+        "raw/2026-12-29-reading-files-with-node-js-node-js-learn-nodejs-69851a6e.source.html": "d09f5f50dd166253bfc89f128a4586867f0db8aaae610c36599a10879449f5c0"
+      }
+    ]
+  }
+]

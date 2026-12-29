@@ -69,12 +69,12 @@ class Run:
   with (self.d/'trace.jsonl').open('a') as f:f.write(dump(dict(at=time.time(),**kw))+'\n')
  def cmd(self,name,*args):
   a=[KIT/'bin'/(name+'.mjs'),*args];self.log(argv=list(map(str,a)))
-  p=child(self.w,a,min(150,max(1,1800-(time.monotonic()-self.start))))
+  p=child(self.w,a,min(150,max(1,900-(time.monotonic()-self.start))))
   self.log(rc=p.returncode,stdout=p.stdout,stderr=p.stderr)
   return p
  def save(self,s):
   k='result-'+str(len(self.saved)+1);self.saved[k]=s
-  return k+' ('+str(len(s))+' chars)\n'+s[:3200]
+  return k+' ('+str(len(s))+' chars)\n'+s[:4500]
  def view(self,k):
   if k in self.saved:return self.saved[k]
   guard(self.arm=='C','use a result ID')
@@ -93,8 +93,8 @@ class Run:
    data=adapter(self.w,name,q);self.log(retrieval=data)
    return self.save(data.get('markdown') or dump(data.get('results') or data))
   if name=='read':
-   s=self.view(a['id']);i=s.find(a['needle'],max(0,int(a['offset'] or '0')))
-   return 'no match' if i<0 else str(i)+'/'+str(len(s))+'\n'+s[max(0,i-200):i+3500]
+   s=self.view(a['id']);off=max(0,int(a['offset'] or '0'));i=s.lower().find(a['needle'].lower(),off)
+   return 'no match' if i<0 else str(i)+'/'+str(len(s))+'\n'+s[max(0,i-200):i+4500]
   if name=='submit':
    guard(a['answer'].strip() and (self.t=='T05' or not a['code']),'check answer/code')
    if self.arm=='C':
@@ -111,14 +111,14 @@ class Run:
    p=self.cmd('new-project','.','--topic',a['topic'])
    if p.returncode==0:
     self.stage='init'
-    full='exit 0\n'+(p.stdout+p.stderr)[:1200]+'\n--- research/DISCOVERY.md ---\n'+(self.r/'DISCOVERY.md').read_text()+'\n--- research/plan.json ---\n'+(self.r/'plan.json').read_text()
+    full='exit 0\n'+(p.stdout+p.stderr)[:1200]+'\n--- research/DISCOVERY.md ---\n'+((self.r/'DISCOVERY.md').read_text() if (self.r/'DISCOVERY.md').exists() else '')+'\n--- research/plan.json ---\n'+((self.r/'plan.json').read_text() if (self.r/'plan.json').exists() else '')
     k='result-'+str(len(self.saved)+1);self.saved[k]=full;return k+' ('+str(len(full))+' chars)\n'+full
   elif name=='fp_decompose':
    guard(self.stage=='init','initialize once first')
    p=self.cmd('decompose','--transport',ROUTE,'--max-scrapes','0')
    if not p.returncode:
     self.stage='map'
-    full='exit 0\n'+(p.stdout+p.stderr)[:1200]+'\n--- research/MAP.md ---\n'+(self.r/'MAP.md').read_text()
+    full='exit 0\n'+(p.stdout+p.stderr)[:1200]+'\n--- research/MAP.md ---\n'+((self.r/'MAP.md').read_text() if (self.r/'MAP.md').exists() else '')
     k='result-'+str(len(self.saved)+1);self.saved[k]=full;return k+' ('+str(len(full))+' chars)\n'+full
   elif name=='fp_contract':
    guard(self.stage in ('map','contract','collected','claims'),'generate map first')
@@ -175,16 +175,10 @@ def api(path,body=None,timeout=90):
 def cap():
  k=api('key')['data']
  guard(k.get('limit_remaining') is None or k['limit_remaining']>0,'OpenRouter key has no remaining limit')
- key_spent=float(k.get('usage') or 0.0)+0.152751
- local_spent=0.0
- for p in (BASE.parent).rglob('api.jsonl'):
-  for l in p.read_text().splitlines():
-   if not l.strip():continue
-   r=json.loads(l).get('response')
-   if r and r.get('usage',{}).get('cost') is not None:local_spent+=float(r['usage']['cost'])
- spent=max(key_spent,local_spent)
- rem=15.0-spent
- guard(rem>0,'$15.00 hard cap reached')
+ batch3_spent=max(0.0,float(k.get('usage') or 0.0)-14.79066195)
+ ws_rem=float((k.get('effective_budget') or {}).get('remaining_usd') or 0.0)
+ rem=min(6.00-batch3_spent,ws_rem-0.30)
+ guard(rem>0,'$6.00 re-run cap or $0.30 workspace floor reached')
  return rem
 def call(body,d,timeout):
  with (d/'api.jsonl').open('a') as f:
@@ -200,25 +194,30 @@ def live():
  guard(ROUTE=='http-keyless' or os.getenv('FIRECRAWL_BOUNDED')=='YES','confirm separately bounded Firecrawl pool')
 def execute(id):
  live()
- guard(id in ['S00-C','S00-C2','S00-C3']+read(OUT/'order.json')+[x+'2' for x in read(OUT/'order.json')] and id.split('-')[0] in tasks and id.split('-')[1][0] in 'AC','unexpected id')
+ guard(id in ['S00-C','S00-C2','S00-C3','S00-C4','S00-C5']+read(OUT/'order.json')+[x+'2' for x in read(OUT/'order.json')]+[x+'3' for x in read(OUT/'order.json')] and id.split('-')[0] in tasks and id.split('-')[1][0] in 'AC','unexpected id')
  if not id.startswith('S00-'):
-  s=read(OUT/'S00-C3/summary.json')
-  guard(s['operation']=='VALID_PASS' and s['brief'] and os.getenv('SMOKE_REVIEWED')=='YES','smoke must pass and be reviewed')
- rem_global=cap();guard(rem_global>=.25,'insufficient remaining API allowance');run_usd_cap=min(1.50,rem_global-0.10)
+  s=read(OUT/'S00-C5/summary.json')
+  guard(s['operation']=='VALID_PASS' and s['brief'] and s['submitted'] and os.getenv('SMOKE_REVIEWED')=='YES','smoke S00-C4 must pass, brief, and submit')
+ rem_global=cap();guard(rem_global>=.15,'insufficient remaining API allowance');run_usd_cap=min(0.45,rem_global-0.05)
  r=Run(id)
  reason='step_limit';messages=[dict(role='system',content=prompts['common']+' '+prompts[r.arm]),dict(role='user',content=tasks[r.t])]
  try:
-  for step in range(60):
-   left=1800-(time.monotonic()-r.start)
+  for step in range(40):
+   left=900-(time.monotonic()-r.start)
    if left<2:reason='time_limit';break
    # Reserve full prompt estimate based on last provider count and new tool results.
    # Keep prior observations available on disk without replaying entire pages each step.
    for previous in messages[2:-4]:
-    if previous['role']=='tool' and len(previous['content'])>550 and '--- research/' not in previous['content']:
-     previous['content']=previous['content'][:480]+' [older result shortened, read again by ID/path]'
+    if previous['role']=='tool' and len(previous['content'])>260:
+     tag=' [template compacted; use read(id) or read(filename)]' if '--- research/' in previous['content'] else ' [compacted; use read(id)]'
+     previous['content']=previous['content'][:180]+tag
+    elif previous['role']=='assistant' and previous.get('tool_calls'):
+     for tc in previous['tool_calls']:
+      if len(tc['function'].get('arguments',''))>600:
+       tc['function']['arguments']='{"_compacted":"saved on disk"}'
    est=int(1.2*(r.prev_input+r.prev_output)+sum(len(dump(x).encode()) for x in messages[r.prev_len:]))+400 if step else len(dump([messages,r.tools]).encode())+500
-   n=min(4200,16000-r.o,int((run_usd_cap-r.cost-est*.000003)/.000015))
-   if n<150 or r.i+est>400000:reason='budget_stop';break
+   n=min(4200,12000-r.o,int((run_usd_cap-r.cost-est*.000003)/.000015))
+   if n<150 or r.i+est>150000:reason='budget_stop';break
    body=dict(model=MODEL,provider=provider('anthropic'),messages=messages,tools=r.tools,tool_choice='required',temperature=0,max_tokens=n)
    result=call(body,r.d,min(120,left))
    u=result['usage'];r.cost+=u['cost'];r.i+=u['prompt_tokens'];r.o+=u['completion_tokens']
@@ -228,7 +227,7 @@ def execute(id):
    messages.append({'role':'assistant','content':msg.get('content') or '', 'tool_calls':calls})
    r.prev_len=len(messages)
    for c in calls:
-    if time.monotonic()-r.start>=1800:raise TimeoutError()
+    if time.monotonic()-r.start>=900:raise TimeoutError()
     f=c['function'];r.log(tool=f)
     if r.arm=="C" and len(calls)>1 and f["name"]=="submit" and any(x["function"]["name"].startswith("fp_") for x in calls):
      messages.append(dict(role="tool",tool_call_id=c["id"],content="Submit separately after observing the workflow results."));continue
@@ -240,13 +239,13 @@ def execute(id):
     messages.append(dict(role='tool',tool_call_id=c['id'],content=value))
     if r.done:break
    if r.done:reason='submitted';break
-   if r.cost>=run_usd_cap or r.i>=400000 or r.o>=16000:reason='budget_stop';break
+   if r.cost>=run_usd_cap or r.i>=150000 or r.o>=12000:reason='budget_stop';break
  except (TimeoutError,sp.TimeoutExpired) as e:reason='timeout';r.log(error=str(e))
  except Exception as e:reason='runner_or_provider_error';r.log(error=str(e));raise
  finally:
   op='BASELINE' if r.arm=='A' else r.last
   if r.gate and r.gate[1]==files(r.r) and not (r.r/'overrides.log').exists():op=r.gate[0]
-  row=dict(id=id,operation=op,termination=reason,submitted=r.done,brief=r.brief,usd=r.cost,input=r.i,output=r.o,seconds=round(time.monotonic()-r.start,2),overrun=r.cost>1.50 or r.i>400000 or r.o>16000)
+  row=dict(id=id,operation=op,termination=reason,submitted=r.done,brief=r.brief,usd=r.cost,input=r.i,output=r.o,seconds=round(time.monotonic()-r.start,2),overrun=r.cost>0.45 or r.i>150000 or r.o>12000)
   write(r.d/'summary.json',row);print(row)
 if __name__=='__main__':
  if sys.argv[1:]==['freeze']:freeze()

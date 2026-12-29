@@ -37,5 +37,31 @@
     "seconds": 84.71,
     "overrun": false,
     "verified_fetches": 1
+  },
+  {
+    "id": "S00-C4",
+    "operation": "VALID_BLOCK",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": false,
+    "usd": 0.384873,
+    "input": 111601,
+    "output": 3338,
+    "seconds": 99.0,
+    "overrun": false,
+    "verified_fetches": 1
+  },
+  {
+    "id": "S00-C5",
+    "operation": "VALID_BLOCK",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": false,
+    "usd": 0.42949799999999994,
+    "input": 123456,
+    "output": 3942,
+    "seconds": 110.73,
+    "overrun": false,
+    "verified_fetches": 2
   }
 ]

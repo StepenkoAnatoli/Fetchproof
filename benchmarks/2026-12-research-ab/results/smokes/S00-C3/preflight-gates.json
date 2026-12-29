@@ -1,0 +1,28 @@
+[
+  {
+    "at": 1798575661.3225234,
+    "rc": 0,
+    "stdout": "{\n  \"pass\": true,\n  \"counts\": {\n    \"pass\": 12,\n    \"warn\": 1,\n    \"fail\": 0\n  },\n  \"evidencePolicy\": \"pluralist\",\n  \"findings\": [\n    {\n      \"severity\": \"pass\",\n      \"check\": \"discovery-contract\",\n      \"rule\": \"contract\",\n      \"detail\": \"1 unknowns, all with a valid status\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"citations\",\n      \"rule\": \"citations\",\n      \"detail\": \"1 evidence rows, each with a cached page\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"provenance\",\n      \"rule\": \"chain-intact\",\n      \"detail\": \"chain of 1 entries verifies\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"transport-provenance\",\n      \"rule\": \"transport\",\n      \"detail\": \"every cited capture names its transport\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"gate-integrity\",\n      \"rule\": \"gate\",\n      \"detail\": \"no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"unknown-closure\",\n      \"rule\": \"closure\",\n      \"detail\": \"1 closed, 0 known-unknown\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"subtopic-coverage\",\n      \"rule\": \"coverage\",\n      \"detail\": \"9 subtopics, every universal dimension present\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"capture-completeness\",\n      \"rule\": \"completeness\",\n      \"detail\": \"no closed unknown rests on a partial capture alone\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"evidence-supersession\",\n      \"rule\": \"supersession\",\n      \"detail\": \"no evidence row has been re-collected\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"collection-attempts\",\n      \"rule\": \"attempts\",\n      \"detail\": \"every known-unknown was reached for\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"hygiene\",\n      \"rule\": \"hygiene\",\n      \"detail\": \"no duplicate rows, no uncited captures\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"corpus-shape\",\n      \"rule\": \"shape\",\n      \"detail\": \"the corpus parses cleanly\"\n    },\n    {\n      \"severity\": \"warn\",\n      \"check\": \"corroboration\",\n      \"rule\": \"single-source\",\n      \"detail\": \"U-1 rests on E-01 alone - one reading, so a correct source and a lucky one look the same\"\n    }\n  ]\n}\n"
+  },
+  {
+    "at": 1798575661.325737,
+    "gate": [
+      "VALID_PASS",
+      {
+        "BRIEF.md": "0837995a8f3e7f1e5f7009c86e45273fa777369a9c97f3d4f9e565e0a8b58395",
+        "DISCOVERY.md": "a2f1b8f8dc3cc495f30b450a6790620b458286fa3c4a2d9fcd81be32b0059798",
+        "EVIDENCE.md": "b6f3ad03e15e8387bac3327d4f3244e4d5eab00d9534a7d454424361655232e1",
+        "MAP.md": "124c97170b9e4b14cfe22ee217e77fb8b2c6b7171b06df53d95a8b4f47d38dc7",
+        "SOURCES.md": "d3c9d34e4029a632fc6b3b0a5b704867f6a692e9b3137cae5489ad56446bc171",
+        "TIMELINE.md": "0374574d7bd6b41ff299af987241aa3398bcd0a8ff1eef6b355de4e0f020504b",
+        "kit.json": "07cc68cc2f95b59bb83680eae77bda8e0f0291bcac76eee7e413cbcd6a33a460",
+        "plan.json": "d43950a7de26dc8e2353246d9ebe4c54906f80a7e1d19328c97c668cdf0a5dbc",
+        "raw/.fetches.jsonl": "11dcb8b3b5774f72c63a4ed648e90261794302a4ce431a0cdfe4379043a83fdc",
+        "raw/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "raw/.usage.jsonl": "e4fc119dd3270c505237c9f291bd4a49dc5afe769ddf64f1284d92674a7dffda",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.md": "2eea3cd70c4e5507fa6377417c57df7f91e5d0629acee34d10c4e1fa02e5b8e2",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.source.html": "02cd39916d3c927d00762153e4e08ab563c14c69d9cef95acd9b6b0328d4f95c"
+      }
+    ]
+  }
+]
