@@ -1,0 +1,15 @@
+{
+  "task": "T06",
+  "arm": "A",
+  "started_utc": "2026-12-29T21:32:42.592Z",
+  "ended_utc": "2026-12-29T21:33:31.053Z",
+  "seconds": 48,
+  "searches": 2,
+  "fetches": 3,
+  "urls_consulted": [
+    "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+    "https://docs.github.com/en/rest/rate-limit/rate-limit",
+    "https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api"
+  ],
+  "notes": "Consulted official GitHub REST API rate-limits docs and GET /rate_limit endpoint docs."
+}

@@ -1,0 +1,101 @@
+{
+  "pass": false,
+  "counts": {
+    "pass": 9,
+    "warn": 4,
+    "fail": 2
+  },
+  "evidencePolicy": "pluralist",
+  "findings": [
+    {
+      "severity": "pass",
+      "check": "discovery-contract",
+      "rule": "contract",
+      "detail": "3 unknowns, all with a valid status"
+    },
+    {
+      "severity": "fail",
+      "check": "citations",
+      "rule": "raw-missing",
+      "detail": "E-04 cites research/raw/2026-12-29-storage-classes-cloudflare-r2-docs-cloudflare-85380dd4.md with no cached page behind it - a claim without a capture is not evidence"
+    },
+    {
+      "severity": "pass",
+      "check": "provenance",
+      "rule": "chain-intact",
+      "detail": "chain of 4 entries verifies"
+    },
+    {
+      "severity": "pass",
+      "check": "transport-provenance",
+      "rule": "transport",
+      "detail": "every cited capture names its transport"
+    },
+    {
+      "severity": "pass",
+      "check": "gate-integrity",
+      "rule": "gate",
+      "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+    },
+    {
+      "severity": "pass",
+      "check": "unknown-closure",
+      "rule": "closure",
+      "detail": "3 closed, 0 known-unknown"
+    },
+    {
+      "severity": "pass",
+      "check": "subtopic-coverage",
+      "rule": "coverage",
+      "detail": "9 subtopics, every universal dimension present"
+    },
+    {
+      "severity": "pass",
+      "check": "capture-completeness",
+      "rule": "completeness",
+      "detail": "no closed unknown rests on a partial capture alone"
+    },
+    {
+      "severity": "pass",
+      "check": "evidence-supersession",
+      "rule": "supersession",
+      "detail": "no evidence row has been re-collected"
+    },
+    {
+      "severity": "pass",
+      "check": "collection-attempts",
+      "rule": "attempts",
+      "detail": "every known-unknown was reached for"
+    },
+    {
+      "severity": "warn",
+      "check": "hygiene",
+      "rule": "uncited-capture",
+      "detail": "research/raw/2026-12-29-storage-classes-cloudflare-r2-docs-cloudflare-521914f4.md was collected but no evidence row cites it"
+    },
+    {
+      "severity": "fail",
+      "check": "corpus-shape",
+      "rule": "raw-dangling",
+      "detail": "research/EVIDENCE.md:17 research/raw/2026-12-29-storage-classes-cloudflare-r2-docs-cloudflare-85380dd4.md"
+    },
+    {
+      "severity": "warn",
+      "check": "corroboration",
+      "rule": "one-voice",
+      "detail": "U-01 cites 3 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+    },
+    {
+      "severity": "warn",
+      "check": "corroboration",
+      "rule": "one-voice",
+      "detail": "U-02 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+    },
+    {
+      "severity": "warn",
+      "check": "corroboration",
+      "rule": "one-voice",
+      "detail": "U-03 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+    }
+  ]
+}

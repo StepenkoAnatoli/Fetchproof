@@ -1,0 +1,13 @@
+{
+  "task": "T04",
+  "arm": "C",
+  "started_utc": "2026-12-29T21:45:16.641Z",
+  "ended_utc": "2026-12-29T21:46:52.297Z",
+  "seconds": 96,
+  "fetches": 3,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_credits_used": 11,
+  "friction": "None on T04; primary OSI and ASF license texts scraped cleanly with completeness: full and preflight passed on the first attempt. Minor note: corroboration always warns 'single-source' when a task's authoritative source is a single canonical license text (MIT/BSD/Apache).",
+  "notes": "Preflight passed on first attempt (12 pass, 4 warn, 0 fail). All 4 unknowns closed with complete primary license texts. BRIEF.md generated and authored."
+}

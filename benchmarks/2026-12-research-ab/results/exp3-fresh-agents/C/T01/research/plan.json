@@ -1,0 +1,31 @@
+{
+  "topic": "OpenStreetMap Nominatim public usage policy limits attribution autocomplete",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "operations.osmfoundation.org",
+    "www.openstreetmap.org"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://operations.osmfoundation.org/policies/nominatim/",
+      "why": "U-01, U-02, U-03, U-04",
+      "type": "P"
+    },
+    {
+      "url": "https://www.openstreetmap.org/copyright",
+      "why": "U-04",
+      "type": "P"
+    },
+    {
+      "url": "https://www.openstreetmap.org/copyright/en",
+      "why": "U-04",
+      "type": "P"
+    }
+  ]
+}

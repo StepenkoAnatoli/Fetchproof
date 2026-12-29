@@ -1,0 +1,13 @@
+{
+  "task": "T01",
+  "arm": "C",
+  "started_utc": "2026-12-29T21:38:39.088Z",
+  "ended_utc": "2026-12-29T21:40:28.964Z",
+  "seconds": 110,
+  "fetches": 3,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_credits_used": 11,
+  "friction": "Firecrawl's proxy IP caused https://www.openstreetmap.org/copyright to return a Greek-localized version, requiring an extra fetch of https://www.openstreetmap.org/copyright/en to get the authoritative English text.",
+  "notes": "Preflight passed on first attempt (12 pass, 4 warn, 0 fail). All 4 unknowns closed with complete primary captures. BRIEF.md generated and authored."
+}

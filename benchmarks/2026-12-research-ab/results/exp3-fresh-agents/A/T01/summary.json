@@ -1,0 +1,15 @@
+{
+  "task": "T01",
+  "arm": "A",
+  "started_utc": "2026-12-29T21:34:49.653Z",
+  "ended_utc": "2026-12-29T21:35:37.492Z",
+  "seconds": 48,
+  "searches": 2,
+  "fetches": 3,
+  "urls_consulted": [
+    "https://operations.osmfoundation.org/policies/nominatim/",
+    "https://www.openstreetmap.org/copyright",
+    "https://osmfoundation.org/wiki/Licence/Attribution_Guidelines"
+  ],
+  "notes": "Consulted OSMF Nominatim Usage Policy, OSM Copyright & License page, and OSMF Attribution Guidelines."
+}

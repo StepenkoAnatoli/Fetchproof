@@ -1,0 +1,107 @@
+{
+  "pass": true,
+  "counts": {
+    "pass": 13,
+    "warn": 3,
+    "fail": 0
+  },
+  "evidencePolicy": "pluralist",
+  "findings": [
+    {
+      "severity": "pass",
+      "check": "discovery-contract",
+      "rule": "contract",
+      "detail": "4 unknowns, all with a valid status"
+    },
+    {
+      "severity": "pass",
+      "check": "citations",
+      "rule": "citations",
+      "detail": "3 evidence rows, each with a cached page"
+    },
+    {
+      "severity": "pass",
+      "check": "provenance",
+      "rule": "chain-intact",
+      "detail": "chain of 3 entries verifies"
+    },
+    {
+      "severity": "pass",
+      "check": "transport-provenance",
+      "rule": "transport",
+      "detail": "every cited capture names its transport"
+    },
+    {
+      "severity": "pass",
+      "check": "gate-integrity",
+      "rule": "gate",
+      "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+    },
+    {
+      "severity": "pass",
+      "check": "unknown-closure",
+      "rule": "closure",
+      "detail": "4 closed, 0 known-unknown"
+    },
+    {
+      "severity": "pass",
+      "check": "subtopic-coverage",
+      "rule": "coverage",
+      "detail": "9 subtopics, every universal dimension present"
+    },
+    {
+      "severity": "pass",
+      "check": "capture-completeness",
+      "rule": "completeness",
+      "detail": "no closed unknown rests on a partial capture alone"
+    },
+    {
+      "severity": "pass",
+      "check": "evidence-supersession",
+      "rule": "supersession",
+      "detail": "no evidence row has been re-collected"
+    },
+    {
+      "severity": "pass",
+      "check": "collection-attempts",
+      "rule": "attempts",
+      "detail": "every known-unknown was reached for"
+    },
+    {
+      "severity": "pass",
+      "check": "hygiene",
+      "rule": "hygiene",
+      "detail": "no duplicate rows, no uncited captures"
+    },
+    {
+      "severity": "pass",
+      "check": "corpus-shape",
+      "rule": "shape",
+      "detail": "the corpus parses cleanly"
+    },
+    {
+      "severity": "warn",
+      "check": "corroboration",
+      "rule": "single-source",
+      "detail": "U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+    },
+    {
+      "severity": "warn",
+      "check": "corroboration",
+      "rule": "single-source",
+      "detail": "U-02 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+    },
+    {
+      "severity": "warn",
+      "check": "corroboration",
+      "rule": "single-source",
+      "detail": "U-03 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+    },
+    {
+      "severity": "pass",
+      "check": "corroboration",
+      "rule": "independent",
+      "detail": "U-04 rests on 2 distinct documents across 2 hosts; closest pair 0.00"
+    }
+  ]
+}

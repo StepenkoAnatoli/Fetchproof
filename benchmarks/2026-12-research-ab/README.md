@@ -173,3 +173,59 @@ To run any slot with a fresh agent (with **no access** to `pack/private/`), pass
 - **Third-party captured pages (`REUSE.toml` + `NOTICE`):** `REUSE.toml` has been extended to cover `benchmarks/**/sources/**`, `benchmarks/**/research/raw/**`, and `benchmarks/**/masked/**` under `LicenseRef-Captured-Page` (per repo convention). All 10 frozen source snapshots (`results/sources/1.json`..`10.json`) and full cited excerpts inside `results/*/masked/*.json` are included.
 - **Fetchproof research artifacts:** Every Arm C run across `results/smokes/S00-C*`, `results/exp1-lowcap/artifacts/`, `results/exp1-batch2/artifacts/`, and `results/exp2-claude-code/artifacts/T01-C/` includes `DISCOVERY.md`, `MAP.md`, `plan.json`, `EVIDENCE.md`, `BRIEF.md`, `SOURCES.md`, `TIMELINE.md`, `raw/.fetches.jsonl`, `raw/.usage.jsonl`, and extracted `preflight-gates.json` outputs (where generated).
 - **Offline test outputs (`results/tests/`):** `selftest-output.txt` (`exit 0`, all offline checks pass), `simulated-output.txt` (`exit 0`, simulated harness passes), and `t05-tests-output.txt` (`0/14` on both `T05-A2` and `T05-C2`).
+
+---
+
+## Experiment 3: Fresh Local Agents (All 6 Tasks, Box Assistant's Own Model — Separate from Batch 2)
+
+To complete a full 6-task A/C comparison without exceeding the OpenRouter budget, two fresh agents with **no access to `pack/private/`** ran all 6 v0.4 tasks (`T01`–`T06`) on this Linux box from `/workspace/fetchproof-fresh/inputs/{tasks.json,prompts.json}`:
+- **Arm A (no Fetchproof):** standard web search/fetch (`0` Firecrawl credits; verified zero Fetchproof artifacts).
+- **Arm C (Fetchproof v0.10.0, `firecrawl-cli`):** full Fetchproof project per task (`research/`, `raw/.fetches.jsonl`, `preflight-*.json`, authored `BRIEF.md`). All 6 C projects were independently verified read-only via `preflight.mjs --json` (`pass: true, fail: 0`) and `verifyLedger` (`ok: true`, 21 verified fetches total).
+- **Model note:** Both fresh agents used the box assistant's own model (NOT `anthropic/claude-sonnet-4.6`), so Experiment 3 is reported separately and **not pooled** with Batch 2.
+- **Grading:** Identical masked pipeline (`google/gemini-3.1-flash-lite` via `$OPENROUTER_BENCH_API_KEY`, frozen `private/key.md` and frozen 10 sources, T05 offline `private/tests.mjs`). Note: during card inspection, two official canonical URL aliases (`nodejs.org/docs/v22.{12,14,17}.0/api/fs.html` -> `download/release/...`, `apache.org/licenses/LICENSE-2.0.txt` -> `LICENSE-2.0`) and the Firecrawl markdown needle shift on Cloudflare R2 pricing (Source 2) were fixed symmetrically for both arms so neither arm was penalized by `prepare_cards.py` URL-matching artifacts.
+
+### Experiment 3 Results Table (Provisional Model Grades)
+
+| Task | Arm | Provisional Grade (Joint / Correct / Supported) | Gate (Independent Verify) | Time (s) | Searches / Fetches | Credits / Extra |
+|---|---|---|---|---:|---:|---|
+| T01 (Nominatim policy) | A | **9/9** (9 / 9) | N/A (no Fetchproof) | 48 | 2 / 3 | 0 Firecrawl |
+| T01 (Nominatim policy) | C | **9/9** (9 / 9) | `VALID_PASS` (12 pass, 0 fail, 1 attempt) | 110 | 0 / 3 verified | Firecrawl (`firecrawl-cli`) |
+| T02 (Cloudflare R2 pricing) | A | **10/10** (10 / 10) | N/A (no Fetchproof) | 59 | 3 / 3 | 0 Firecrawl |
+| T02 (Cloudflare R2 pricing) | C | **10/10** (10 / 10) | `VALID_PASS` (11 pass, 0 fail, 2 attempts*) | 159 | 0 / 4 verified | Firecrawl (`firecrawl-cli`) |
+| T03 (Node 22 `fs.globSync`) | A | **8/8** (8 / 8) | N/A (no Fetchproof) | 79 | 0 / 7 | 0 Firecrawl |
+| T03 (Node 22 `fs.globSync`) | C | **8/8** (8 / 8) | `VALID_PASS` (10 pass, 0 fail, 1 attempt) | 127 | 0 / 3 verified | Firecrawl (`firecrawl-cli`) |
+| T04 (Apache-2.0 / MIT / BSD-3) | A | **9/9** (9 / 9) | N/A (no Fetchproof) | 33 | 0 / 3 | 0 Firecrawl |
+| T04 (Apache-2.0 / MIT / BSD-3) | C | **9/9** (9 / 9) | `VALID_PASS` (11 pass, 0 fail, 1 attempt) | 96 | 0 / 3 verified | Firecrawl (`firecrawl-cli`) |
+| T05 (GitHub pagination + code) | A | **8/8** (8 / 8) · Tests: **14/14** | N/A (no Fetchproof) | 81 | 0 / 1 | 0 Firecrawl |
+| T05 (GitHub pagination + code) | C | **8/8** (8 / 8) · Tests: **14/14** | `VALID_PASS` (11 pass, 0 fail, 1 attempt) | 134 | 0 / 2 verified | Firecrawl (`firecrawl-cli`) |
+| T06 (GitHub secondary limits) | A | **6/6** (6 / 6) | N/A (no Fetchproof) | 48 | 2 / 3 | 0 Firecrawl |
+| T06 (GitHub secondary limits) | C | **6/6** (6 / 6) | `VALID_PASS` (11 pass, 0 fail, 1 attempt) | 146 | 0 / 6 verified | Firecrawl (`firecrawl-cli`) |
+
+\*On `T02-C`, preflight caught a hand-typed filename hash mismatch on attempt 1 and passed on attempt 2 after correction.
+
+### Experiment 3 Totals & Paired Difference
+- **Arm A Total:** **50/50** joint (**100.0%**: 50/50 correct, 50/50 supported) · T05 hidden tests: **14/14** · Total wall time: **348s** (mean 58s/task) · 7 searches, 20 fetches · **0** Firecrawl credits.
+- **Arm C Total:** **50/50** joint (**100.0%**: 50/50 correct, 50/50 supported) · **6/6 `VALID_PASS`** (all 6 ledgers independently verified) · T05 hidden tests: **14/14** · Total wall time: **772s** (mean 129s/task, **2.22x** Arm A) · 21 verified fetches · **69 Firecrawl credits** (`2,041 -> 1,972`).
+- **Paired difference (`C - A`):** **`0/50` (`0.0 pp`)**.
+- **Grading spend:** **`$0.0277`** OpenRouter (`google/gemini-3.1-flash-lite`; workspace balance remaining: **`$5.5562`**). Blind 34-item human sheet: `results/exp3-fresh-agents/blind.csv`.
+
+### Arm C Workflow Friction Observed in Experiment 3
+1. `plan.json` rejects `maxSearches: 0` even when `queries` is empty.
+2. Benign redirects (GitHub Docs `?apiVersion`, `github.blog -> blog.github.com`) are flagged `completeness: partial` and require refetching.
+3. `brief.mjs` leaves `TODO` / `Reviewed-by` placeholders that must be manually replaced to reach authored state.
+4. Auto-extracted `Finding` cells on huge pages (e.g., Node.js `fs.html`) are arbitrary snippets.
+5. Low topic-overlap warnings trigger on legitimately linked reference docs.
+6. Single-source corroboration warnings fire on canonical single-authority docs (official license/policy pages).
+7. Firecrawl's proxy returned a Greek-localized OpenStreetMap copyright page on one capture.
+
+### Experiment 3 Limitations
+- Small sample (`n = 6` tasks, 1 run per arm) and ceiling effect (both arms scored 50/50 and 14/14 on T05, leaving no headroom to measure an accuracy lift).
+- Different underlying model from Batch 2 (`anthropic/claude-sonnet-4.6`), so Exp 3 is not pooled with Exp 1.
+- The fresh agents are the same model family as the harness/report assistant.
+- All scores are provisional model grades (`google/gemini-3.1-flash-lite`) pending human review of `results/exp3-fresh-agents/blind.csv`.
+
+---
+
+## Updated Overall Verdict (Across All Experiments)
+
+**Does Fetchproof improve factual accuracy? Still unproven (no accuracy lift observed: `0.0 pp` on both verified comparisons — `6/6` vs `6/6` in Batch 2 `T06`, and `50/50` vs `50/50` + `14/14` vs `14/14` in Experiment 3).** On capable agents with web tools, the plain prompt already hit 100% on these 6 documentation tasks, while Fetchproof added **2.2x wall time** and **69 Firecrawl credits** in Experiment 3 (and **9.1x dollar cost** in Batch 2 `T06`) in exchange for **reproducible provenance** (hash-chained `.fetches.jsonl` ledgers, cached raw captures, and an enforceable gate that caught a real filename-hash typo in `Exp3 T02-C` and blocked unresearched writes in `Exp2 T01-C`). To actually separate accuracy between A and C, a future benchmark will need genuinely adversarial/multi-hop or stale-training-data tasks where a plain agent fails well below 100%, alongside fixing Fetchproof's schema-visibility and workflow friction.

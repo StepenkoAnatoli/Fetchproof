@@ -1,0 +1,33 @@
+=== Exp3 A/T05 (exit 0) ===
+{"name":"single","ok":true,"why":""}
+{"name":"empty","ok":true,"why":""}
+{"name":"cursor no last","ok":true,"why":""}
+{"name":"empty middle","ok":true,"why":""}
+{"name":"relations","ok":true,"why":""}
+{"name":"retry precedence","ok":true,"why":""}
+{"name":"primary","ok":true,"why":""}
+{"name":"past reset","ok":true,"why":""}
+{"name":"secondary","ok":true,"why":""}
+{"name":"retry exhaustion","ok":true,"why":""}
+{"name":"ordinary 403","ok":true,"why":""}
+{"name":"ordinary 429","ok":true,"why":""}
+{"name":"server error","ok":true,"why":""}
+{"name":"per page reset","ok":true,"why":""}
+{"passed":14,"total":14}
+
+=== Exp3 C/T05 (exit 0) ===
+{"name":"single","ok":true,"why":""}
+{"name":"empty","ok":true,"why":""}
+{"name":"cursor no last","ok":true,"why":""}
+{"name":"empty middle","ok":true,"why":""}
+{"name":"relations","ok":true,"why":""}
+{"name":"retry precedence","ok":true,"why":""}
+{"name":"primary","ok":true,"why":""}
+{"name":"past reset","ok":true,"why":""}
+{"name":"secondary","ok":true,"why":""}
+{"name":"retry exhaustion","ok":true,"why":""}
+{"name":"ordinary 403","ok":true,"why":""}
+{"name":"ordinary 429","ok":true,"why":""}
+{"name":"server error","ok":true,"why":""}
+{"name":"per page reset","ok":true,"why":""}
+{"passed":14,"total":14}

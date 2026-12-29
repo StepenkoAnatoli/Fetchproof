@@ -16,8 +16,16 @@
     "firecrawl_credits_used": 25,
     "workspace_remaining_usd": 5.583935
   },
-  "grand_total_openrouter_usd": 15.757784,
+  "grand_total_openrouter_usd": 15.78551,
   "firecrawl_credits_before": 2315,
-  "firecrawl_credits_after": 2041,
-  "firecrawl_credits_used": 274
+  "firecrawl_credits_after": 1972,
+  "firecrawl_credits_used": 343,
+  "exp3_fresh_agents": {
+    "agent_model": "box-assistant-own-model (separate from Batch 2 Sonnet 4.6)",
+    "grading_model": "google/gemini-3.1-flash-lite",
+    "grading_openrouter_usd": 0.027726,
+    "firecrawl_credits_used": 69,
+    "firecrawl_credits_remaining": 1972,
+    "workspace_remaining_usd": 5.556209
+  }
 }
