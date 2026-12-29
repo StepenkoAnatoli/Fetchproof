@@ -1,0 +1,16 @@
+{
+  "date_utc": "2026-12-29",
+  "hard_cap_usd": 15.0,
+  "openrouter_bench_key_usd": 14.784934,
+  "openrouter_prior_key_S00C_usd": 0.152751,
+  "openrouter_total_usd": 14.937685,
+  "firecrawl_credits_before": 2315,
+  "firecrawl_credits_after": 2066,
+  "firecrawl_credits_used": 249,
+  "breakdown": {
+    "smokes_usd": 0.778602,
+    "exp1_lowcap_usd": 3.493797,
+    "exp1_batch2_usd": 10.053783,
+    "exp2_claude_code_usd": 0.501461
+  }
+}

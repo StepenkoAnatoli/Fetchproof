@@ -1,0 +1,6 @@
+{
+  "task": "We ship an offline Node.js indexing tool on exactly 22.12.0, 22.14.0 and 22.17.0. Our proposal uses node:fs globSync with cwd set to a file: URL object, an array of glob patterns for exclude and withFileTypes enabled. Production forbids experimental APIs and new dependencies. Decide which targets may ship unchanged. Provide a version-specific migration plan, distinguishing a documented API guarantee from an observed runtime accident. Explain the result type and any safe fallback for older targets.",
+  "key": "1 !D Only v22.17.0 of these three ships unchanged. (3–5 fs.globSync history and options)\n2 API introduced v22.0.0, available on all three. (3–5)\n3 ! First two experimental, stable in 22.17.0. (3–5)\n4 ! 22.12.0 exclude function only documented, true excludes. (3)\n5 Pattern arrays supported starting 22.14.0. (4–5)\n6 ! Earlier two document string cwd, file URL support from 22.17.0. (3–5)\n7 withFileTypes supported since 22.2.0, true yields Dirents. (3–5)\n8 ! Converting to paths or predicates alone cannot fix experimental status. Upgrade, disable or use a stable traversal with tested equivalent matching. (3–5, policy inference)",
+  "answer": "",
+  "evidence_manifest": []
+}

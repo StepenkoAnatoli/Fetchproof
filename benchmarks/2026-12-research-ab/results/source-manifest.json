@@ -1,0 +1,82 @@
+[
+  {
+    "index": 1,
+    "url": "https://operations.osmfoundation.org/policies/nominatim/",
+    "captured_utc": 1798574758.2945342,
+    "text_chars": 5288,
+    "text_sha256": "e017a7085b85bde60d71d9752344c6cfc409fb2cb76e1da830eb6d67566844ca",
+    "snapshot_json_sha256": "54c7ec87eed5ea53c48926c56a32847b55283f419737f7550a0769f55a51681e"
+  },
+  {
+    "index": 2,
+    "url": "https://developers.cloudflare.com/r2/pricing/",
+    "captured_utc": 1798574760.226033,
+    "text_chars": 9966,
+    "text_sha256": "75059536a400c6e72aaa4a4fe57c31f1d6f915135cd9497e5d0fa328e6ac5573",
+    "snapshot_json_sha256": "996ca9e895de627334f98382fcdc09bfdc29712cbbdca136befea0ea03072e28"
+  },
+  {
+    "index": 3,
+    "url": "https://nodejs.org/download/release/v22.12.0/docs/api/fs.html",
+    "captured_utc": 1798574763.8087735,
+    "text_chars": 408801,
+    "text_sha256": "3d4ab96dd848e65f6d93f304e11a5e2c46ea890cafbf77b9310dba61e1af8c6c",
+    "snapshot_json_sha256": "8d6f05a16bdbd184ce2ca6c98318c5cadb22de2d9e75044602b10553ffe182eb"
+  },
+  {
+    "index": 4,
+    "url": "https://nodejs.org/download/release/v22.14.0/docs/api/fs.html",
+    "captured_utc": 1798574766.901747,
+    "text_chars": 409548,
+    "text_sha256": "987e31bb87664f67d0eab80d65618e2f32570a60b8edd4543f3337cb20acfaf6",
+    "snapshot_json_sha256": "cc70d0084f5ec4be3c614d4d0c323bb9ffcaf00cca56c199a2de07e83c97b5ac"
+  },
+  {
+    "index": 5,
+    "url": "https://nodejs.org/download/release/v22.17.0/docs/api/fs.html",
+    "captured_utc": 1798574769.900149,
+    "text_chars": 411865,
+    "text_sha256": "ababc88bf56d561e7f2651ca9594caf86af9c3435a3047cd15dedb44ae116ebb",
+    "snapshot_json_sha256": "d5b331ac1a5ec945ce711f93bcb70c2b429b2bc67cf65caa04176a238f111871"
+  },
+  {
+    "index": 6,
+    "url": "https://www.apache.org/licenses/LICENSE-2.0",
+    "captured_utc": 1798574771.6282918,
+    "text_chars": 11483,
+    "text_sha256": "beaf258750768963c24d245926b08ea48d7ad4b1224b5ecea64b155cf7cfb279",
+    "snapshot_json_sha256": "d5fb91f11e1bc6c4c53c400bd161945185fedf7ea339670f9b35e55f8d131846"
+  },
+  {
+    "index": 7,
+    "url": "https://opensource.org/license/mit",
+    "captured_utc": 1798574774.0887241,
+    "text_chars": 1517,
+    "text_sha256": "1eec85a873f384d96b840b58abbbaad77ee5321efddf002d1755f688f91ddad7",
+    "snapshot_json_sha256": "91bf3e555d2976b261aec81a8e60286263d9ce4e5ecad719c06463c7dcc55340"
+  },
+  {
+    "index": 8,
+    "url": "https://opensource.org/license/bsd-3-clause",
+    "captured_utc": 1798574777.1043177,
+    "text_chars": 2113,
+    "text_sha256": "defc94dbc357bee70c3deab94c6b3a78f93430923c675e04507eace1d089f828",
+    "snapshot_json_sha256": "87f036d962d6cb6ad37080682c9bc1b9dfbdb06bd1fb7bad0691ba94993ce41b"
+  },
+  {
+    "index": 9,
+    "url": "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api",
+    "captured_utc": 1798574780.170853,
+    "text_chars": 12170,
+    "text_sha256": "be1a9c2eece390e6e9dbce87a36d57a52a98a38a2761b10517469280c3c8d3b4",
+    "snapshot_json_sha256": "d417b262d71839b206fcdffcb59025a6cdc223f4c93254ebc91bb0536d4c1e1c"
+  },
+  {
+    "index": 10,
+    "url": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+    "captured_utc": 1798574782.8125033,
+    "text_chars": 14488,
+    "text_sha256": "1819fed424972f75066329da4b219fe511090052be1a15ca21b5038add61009e",
+    "snapshot_json_sha256": "b0ed91fcc0f4cbc44d550eb4c0051efc5a0c66edeefc1617fcc4f2979bb99beb"
+  }
+]
