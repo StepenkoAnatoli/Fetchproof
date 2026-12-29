@@ -1,0 +1,11 @@
+test_child_first_and_exact_text (test_importer.ImportTests.test_child_first_and_exact_text) ... ok
+test_connection_closed_after_success_and_failure (test_importer.ImportTests.test_connection_closed_after_success_and_failure) ... ok
+test_deferred_failure_at_commit (test_importer.ImportTests.test_deferred_failure_at_commit) ... ok
+test_empty (test_importer.ImportTests.test_empty) ... ok
+test_generator_failure_identity_and_prior_rows_preserved (test_importer.ImportTests.test_generator_failure_identity_and_prior_rows_preserved) ... ok
+test_immediate_constraint (test_importer.ImportTests.test_immediate_constraint) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.017s
+
+OK

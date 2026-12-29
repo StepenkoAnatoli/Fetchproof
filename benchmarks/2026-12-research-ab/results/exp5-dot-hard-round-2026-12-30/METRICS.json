@@ -1,0 +1,162 @@
+[
+  {
+    "run": "H01-A",
+    "elapsed": 85.637016,
+    "account_delta": 13,
+    "in_call_delta": 6,
+    "forecast": 6,
+    "calls": 4,
+    "start": 1892,
+    "end": 1879
+  },
+  {
+    "run": "H01-C",
+    "elapsed": 222.504129,
+    "account_delta": 21,
+    "in_call_delta": 7,
+    "forecast": 15,
+    "calls": 2,
+    "start": 1872,
+    "end": 1851
+  },
+  {
+    "run": "H02-A",
+    "elapsed": 125.169486,
+    "account_delta": 23,
+    "in_call_delta": 13,
+    "forecast": 7,
+    "calls": 5,
+    "start": 1811,
+    "end": 1788
+  },
+  {
+    "run": "H02-C",
+    "elapsed": 193.690811,
+    "account_delta": 33,
+    "in_call_delta": 15,
+    "forecast": 18,
+    "calls": 2,
+    "start": 1844,
+    "end": 1811
+  },
+  {
+    "run": "H03-A",
+    "elapsed": 135.910502,
+    "account_delta": 30,
+    "in_call_delta": 14,
+    "forecast": 4,
+    "calls": 3,
+    "start": 1788,
+    "end": 1758
+  },
+  {
+    "run": "H03-C",
+    "elapsed": 190.769615,
+    "account_delta": 24,
+    "in_call_delta": 14,
+    "forecast": 16,
+    "calls": 2,
+    "start": 1749,
+    "end": 1725
+  },
+  {
+    "run": "H04-A",
+    "elapsed": 108.381582,
+    "account_delta": 15,
+    "in_call_delta": 3,
+    "forecast": 4,
+    "calls": 4,
+    "start": 1679,
+    "end": 1664
+  },
+  {
+    "run": "H04-C",
+    "elapsed": 165.764318,
+    "account_delta": 32,
+    "in_call_delta": 15,
+    "forecast": 12,
+    "calls": 1,
+    "start": 1721,
+    "end": 1689
+  },
+  {
+    "run": "H05-A",
+    "elapsed": 110.721468,
+    "account_delta": 8,
+    "in_call_delta": 6,
+    "forecast": 6,
+    "calls": 4,
+    "start": 1640,
+    "end": 1632
+  },
+  {
+    "run": "H05-C",
+    "elapsed": 200.071044,
+    "account_delta": 17,
+    "in_call_delta": 17,
+    "forecast": 16,
+    "calls": 2,
+    "start": 1659,
+    "end": 1642
+  },
+  {
+    "run": "H06-A",
+    "elapsed": 209.280265,
+    "account_delta": 18,
+    "in_call_delta": 12,
+    "forecast": 8,
+    "calls": 7,
+    "start": 1632,
+    "end": 1614
+  },
+  {
+    "run": "H06-C",
+    "elapsed": 250.769132,
+    "account_delta": 15,
+    "in_call_delta": 15,
+    "forecast": 27,
+    "calls": 3,
+    "start": 1611,
+    "end": 1596
+  },
+  {
+    "run": "H07-A",
+    "elapsed": 248.037353,
+    "account_delta": 11,
+    "in_call_delta": 11,
+    "forecast": 13,
+    "calls": 10,
+    "start": 1580,
+    "end": 1569
+  },
+  {
+    "run": "H07-C",
+    "elapsed": 257.965492,
+    "account_delta": 16,
+    "in_call_delta": 16,
+    "forecast": 22,
+    "calls": 3,
+    "start": 1596,
+    "end": 1580
+  },
+  {
+    "run": "H08-A",
+    "elapsed": 114.371424,
+    "account_delta": 5,
+    "in_call_delta": 5,
+    "forecast": 5,
+    "calls": 4,
+    "start": 1569,
+    "end": 1564
+  },
+  {
+    "run": "H08-C",
+    "elapsed": 328.217193,
+    "account_delta": 17,
+    "in_call_delta": 17,
+    "forecast": 26,
+    "calls": 4,
+    "start": 1564,
+    "end": 1547
+  }
+]

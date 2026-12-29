@@ -1,0 +1,21 @@
+exit=1 seconds=0.906567
+      check                        detail
+----  ---------------------------  -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+fail  citations/raw-missing        E-01 cites research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.md with no cached page behind it - a claim without a capture is not evidence
+fail  provenance/raw-missing       capture named by seq 1 is not on disk (line 1)
+fail  corpus-shape/raw-dangling    research/EVIDENCE.md:14 research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.md
+warn  hygiene/brief-stale          research/BRIEF.md was drafted before the contract or evidence last changed - redraft with node <benchmark-workspace>/home/.agents/fetchproof/bin/brief.mjs --force (the edited brief is kept as a backup) and carry your judgements over
+warn  corroboration/single-source  U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice      U-02 cites 2 rows and all are sqlite.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice      U-03 cites 2 rows and all are sqlite.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source  U-04 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/unjudged       U-05 cites 3 rows across 2 hosts, but E-01 has no capture to compare, so whether they are independent witnesses or one republished copy was not measured
+
+verdict
+-------
+FAIL  3 blocking, 6 warning(s), 8 passing  [evidencePolicy=pluralist]
+
+note: research/BRIEF.md was drafted when the gate passed, and it fails now - what it says of the gate does not hold until the failing lines are closed
+
+Do not start building. Each failing line names what is unproven and where.
+Re-run after collecting: node <benchmark-workspace>/home/.agents/fetchproof/bin/preflight.mjs

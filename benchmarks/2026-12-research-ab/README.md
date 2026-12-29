@@ -242,3 +242,9 @@ See [the independent paired-run report and artifacts](results/exp4-dot-independe
 ## Hard round v5 (December 30, 2026)
 
 See the [hard-round v5 report](hard-round-v5/REPORT.md). This separate preregistered round used eight harder tasks and two replicates per arm. It is not pooled with the earlier experiments above.
+
+---
+
+## Hard-round independent Dot variant (December 29–30, 2026; provisional)
+
+See [the hard round report](results/exp5-dot-hard-round-2026-12-30/README.md). In eight harder same-retrieval-backend pairs, A scored 39/40 and C 34/40 correct-and-supported in provisional blind model grading. Both scored 34/35 on completed pairs; H04-C was blocked by the benchmark's shared-account credit guard, not a demonstrated factual error. Both arms passed 10/10 hidden code groups. C passed 7/8 gates and took 1.54× median paired elapsed time; no OpenRouter spend or observable model-token ratio in this variant. The report explicitly identifies shared Firecrawl credit-meter interference, the exact refusal, and the required runner fix before a decisive rerun. It recommends dropping full workflow as default and treating gate-only as conditional pending matched overhead validation. Prior experiment records remain separate. Hidden tests/key and raw third-party page bodies stay private.

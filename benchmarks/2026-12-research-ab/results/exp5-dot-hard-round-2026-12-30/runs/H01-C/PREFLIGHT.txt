@@ -1,0 +1,12 @@
+      check                              detail
+----  ---------------------------------  ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+warn  capture-completeness/partial-only  U-05 rests solely on partial captures (omitted: Firecrawl reports the page ended at https://docs.cloud.google.com/pubsub/quotas, so the capture may be that page, not the one asked for)
+warn  corroboration/single-source        U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice            U-02 cites 2 rows and all are google.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source        U-03 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice            U-04 cites 2 rows and all are google.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source        U-05 rests on E-02 alone - one reading, so a correct source and a lucky one look the same
+
+verdict
+-------
+PASS  0 blocking, 6 warning(s), 11 passing  [evidencePolicy=pluralist]

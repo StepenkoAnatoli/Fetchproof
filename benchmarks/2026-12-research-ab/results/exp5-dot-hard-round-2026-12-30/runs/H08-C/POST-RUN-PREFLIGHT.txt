@@ -1,0 +1,11 @@
+exit=0
+      check                        detail
+----  ---------------------------  ----------------------------------------------------------------------------------------------------------------------------------------------------
+warn  corroboration/one-voice      U-01 cites 5 rows across 2 hosts, but after grouping republished copies only github.com remains - one voice
+warn  corroboration/mirror         U-02 cites 2 rows across 2 hosts but they are the same document - a republished copy is one witness, and the copy may be the stale one
+warn  corroboration/single-source  U-04 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice      U-05 cites 2 rows and all are kubernetes.io - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 4 warning(s), 13 passing  [evidencePolicy=pluralist]

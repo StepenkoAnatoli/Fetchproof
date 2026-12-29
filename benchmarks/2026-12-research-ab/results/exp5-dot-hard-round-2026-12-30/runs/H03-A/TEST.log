@@ -1,0 +1,11 @@
+test_child_first_exact_text_and_count (test_importer.AtomicImportTests.test_child_first_exact_text_and_count) ... ok
+test_duplicate_rolls_back (test_importer.AtomicImportTests.test_duplicate_rolls_back) ... ok
+test_empty (test_importer.AtomicImportTests.test_empty) ... ok
+test_failed_batch_preserves_prior_rows (test_importer.AtomicImportTests.test_failed_batch_preserves_prior_rows) ... ok
+test_generator_original_exception (test_importer.AtomicImportTests.test_generator_original_exception) ... ok
+test_missing_parent_at_commit_rolls_back (test_importer.AtomicImportTests.test_missing_parent_at_commit_rolls_back) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.018s
+
+OK

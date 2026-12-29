@@ -1,0 +1,146 @@
+[
+  {
+    "run": "H01-A",
+    "task": "H01",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H01-C",
+    "task": "H01",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H02-A",
+    "task": "H02",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H02-C",
+    "task": "H02",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H03-A",
+    "task": "H03",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H03-C",
+    "task": "H03",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H04-A",
+    "task": "H04",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H04-C",
+    "task": "H04",
+    "totals": {
+      "correct": 0,
+      "joint": 0
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H05-A",
+    "task": "H05",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H05-C",
+    "task": "H05",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H06-A",
+    "task": "H06",
+    "totals": {
+      "correct": 4,
+      "joint": 4
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H06-C",
+    "task": "H06",
+    "totals": {
+      "correct": 4,
+      "joint": 4
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H07-A",
+    "task": "H07",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H07-C",
+    "task": "H07",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H08-A",
+    "task": "H08",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  },
+  {
+    "run": "H08-C",
+    "task": "H08",
+    "totals": {
+      "correct": 5,
+      "joint": 5
+    },
+    "grade_status": "provisional blind model review; human pending"
+  }
+]

@@ -1,0 +1,10 @@
+exit=0
+      check                        detail
+----  ---------------------------  ------------------------------------------------------------------------------------------------------------------------------------------------
+warn  corroboration/one-voice      U-1 cites 3 rows and all are google.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice      U-2 cites 2 rows and all are google.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source  U-3 rests on E-02 alone - one reading, so a correct source and a lucky one look the same
+
+verdict
+-------
+PASS  0 blocking, 3 warning(s), 12 passing  [evidencePolicy=pluralist]
