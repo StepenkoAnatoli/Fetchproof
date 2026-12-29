@@ -1,6 +1,6 @@
 ---
 name: freshness-recheck
-description: Re-collects, on the collector, the pages a Fetchproof brief rests on before a build starts or a release ships, by naming them in the plan's urls and running research.mjs --refresh-days, so a vendor that changed a limit, price or schema is caught in the corpus before it reaches code. Use before a release, when a brief is older than its refreshDays, when a builder reports behaviour that contradicts the brief, or when the user asks whether the research is still current. Collector only.
+description: Re-collects, on the collector, the pages a Fetchproof brief rests on before a build starts or a release ships, by naming them in the plan's urls and running research.mjs --refresh-days, so a vendor that changed a limit, price or schema is caught in the corpus before it reaches code. Use before a release, before handing over work that rests on pages an earlier session collected, when a brief is older than its refreshDays, when a builder reports behaviour that contradicts the brief, or when the user asks whether the research is still current. Collector only.
 ---
 
 # Freshness recheck
@@ -23,7 +23,8 @@ check the day has not moved on.
 
    `--refresh-days 0` does not re-collect a capture made today: it re-collects a capture
    older than `n` days, and today's is 0 days old. For a same-day re-check, use `--force`
-   with `--dry-run` first. `--force` re-fetches every page the plan names and runs every
+   with `--dry-run` first. It says of each page whether it changed, and which row holds it now.
+   `--force` re-fetches every page the plan names and runs every
    search again, those for closed unknowns included, keeping up to `perQuery` pages each
    within the run's scrape budget; the dry run lists what it would spend. `--only <text>`
    narrows the searches it runs again, not the plan's pages.

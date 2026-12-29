@@ -346,6 +346,22 @@ test('no shipped page says that a second run pays for nothing twice, and each pa
   }
 });
 
+// The benchmark's second pilot (2026-12-29): the pages that tell an agent how to go on said that the corpus is collected and used again for 30
+// days, and nothing of looking whether a page has changed. Its session used 25 captures as they were, called them "read today", and gave
+// four answers that no longer held (ADR-0313).
+test('whoever is told to go on from the disk is told to look whether the pages changed, and what to say where nobody looked', () => {
+  for (const rel of ['AGENTS.md', 'fetchproof/template/AGENTS.md', 'fetchproof/skills/resume-from-disk/SKILL.md']) {
+    const passage = readDoc(rel).split(/\r?\n[ \t]*\r?\n/).map((text) => text.replace(/\s+/g, ' ')).find((text) => /\bresearch\.mjs"?`? --force\b/.test(text) && /\bchanged\b/.test(text));
+    assert.ok(passage, `${rel} does not say how to look whether a collected page has changed`);
+    assert.match(passage, /\bBefore you hand over\b/, `${rel}: when`);
+    assert.match(passage, /\bthe same day\b/, `${rel}: a capture of the same day too`);
+    assert.match(passage, /\bcredit/, `${rel}: what it costs`);
+    assert.match(passage, /\bthe day (?:on which )?(?:each|they|it) (?:page )?(?:was|were) (?:read|collected)\b/, `${rel}: what to say where nobody looked`);
+    assert.match(passage, /\bbuilder\b/, `${rel}: a builder does not collect`);
+  }
+  assert.match(flat('fetchproof/skills/freshness-recheck/SKILL.md').slice(0, 1100), /earlier session/, 'the skill is not offered for work taken up again');
+});
+
 // Finding 1. Claude Code reads .mcp.json from the folder it is opened in, and its documentation says to commit that file.
 test('no .mcp.json example holds a token, and QUICKSTART gives Claude Code a file outside every project', () => {
   for (const rel of ['README.md', 'fetchproof/bin/mcp-server.mjs']) {

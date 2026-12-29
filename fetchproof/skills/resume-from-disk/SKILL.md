@@ -30,5 +30,15 @@ state can be read rather than remembered.
 - Use `skill-router` to pick the next skill from the state just read.
 - If the task cannot be finished, say plainly which state it was left in.
 
+## Before you hand over
+
+Before you hand over an answer, a brief or code that rests on pages an earlier session collected,
+look whether they changed: `node "$HOME/.agents/fetchproof/bin/research.mjs" --force` reads each
+page the plan names in `urls` again, one collected the same day too, and says of each whether it
+changed and which row holds it now. `freshness-recheck` has the steps. On Firecrawl each page
+costs a credit, and a PDF one more for each of its pages: `--dry-run` first. Where the operator
+has not agreed to that spending, or on a builder, which does not collect, do not look; say instead
+the day on which each page was read, and never that it is current or was read today.
+
 Part of Fetchproof, under the PolyForm Shield License 1.0.0: https://polyformproject.org/licenses/shield/1.0.0
 Required Notice: Copyright Anatoli Stepenko (https://github.com/StepenkoAnatoli/Fetchproof)

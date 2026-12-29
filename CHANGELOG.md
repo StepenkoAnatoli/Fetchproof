@@ -5,6 +5,13 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Changed: work that is taken up again looks whether its pages changed** (ADR-0313; the second pilot of the comparison with a strong
+  prompt, 2026-12-29). The instructions said that collected pages are used again for 30 days, and nothing of what a page says now. A
+  session that went on from another's work used 25 pages as they were, and four of its twenty answers no longer held. The scaffold's
+  `AGENTS.md`, this repository's and the skill `resume-from-disk` now say: before you hand over, run `research.mjs --force`, or say on
+  which day each page was read. On Firecrawl that costs a credit for each page. A run now says of a page read again whether it changed
+  and since which row, and "not fetched: the capture of ... is used" where it said "fresh capture from ...". A project that was set up
+  before has the older `AGENTS.md`; the skill reaches it with the next install. Two tests more, offline.
 - **Changed: `fetch_corpus` says how long to wait for a run that is not done** (the independent audit, 2026-11-04, FP-075). "Call again
   shortly" gave an agent no number. It is 30 seconds now: 30 collections of this repository took 19 to 77 seconds. The fields of the
   answer are as they were.

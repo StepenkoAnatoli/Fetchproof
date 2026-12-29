@@ -602,9 +602,36 @@ test('a collected page says WHY it was fetched, in words, not as a cache code', 
   const stale = collectOne(dir, 'https://x.invalid/limits', {
     runScrape: stubAdapter().runScrape, corpus, refreshDays: 1, date: later, now: new Date(later),
   });
-  assert.match(stale.reason, /^refreshed: the last capture was \d+ days old$/);
+  assert.match(stale.reason, /^refreshed: the last capture was \d+ days old; the page reads as it did in E-01, and E-02 holds it now$/);
   const preview = collectOne(dir, 'https://x.invalid/other', { runScrape: stubAdapter().runScrape, corpus, dryRun: true });
   assert.equal(preview.reason, 'would collect (first capture)');
+});
+
+// The benchmark's second pilot (2026-12-29): a session that took up another's work never looked at the pages again, and the run that looks
+// said "refreshed: --force" of a changed page as of one whose capture alone was new. Which rows to read again is what the run is made for.
+test('a refresh says whether the page changed, since which row, and that a kept capture was not fetched', () => {
+  const dir = makeProject();
+  const corpus = readCorpus(dir);
+  const url = 'https://x.invalid/limits';
+  const page = (more) => (u) => ({ ...stubAdapter().runScrape(u), markdown: `${PAGE}\n\n${more}` });
+  collectOne(dir, url, { runScrape: page('A batch holds 300 events.'), corpus, date: '2026-12-29' });
+  const kept = collectOne(dir, url, { runScrape: page('A batch holds 400 events.'), corpus, now: new Date('2026-12-29T12:00:00Z') });
+  assert.equal(kept.status, 'cached');
+  assert.equal(kept.reason, 'not fetched: the capture of 2026-12-29 is used');
+  assert.equal(collectOne(dir, url, { runScrape: page(''), corpus, dryRun: true, now: new Date('2026-12-29T12:00:00Z') }).reason, kept.reason);
+  const look = (text, date = '2026-12-29') => collectOne(dir, url, { runScrape: page(text), corpus, force: true, date }).reason;
+  assert.equal(look('A batch holds 400 events.'), 'refreshed: --force; the page has changed since E-01: read E-02, and move what cites E-01');
+  assert.equal(look('A batch holds 400 events.'), 'refreshed: --force; the page is unchanged, so E-02 stands');
+  assert.equal(look('A batch holds 300 events.'), 'refreshed: --force; the page has changed since E-02 and reads as it did in E-01, which stands');
+  assert.equal(look('A batch holds 300 events.', '2026-12-31'), 'refreshed: --force; the page reads as it did in E-01, and E-03 holds it now');
+  // A capture somebody deleted, and a row, leave nothing to compare with.
+  fs.rmSync(resolve(dir, readCorpus(dir).evidence.at(-1).raw));
+  assert.equal(look('A batch holds 500 events.', '2027-01-02'), 'refreshed: --force');
+  const other = makeProject();
+  const bare = readCorpus(other);
+  collectOne(other, url, { runScrape: page('one'), corpus: bare, date: '2026-12-29' });
+  fs.writeFileSync(resolve(other, PATHS.evidence), readText(resolve(other, PATHS.evidence)).split('\n').filter((line) => !line.startsWith('| E-01')).join('\n'));
+  assert.equal(collectOne(other, url, { runScrape: page('two'), corpus: bare, force: true, date: '2026-12-29' }).reason, 'refreshed: --force');
 });
 
 test('dry-run says what would happen and writes nothing at all', () => {
