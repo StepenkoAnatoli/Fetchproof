@@ -2,6 +2,32 @@
 
 Agent instructions for this project. Read this before planning, designing, or building anything here.
 
+## In one screen
+
+This much is enough to start. The sections below give the reasons and the exceptions; go to the one your task names.
+
+| You are here to | Read |
+|---|---|
+| build from research that is done | `research/BRIEF.md`, and nothing else is required |
+| research a question about this repository | "a nested project, never a scratch dir", then Rule 1 |
+| change the kit itself | "Feature freeze", "The standing protocol" and "Orchestrator facts" |
+| go on after an interruption | "Resuming after an interruption" |
+
+Five commands, each run from the project's root:
+
+1. `node fetchproof/bin/doctor.mjs` - is this machine set up? It ends with `READY`, or names the fix.
+2. `node fetchproof/bin/research.mjs` - collects the pages `research/plan.json` names. A collector machine alone may, and it can spend
+   credits; `--dry-run` spends nothing.
+3. `node fetchproof/bin/preflight.mjs` - `PASS`, or each unproven unknown by name.
+4. `node fetchproof/bin/brief.mjs` - drafts the brief from the corpus. You answer its two **TODO** sections.
+5. `node fetchproof/bin/handoff.mjs` - did the corpus arrive whole?
+
+A build is approved when all four hold, and `buildAuthorized` is derived from them, never written by hand: the gate passes; every row
+of the map is classified; every Finding is rewritten from what was extracted; and the brief is answered, and no older than the corpus.
+
+Never edit a file under `research/raw/`, never commit with `--no-verify` unless you say so in your reply, and never write a key into
+this repository.
+
 ## How this project works: two phases, two roles
 
 This project runs in two phases, and they are usually done by **different agents, or by an

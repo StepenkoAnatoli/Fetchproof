@@ -2988,3 +2988,37 @@ test('editGate.approve answers allow where the gate judged every file of a call 
     assert.deepEqual([with_.status, with_.stdout, with_.stderr], [without.status, without.stdout, without.stderr], `${file} under ${mode}`);
   }
 }, { periods: 3 });
+
+// The audits of 2026-11-04 (FP-027, FP-080) asked for a first refused commit with no account and no change to the machine. README's
+// section is run here as it is printed, but for the clone, whose place this kit takes, and the shell, whose few words are read here.
+test('README\'s "See it refuse a commit first" does what it says, and leaves the home folder as it was', () => {
+  requireGit('the commit gate over a staged index');
+  const page = readText(path.join(KIT_ROOT, '..', 'README.md'));
+  const section = page.split('\n## See it refuse a commit first\n')[1].split('\n## ')[0];
+  const blocks = [...section.matchAll(/^```bash\n([\s\S]*?)^```$/gm)].map((m) => m[1].trim().split('\n'));
+  assert.equal(blocks.length, 3, 'the section has another shape than this test reads: the set-up, the first commit, the refused one');
+  const home = tempDir('fp-trial-home-');
+  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_HOME: KIT_ROOT };
+  for (const [name, value] of Object.entries({ NAME: 'Fixture', EMAIL: 'fixture@example.invalid' })) env[`GIT_AUTHOR_${name}`] = env[`GIT_COMMITTER_${name}`] = value;
+  for (const name of ['FETCHPROOF_CONFIG', 'FETCHPROOF_INSTALL_STATE']) delete env[name];
+  let cwd = tempDir('fp-trial-');
+  const run = (line) => {
+    const words = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => (m[1] ?? m[2]).replace('../Fetchproof/fetchproof', KIT_ROOT.replaceAll('\\', '/')));
+    if (words[0] === 'mkdir') { fs.mkdirSync(path.join(cwd, words[1])); return null; }
+    if (words[0] === 'cd') { cwd = path.join(cwd, words[1]); return null; }
+    if (words[0] === 'git' && words[1] === 'clone') return null;
+    assert.ok(['git', 'node'].includes(words[0]), `this test cannot run: ${line}`);
+    return spawnSync(words[0] === 'node' ? process.execPath : 'git', words.slice(1), { cwd, env, encoding: 'utf8' });
+  };
+  const all = (lines) => lines.map(run).filter(Boolean);
+  for (const step of [...all(blocks[0]), ...all(blocks[1])]) assert.equal(step.status, 0, step.stderr);
+  const code = section.match(/Make a file `(app\.js)` with the line `([^`]+)`/);
+  fs.writeFileSync(path.join(cwd, code[1]), `${code[2]}\n`);
+  const [added, refused] = all(blocks[2]);
+  assert.equal(added.status, 0, added.stderr);
+  assert.equal(refused.status, 1, 'the commit went through');
+  for (const said of ['research gate: BLOCKED', 'build-intent', 'no-unknowns', 'ledger-missing']) assert.ok(refused.stderr.includes(said), `${said} is not in what it prints: ${refused.stderr}`);
+  assert.equal(run('git log --format=%s').stdout.trim(), 'The research project');
+  assert.deepEqual(fs.readdirSync(home), [], 'the trial wrote into the home folder');
+  assert.ok(section.includes('nothing outside it is changed'));
+});
