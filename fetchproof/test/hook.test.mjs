@@ -828,6 +828,20 @@ test('on a machine marked fail-closed, no variable of the committer lets a commi
   }
 });
 
+// The break-test of ADR-0312's change: a core.hooksPath typed with a doubled separator or a `..` is one git runs the hook by, and the kit's
+// folder cut out of that text was another, with no mark beside it.
+test('the mark is found from the hook\'s own path however core.hooksPath spells it', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const env = { FETCHPROOF_HOME: path.join(tempDir('fp-no-kit-'), 'nowhere', 'fetchproof') };
+  const kit = path.dirname(path.dirname(closedHook())).split(path.sep).join('/');
+  const beside = path.posix.join(path.relative(dir, path.dirname(kit)).split(path.sep).join('/'), 'fetchproof');
+  for (const folder of [`${kit}//githooks/`, `${kit}/githooks/../githooks`, `${kit}/./githooks`, `${beside}/githooks`]) {
+    const closed = runHook(dir, { env, hook: `${folder}/pre-commit` });
+    assert.equal(closed.status, 1, `core.hooksPath ${folder} hid the mark:${CH(10)}${closed.stdout}${closed.stderr}`);
+  }
+});
+
 test('whatever is at the mark\'s name marks the machine, and the hook looks beside FETCHPROOF_HOME\'s kit too', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = plainRepo();

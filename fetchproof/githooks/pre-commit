@@ -189,13 +189,10 @@ GATE_TIMEOUT="${OPERATOR_TIMEOUT:-120}"
 # The hook had read the config itself, about 250 lines of sh that parsed JSON as node does, from the file FETCHPROOF_CONFIG or
 # FETCHPROOF_HOME named, so a committer's environment turned a fail-closed machine back (ADR-0002, ADR-0234).
 fail_closed() {
-  _self=$0
-  if windows_sh; then slashed "$_self"; _self=$_slashed; fi
-  for _kit in "${_self%/githooks/*}" "$KIT_HOME"; do
-    case "$_kit" in
-      */*) _mark="${_kit%/*}/fetchproof.fail-closed" ;;
-      *) _mark=fetchproof.fail-closed ;;
-    esac
+  resolve_text "$0"
+  _from="$_root$_out"
+  for _kit in "${_from%/githooks/*}" "$KIT_HOME"; do
+    _mark="${_kit%/*}/fetchproof.fail-closed"
     if [ -e "$_mark" ] || [ -h "$_mark" ]; then return 0; fi
   done
   return 1

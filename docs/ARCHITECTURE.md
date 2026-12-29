@@ -263,7 +263,7 @@ folder first; started anywhere else, it crashed at import before any test ran - 
 
 ### Not lib, not bin — but load-bearing
 
-- `githooks/pre-commit` — POSIX sh commit-gate wrapper. Where it cannot start the gate it asks `fail_closed`: whether `fetchproof.fail-closed` is beside the kit this hook belongs to, by the path git ran, or beside the one `FETCHPROOF_HOME` names (ADR-0312). It reads no config. With HOME unset or empty it takes the home directory from node (`os.homedir()`, else the passwd entry), as `lib/machine.mjs`'s `homeDir()` does: under `set -u` it stopped on `$HOME` and refused every commit with a shell error (ADR-0072). In a Windows sh a relative `FETCHPROOF_HOME` is joined to the working directory as Windows spells it (`pwd -W`; ADR-0234). **Tracked as mode 100755**, and
+- `githooks/pre-commit` — POSIX sh commit-gate wrapper. Where it cannot start the gate it asks `fail_closed`: whether `fetchproof.fail-closed` is beside the kit this hook belongs to, by the path git ran, resolved as text (`resolve_text`), or beside the one `FETCHPROOF_HOME` names (ADR-0312). It reads no config. With HOME unset or empty it takes the home directory from node (`os.homedir()`, else the passwd entry), as `lib/machine.mjs`'s `homeDir()` does: under `set -u` it stopped on `$HOME` and refused every commit with a shell error (ADR-0072). In a Windows sh a relative `FETCHPROOF_HOME` is joined to the working directory as Windows spells it (`pwd -W`; ADR-0234). **Tracked as mode 100755**, and
   that is part of its contract, not a detail: git *skips a hook it cannot execute, and
   says nothing*. It was tracked 100644 until 2026-09-20, so every Linux and macOS clone
   of this repository had a commit gate that silently never ran — invisible on Windows,
