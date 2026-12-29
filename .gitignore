@@ -19,6 +19,8 @@ research/raw/.fetches.lock
 # A recovery claim left beside the lock by a process killed while recovering it (ADR-0226).
 research/raw/.fetches.lock.recover-*
 research/overrides.log
+# This machine's own setting (ADR-0312), beside the kit's folder: here where FETCHPROOF_HOME names this checkout's.
+/fetchproof.fail-closed
 
 # The same rules, at ANY depth. The rules above are anchored to this directory, so a
 # NESTED decision project (ADR-0030) is covered only by its own .gitignore - which works

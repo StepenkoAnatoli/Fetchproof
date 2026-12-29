@@ -8,7 +8,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { test, describe, assert, makePassingProject, corrupt, tempDir, fs, path, KIT_ROOT, requireCapability, requireGit, requireSymlink, fixtureCommitArgs, fixtureInitArgs, editGateAnswer } from './harness.mjs';
 import { PATHS, resolve, writeText, readText } from '../lib/core.mjs';
-import { posture, saveConfig } from '../lib/machine.mjs';
+import { failClosedMark, markFailClosed, markedFailClosed } from '../lib/machine.mjs';
 import { hookExecutability, scaffoldProject } from '../lib/scaffold.mjs';
 import { readStagedPaths, SUITE_TIMEOUT_MS } from '../lib/gate.mjs';
 // Read off the namespace, so a missing helper fails its own test, not the file.
@@ -72,6 +72,14 @@ function runHook(dir, { env = {}, hook = HOOK } = {}) {
       ...env,
     },
   });
+}
+
+/** The kit's hooks as an install deploys them, `<folder>/fetchproof/githooks`, on a machine marked fail-closed (ADR-0312) or not. */
+function closedHook({ marked = true } = {}) {
+  const agents = tempDir('fp-hook-agents-');
+  fs.cpSync(path.join(KIT_ROOT, 'githooks'), path.join(agents, 'fetchproof', 'githooks'), { recursive: true });
+  if (marked) writeText(path.join(agents, 'fetchproof.fail-closed'), '');
+  return path.join(agents, 'fetchproof', 'githooks', 'pre-commit');
 }
 
 // ADR-0120: in the kit's own checkout the gate may run the suite, which takes minutes, and the
@@ -294,7 +302,7 @@ test('a git that cannot list the staged paths does not let product code through 
   const probe = spawnSync('git', ['diff', '--cached', '--name-only'], { cwd: dir, encoding: 'utf8' });
   assert.notEqual(probe.status, 0, 'the fixture did not break `git diff`, so this test proves nothing');
 
-  const result = runHook(dir, { env: { FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const result = runHook(dir, { hook: closedHook() });
   assert.notEqual(result.status, 0, `staged product code got past a failing verdict: ${result.stdout}${result.stderr}`);
   assert.doesNotMatch(result.stdout, /confined to research/, 'the gate was told nothing outside research/ was staged');
   assert.match(result.stderr, /could not list the staged paths/, 'the hook must say why it judged without a list');
@@ -360,10 +368,8 @@ test('a missing kit fails OPEN, loudly, rather than bricking the machine', () =>
 test('a missing kit on a fail-CLOSED machine blocks instead', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = makeRepo();
-  const config = path.join(tempDir(), 'config.json');
-  writeText(config, `${JSON.stringify({ failOpen: false }, null, 2)}\n`);
 
-  const result = runHook(dir, { env: { FETCHPROOF_HOME: path.join(tempDir(), 'nowhere'), FETCHPROOF_CONFIG: config } });
+  const result = runHook(dir, { env: { FETCHPROOF_HOME: path.join(tempDir(), 'nowhere') }, hook: closedHook() });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /BLOCKING/);
 });
@@ -485,7 +491,7 @@ test('a kit that cannot load is decided by the posture: allowed with a line when
   const open = runHook(dir, { env: { FETCHPROOF_HOME: cutShort, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
   assert.equal(open.status, 0, `a broken kit blocked a repository that does not use it:\n${open.stdout}${open.stderr}`);
   assert.match(open.stderr, /the gate reported an internal error - allowing this commit \(fail-open\)/);
-  const closed = runHook(dir, { env: { FETCHPROOF_HOME: cutShort, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const closed = runHook(dir, { env: { FETCHPROOF_HOME: cutShort }, hook: closedHook() });
   assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
   assert.match(closed.stderr, /BLOCKING \(fail-closed\)/);
 });
@@ -573,7 +579,7 @@ test('a node on PATH that cannot start is decided by the posture: allowed with a
   const open = runHook(dir, { env: { ...refused, FETCHPROOF_CONFIG: absent } });
   assert.equal(open.status, 0, `a node that cannot start blocked a repository that does not use the kit:${CH(10)}${open.stdout}${open.stderr}`);
   assert.ok(open.stderr.includes('node is on PATH and could not run here (exit ') && open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
-  const closed = runHook(dir, { env: { ...refused, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const closed = runHook(dir, { env: refused, hook: closedHook() });
   assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('could not run here') && closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
   // A version manager's shim first on PATH, with no version set. PATH is set once, whatever its case on Windows.
@@ -644,7 +650,7 @@ test('a NODE_OPTIONS node refuses for a file is a gate that cannot start, decide
     assert.ok(open.stderr.includes('node runs here and could not start bin/gate.mjs as the gate is started (exit ')
       && open.stderr.includes('allowing this commit (fail-open)'), open.stderr);
     assert.ok(!open.stderr.includes('does not find bin/gate.mjs'), `the hook named a link that is not there: ${open.stderr}`);
-    const closed = runHook(dir, { env: { ...options, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+    const closed = runHook(dir, { env: options, hook: closedHook() });
     assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
     assert.ok(closed.stderr.includes('could not start bin/gate.mjs') && closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
   }
@@ -675,7 +681,7 @@ test('a kit folder that is a link node does not follow is decided by the posture
   const doctor = `${KIT_ROOT.split(path.sep).join('/')}/bin/doctor.mjs`;
   assert.ok(!open.stderr.includes(`${kit.split(path.sep).join('/')}/bin/doctor.mjs`), open.stderr);
   assert.ok(open.stderr.includes(`Run: node ${/[^A-Za-z0-9_./:-]/.test(doctor) ? `"${doctor}"` : doctor} (the kit this hook belongs to)`), open.stderr);
-  const closed = runHook(dir, { env: { FETCHPROOF_HOME: kit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const closed = runHook(dir, { env: { FETCHPROOF_HOME: kit }, hook: closedHook() });
   assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
 });
@@ -708,7 +714,7 @@ test('an older lib/ that lacks a name bin/gate.mjs takes is a kit that cannot lo
   const open = runHook(dir, { env: { FETCHPROOF_HOME: older, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
   assert.equal(open.status, 0, `an upgrade cut short blocked a repository that does not use the kit:\n${open.stdout}${open.stderr}`);
   assert.ok(open.stderr.includes('the gate reported an internal error - allowing this commit (fail-open)'), open.stderr);
-  const closed = runHook(dir, { env: { FETCHPROOF_HOME: older, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const closed = runHook(dir, { env: { FETCHPROOF_HOME: older }, hook: closedHook() });
   assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
 });
@@ -751,7 +757,7 @@ test('a staged list git cannot give at an ungated top level goes to the posture,
   assert.equal(plain.status, 0, `a folder outside any repository was not left ungated:\n${plain.stdout}${plain.stderr}`);
 
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const closed = runHook(top, { env: { GIT_INDEX_FILE: unread, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const closed = runHook(top, { env: { GIT_INDEX_FILE: unread }, hook: closedHook() });
   assert.equal(closed.status, 1, `a fail-closed machine let through a commit no project was judged for:\n${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
   const open = runHook(top, { env: { GIT_INDEX_FILE: unread, FETCHPROOF_CONFIG: path.join(tempDir(), 'absent.json') } });
@@ -790,593 +796,60 @@ test('a staged list git cannot give in the work tree of a bare repository goes t
   assert.ok(unlisted.stderr.includes('gate: internal error - git could not list the staged paths'), unlisted.stderr);
 
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const closed = runHook(wt, { env: { ...env, GIT_INDEX_FILE: unread, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+  const closed = runHook(wt, { env: { ...env, GIT_INDEX_FILE: unread }, hook: closedHook() });
   assert.equal(closed.status, 1, `a fail-closed machine let through a commit no project was judged for:${LF}${closed.stdout}${closed.stderr}`);
   assert.ok(closed.stderr.includes('BLOCKING (fail-closed)'), closed.stderr);
 });
 
-// The one deliberate duplication in the kit: the hook's posture reader. The pin covers
-// every state, not just the two the readers used to have, and each row sets BOTH files
-// so no row inherits state from the row above it; where the two still read a config apart,
-// NOT_MIRRORED below holds both codes. FOLDER: a folder where the config should be.
-const FOLDER = Symbol('a folder');
+// ADR-0312: a machine set to fail closed has a file, fetchproof.fail-closed, beside the kit's folder, and that it is there is all the
+// hook reads. Until then it read the config in sh, from the file FETCHPROOF_CONFIG or FETCHPROOF_HOME named, so a committer's
+// environment turned a fail-closed machine back (the independent audit 2026-11-04, FP-044): each row here let the commit through.
 const CH = (code) => String.fromCharCode(code);
-const POSTURE_ROWS = [
-  { name: 'absent', config: null, snapshot: null, exit: 0 },
-  { name: 'readable, fail-open', config: '{"failOpen": true}', snapshot: '{"failOpen": true}', exit: 0 },
-  { name: 'readable, fail-closed', config: '{"failOpen": false}', snapshot: '{"failOpen": false}', exit: 1 },
-  { name: 'unreadable, snapshot fail-open', config: '{"failOpen": fal', snapshot: '{"failOpen": true}', exit: 0 },
-  { name: 'unreadable, snapshot fail-closed', config: '{"failOpen": fal', snapshot: '{"failOpen": false}', exit: 1 },
-  { name: 'unreadable, no snapshot', config: '{"failOpen": fal', snapshot: null, exit: 2 },
-  // Windows Notepad saves UTF-8 with a byte-order mark. Both readers take it as the config it
-  // is, rather than as an unreadable one that fails closed (found 2026-09-27).
-  { name: 'BOM, fail-open', config: '\uFEFF{"failOpen": true}', snapshot: null, exit: 0 },
-  { name: 'BOM, fail-closed', config: '\uFEFF{"failOpen": false}', snapshot: null, exit: 1 },
-  // ADR-0121: a failOpen that is present and not the boolean true is fail-CLOSED in both
-  // readers - "false" in quotes, "true" in quotes, a number. The old sh reader looked only for
-  // the word false, so a quoted "false" read as fail-open.
-  { name: 'ill-typed, quoted false', config: '{"failOpen": "false"}', snapshot: null, exit: 1 },
-  { name: 'ill-typed, quoted true', config: '{"failOpen": "true"}', snapshot: null, exit: 1 },
-  { name: 'unreadable, snapshot ill-typed', config: '{"failOpen": fal', snapshot: '{"failOpen": "false"}', exit: 1 },
-  // #310: JSON that parses to something other than an object is not a config. The sh reader
-  // always said so (it does not begin with `{`); the module read it as an empty, fail-open one.
-  { name: 'unreadable, a JSON array', config: '[1,2]', snapshot: null, exit: 2 },
-  { name: 'unreadable, a JSON string', config: '"hello"', snapshot: null, exit: 2 },
-  { name: 'unreadable array, snapshot fail-closed', config: '[1,2]', snapshot: '{"failOpen": false}', exit: 1 },
-  // The phase-2 review of the gates and hooks (2026-11-10), F7: the sh reader read a folder at the config's path as
-  // no config, fail-open, where the module finds a path that is there and holds no config it can read; and it
-  // grepped a snapshot for "failOpen" whatever the snapshot held, where the module holds one only when it parses to
-  // an object - so `[1, 2]`, or a snapshot cut short before its failOpen, read as fail-open here.
-  { name: 'a folder where the config should be', config: FOLDER, snapshot: null, exit: 2 },
-  { name: 'a folder where the config should be, snapshot fail-closed', config: FOLDER, snapshot: '{"failOpen": false}', exit: 1 },
-  { name: 'unreadable, snapshot a JSON array', config: '{"failOpen": fal', snapshot: '[1, 2]', exit: 2 },
-  { name: 'unreadable, snapshot that does not parse', config: '{"failOpen": fal', snapshot: '{"role": "builder"', exit: 2 },
-  // The phase-2 review of the gates and hooks, round 2 (2026-11-13), R3: the sh reader took a `{` first and a `}` last
-  // for "parses" and read such a text by its words - a trailing comma, the key unquoted or in single quotes, a comment,
-  // `truee`, two objects, a form feed or a vertical tab beside the object (JSON's white space is space, TAB, LF and
-  // CR), a byte-order mark after a space - so most of them read fail-open where the module fails closed or holds the
-  // snapshot; and it took a line saying true for the whole file. The reviewer's shapes, one code in both readers now;
-  // then more of what a hand edit leaves; then configs that must stay readable.
-  { name: 'a trailing comma, failOpen false', config: '{"failOpen": false,}', snapshot: null, exit: 2 },
-  { name: 'a trailing comma, failOpen true', config: '{"failOpen": true,}', snapshot: null, exit: 2 },
-  { name: 'a trailing comma, failOpen true, snapshot fail-closed', config: '{"failOpen": true,}', snapshot: '{"failOpen": false}', exit: 1 },
-  { name: 'a trailing comma, no failOpen', config: `{${CH(10)}  "role": "builder",${CH(10)}}`, snapshot: null, exit: 2 },
-  { name: 'a trailing comma, no failOpen, snapshot fail-closed', config: `{${CH(10)}  "role": "builder",${CH(10)}}`, snapshot: '{"failOpen": false}', exit: 1 },
-  { name: 'failOpen unquoted', config: '{failOpen: false}', snapshot: null, exit: 2 },
-  { name: 'failOpen in single quotes', config: "{'failOpen': false}", snapshot: null, exit: 2 },
-  { name: 'a comment line', config: `{${CH(10)}  // fail closed${CH(10)}  "failOpen": false${CH(10)}}`, snapshot: null, exit: 2 },
-  { name: 'failOpen truee', config: '{"failOpen": truee}', snapshot: null, exit: 2 },
-  { name: 'failOpen true nested, false at the top', config: '{"editGate": {"failOpen": true}, "failOpen": false}', snapshot: null, exit: 1 },
-  { name: 'failOpen twice, true then false', config: '{"failOpen": true, "failOpen": false}', snapshot: null, exit: 1 },
-  { name: 'two objects', config: '{"failOpen": false}{"x": 1}', snapshot: null, exit: 2 },
-  { name: 'a form feed after the object', config: `{"failOpen": true}${CH(12)}`, snapshot: null, exit: 2 },
-  { name: 'a vertical tab before the object', config: `${CH(11)}{"failOpen": true}`, snapshot: null, exit: 2 },
-  { name: 'a space, then a byte-order mark, then the object', config: ` ${CH(0xfeff)}{"failOpen": true}`, snapshot: null, exit: 2 },
-  { name: 'an empty file', config: '', snapshot: null, exit: 2 },
-  { name: 'a folder, snapshot with a trailing comma', config: FOLDER, snapshot: '{"failOpen": true,}', exit: 2 },
-  { name: 'a folder, snapshot with a byte-order mark, fail-open', config: FOLDER, snapshot: `${CH(0xfeff)}{"failOpen": true}`, exit: 0 },
-  { name: 'unreadable, snapshot an empty object', config: '{"failOpen": fal', snapshot: '{}', exit: 0 },
-  { name: 'unreadable, snapshot failOpen true nested, false at the top', config: '{"failOpen": fal', snapshot: '{"editGate": {"failOpen": true}, "failOpen": false}', exit: 1 },
-  { name: 'readable fail-closed, snapshot fail-open: the config decides', config: '{"failOpen": false}', snapshot: '{"failOpen": true}', exit: 1 },
-  // The phase-2 review of the CLI output and escaping, round 3 (2026-11-14), finding 10: the row above holds "the config
-  // decides" in the fail-closed direction alone, so a reader that held a readable fail-open config to a fail-closed
-  // snapshot - ADR-0234's rejected "take the stricter" - or let the snapshot decide for a config naming no failOpen passed
-  // every row. The other direction, and a config that says nothing of failOpen.
-  { name: 'readable fail-open, snapshot fail-closed: the config decides', config: '{"failOpen": true}', snapshot: '{"failOpen": false}', exit: 0 },
-  { name: 'readable with no failOpen, snapshot fail-closed: the config decides', config: '{"role": "builder"}', snapshot: '{"failOpen": false}', exit: 0 },
-  { name: 'a comma left out', config: `{${CH(10)}  "role": "builder"${CH(10)}  "failOpen": true${CH(10)}}`, snapshot: null, exit: 2 },
-  { name: 'a value JSON has no word for', config: '{"role": builder, "failOpen": true}', snapshot: null, exit: 2 },
-  { name: 'a comment line, failOpen true', config: `{${CH(10)}  // fail open${CH(10)}  "failOpen": true${CH(10)}}`, snapshot: null, exit: 2 },
-  { name: 'an object left open', config: '{"editGate": {"failOpen": true}', snapshot: null, exit: 2 },
-  { name: 'a TAB inside a string', config: `{"role": "build${CH(9)}er", "failOpen": true}`, snapshot: null, exit: 2 },
-  { name: 'an escape JSON does not have', config: `{"role": "a${CH(92)}x", "failOpen": true}`, snapshot: null, exit: 2 },
-  { name: 'a number with a leading zero', config: '{"tries": 01, "failOpen": true}', snapshot: null, exit: 2 },
-  { name: 'failOpen spelled with an escape, false', config: `{"fail${CH(92)}u004fpen": false}`, snapshot: null, exit: 1 },
-  { name: 'pretty-printed as the kit writes it, fail-open', config: `${JSON.stringify({ failOpen: true, role: 'builder', editGate: { mode: 'ask' }, transport: ['http-keyless'] }, null, 2)}${CH(10)}`, snapshot: null, exit: 0 },
-  { name: 'CRLF line ends and TAB indents, fail-closed', config: `{${CH(13)}${CH(10)}${CH(9)}"role": "builder",${CH(13)}${CH(10)}${CH(9)}"failOpen": false${CH(13)}${CH(10)}}${CH(13)}${CH(10)}`, snapshot: null, exit: 1 },
-  { name: 'strings holding JSON marks, a URL, escapes and the word failOpen', config: `{"note": "a, } [ ] // failOpen", "url": "https://example.invalid/a,b", "s": "${CH(92)}u00e9 ${CH(92)}${CH(92)} ${CH(92)}"", "n": -1.5e+10, "failOpen": true}`, snapshot: null, exit: 0 },
-  // The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 4, a regression of round 2's escape grep: a
-  // Windows path through a profile folder whose name begins u004 to u007 and a hex digit, its backslashes doubled as JSON
-  // writes them, escapes a backslash and no letter, and the hook read it fail-closed where the module read it fail-open.
-  // Each escaped backslash is taken out before the grep now, as JSON reads them: the reviewer's two configs, and the one
-  // NOT_MIRRORED had pinned apart.
-  { name: 'an escaped backslash before u0071 text, a Windows path, fail-open', config: `{"failOpen": true, "browserPath": "C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0071234${CH(92)}${CH(92)}chrome.exe"}`, snapshot: null, exit: 0 },
-  { name: 'an escaped backslash before u0045 text, a Windows path, no failOpen', config: `{"skillRoots": ["C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0045678${CH(92)}${CH(92)}skills"]}`, snapshot: null, exit: 0 },
-  { name: 'an escaped backslash before u0045 text, a Windows path through a folder named so, fail-open', config: `{"failOpen": true, "skillRoots": ["C:${CH(92)}${CH(92)}Users${CH(92)}${CH(92)}u0045678${CH(92)}${CH(92)}skills"]}`, snapshot: null, exit: 0 },
-];
-
-// Each reader reads the files as the row wrote them. lib/machine.mjs refreshes `<config>.last-good` from a config that
-// parses, so asked first it replaced the row's snapshot with the config, and a reader changed to let a snapshot that
-// parses decide before a readable config still passed the row written to catch it ("readable fail-closed, snapshot
-// fail-open: the config decides"; the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 8).
-// So the row's files are laid again before the hook's reader, and a snapshot the row has none of is removed.
-function layPosture(config, row) {
-  if (row.config === FOLDER) fs.mkdirSync(config, { recursive: true });
-  else if (row.config !== null) writeText(config, row.config);
-  if (row.snapshot === null || row.snapshot === undefined) fs.rmSync(`${config}.last-good`, { force: true });
-  else writeText(`${config}.last-good`, row.snapshot);
-}
-
-for (const row of POSTURE_ROWS) {
-  test(`posture agreement (${row.name}): the sh reader and lib/machine.mjs give the same code`, () => {
-    const dir = tempDir('fetchproof-posture-');
-    const config = path.join(dir, 'fetchproof.config.json');
-    layPosture(config, row);
-
-    const fromModule = posture({ ...process.env, FETCHPROOF_CONFIG: config });
-    assert.equal(fromModule.exitCode, row.exit,
-      `lib/machine.mjs disagreed for "${row.name}" (state=${fromModule.configState})`);
-
-    requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-    layPosture(config, row);
-    const script = `${readText(HOOK).split('# --- can we run the gate')[0]}\nposture_without_kit "$1"\nexit $?\n`;
-    const scriptFile = path.join(dir, 'posture.sh');
-    writeText(scriptFile, script);
-    const shell = spawnSync(SH, [scriptFile, config], { encoding: 'utf8', timeout: 30_000 });
-    assert.equal(shell.status, row.exit,
-      `the hook's reader disagreed for "${row.name}": ${shell.stderr}`);
-  });
-}
-
-// Where the two readers still read a config apart (ADR-0234, amended 2026-11-13): the module reads the top-level
-// failOpen alone, the last of two, and the hook every failOpen key the file names, each on its own line. Each shape
-// here is fail-open to the module and fail-closed to the hook, the stricter reader; making them agree loosens the
-// hook, which is the owner's to decide. Both codes are pinned, so a change in either reader is seen. The shapes are
-// two classes, not a list (the phase-2 review of the CLI output and escaping, round 2, 2026-11-13, finding 9): a file
-// that escapes a character from U+0040 to U+007F anywhere - a backslash no backslash escapes, then u, 00 and a hex pair
-// from 40 to 7f - and a "failOpen" anywhere that is not followed on its own line by a colon, true and a comma, a brace
-// or the line end. A row of each class beyond the first five pins the class. The first class had been the grep's text,
-// not an escape's: a Windows path through a folder named u0045678 escapes its backslash and nothing else, and the hook
-// read it fail-closed (round 3 of that review, 2026-11-14, finding 9, and a regression the phase-2 review of the gates
-// and hooks, round 3, 2026-11-15, finding 4 found); it reads as the module reads it now, a row of POSTURE_ROWS. What the
-// two read apart in the file's place - a link, a name a folder lists and does not show - is pinned below these rows.
-const NOT_MIRRORED = [
-  { name: 'failOpen false nested, none at the top', config: '{"editGate": {"failOpen": false}}', module: 0, sh: 1 },
-  { name: 'failOpen and its true on two lines', config: `{"failOpen":${CH(10)}  true}`, module: 0, sh: 1 },
-  { name: 'failOpen twice, false then true', config: '{"failOpen": false, "failOpen": true}', module: 0, sh: 1 },
-  { name: 'the word failOpen as a string', config: '{"note": "failOpen"}', module: 0, sh: 1 },
-  { name: 'failOpen spelled with an escape, true', config: `{"fail${CH(92)}u004fpen": true}`, module: 0, sh: 1 },
-  { name: 'a value that escapes a letter, and no failOpen', config: `{"role": "${CH(92)}u0062uilder"}`, module: 0, sh: 1 },
-  { name: 'failOpen null nested, true at the top', config: '{"editGate": {"failOpen": null}, "failOpen": true}', module: 0, sh: 1 },
-  // An escaped backslash and then the escape of a letter: the backslash that ends an odd run of them escapes, and the hook
-  // reads the file fail-closed whatever it says of failOpen (round 3, 2026-11-15, finding 4).
-  { name: 'an escaped backslash, then an escaped letter', config: `{"failOpen": true, "note": "a${CH(92)}${CH(92)}${CH(92)}u0041"}`, module: 0, sh: 1 },
-];
-
-for (const row of NOT_MIRRORED) {
-  test(`posture not mirrored (${row.name}): the hook is the stricter reader, by both codes`, () => {
-    assert.ok(row.sh !== 0 || row.module === 0, 'a shape the hook allows and the module fails closed is no row for this table');
-    const dir = tempDir('fetchproof-posture-');
-    const config = path.join(dir, 'fetchproof.config.json');
-    layPosture(config, { config: row.config });
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, row.module, `lib/machine.mjs for "${row.name}"`);
-    requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-    layPosture(config, { config: row.config });
-    const scriptFile = path.join(dir, 'posture.sh');
-    writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
-    const shell = spawnSync(SH, [scriptFile, config], { encoding: 'utf8', timeout: 30_000 });
-    assert.equal(shell.status, row.sh, `the hook's reader for "${row.name}": ${shell.stderr}`);
-  });
-}
-
-// The same finding end to end, where the hook decides alone: no kit, and a folder where the config should be.
-// It said "the kit is not deployed ... - allowing this commit (fail-open)" where `gate.mjs --posture` says
-// fail-closed; and the reader's words for that config must not take the place of what the hook could not run.
-test('a folder where the config should be is decided as an unreadable config when the kit is missing', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = plainRepo();
-  const config = path.join(tempDir('fp-hook-config-folder-'), 'fetchproof.config.json');
-  fs.mkdirSync(config);
-  const result = runHook(dir, { env: { FETCHPROOF_HOME: path.join(tempDir(), 'nowhere'), FETCHPROOF_CONFIG: config } });
-  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
-  assert.ok(result.stderr.includes('is not a file and there is no last-good snapshot that parses - failing CLOSED'), result.stderr);
-  assert.ok(result.stderr.includes('the kit is not deployed at') && result.stderr.includes('BLOCKING (fail-closed)'), result.stderr);
-});
-
-// The hook's posture reader alone, as the rows above run it: the hook's text before "can we run the gate", then the reader.
-// `standIns`, a folder of programs, is put first on PATH by the script itself: `Git\bin\sh.exe`, the sh found where Git's
-// `cmd` folder alone is on PATH, puts Git's own folders before the PATH it is given.
-function postureScript(dir) {
-  const file = path.join(dir, 'posture.sh');
-  writeText(file, `[ -z "$2" ] || PATH="$(cd "$2" && pwd):$PATH"${CH(10)}${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
-  return (config, standIns = '') => spawnSync(SH, [file, config, standIns], { encoding: 'utf8', timeout: 30_000, env: process.env });
-}
 /** Whether SH is a Windows sh - Git for Windows, MSYS2, Cygwin - as the hook asks it: `uname -s` says *_NT*. */
 const windowsSh = () => SH !== null && String(spawnSync(SH, ['-c', 'uname -s'], { encoding: 'utf8' }).stdout).includes('_NT');
 
-// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 8: a config behind a folder this user may not
-// search is there and cannot be read, and both readers had read it as absent, the fail-open default. lib/core.mjs's
-// presence tells EACCES and EPERM from ENOENT and ENOTDIR, and the hook asks the nearest folder of the path it sees
-// whether this user may search and list it (ADR-0234, amended 2026-11-15).
-test('posture agreement (a config behind a folder this user may not search): unreadable to both readers, not absent', () => {
-  const dir = tempDir('fetchproof-posture-unsearchable-');
-  const folder = path.join(dir, 'locked');
-  const config = path.join(folder, 'fetchproof.config.json');
-  writeText(config, '{"failOpen": true}');
-  // The module, with access(2)'s refusal stood in for: what it is told behind a folder of mode 0, on any host.
-  const realAccess = fs.accessSync;
-  for (const code of ['EACCES', 'EPERM']) {
-    fs.accessSync = function refused(p, ...rest) {
-      if (path.resolve(String(p)) === path.resolve(config)) throw Object.assign(new Error(`${code}: refused, access '${p}'`), { code });
-      return realAccess.call(this, p, ...rest);
-    };
-    let read;
-    try { read = posture({ ...process.env, FETCHPROOF_CONFIG: config }); } finally { fs.accessSync = realAccess; }
-    assert.equal(read.exitCode, 2, `${code}: lib/machine.mjs read a config it could not look at as ${read.configState}`);
-  }
-  // Both readers behind a real folder of mode 0, where this host refuses this user there (not on Windows, nor as root).
+test('on a machine marked fail-closed, no variable of the committer lets a commit through unjudged', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const shell = postureScript(dir);
-  fs.chmodSync(folder, 0o000);
-  try {
-    let refusedHere = false;
-    try { fs.accessSync(config); } catch (error) { refusedHere = error.code === 'EACCES' || error.code === 'EPERM'; }
-    const fromHook = shell(config);
-    const fromModule = posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode;
-    assert.equal(fromHook.status, fromModule, `the two readers disagree behind a folder of mode 0: ${fromHook.stderr}`);
-    if (refusedHere) {
-      assert.equal(fromModule, 2, 'a config this user may not look at read as absent');
-      assert.ok(fromHook.stderr.includes('is a folder this user may not search'), fromHook.stderr);
-    }
-  } finally {
-    fs.chmodSync(folder, 0o755);
-  }
-});
-
-// The same finding, a name its folder lists and the hook cannot see: a link at the config's name that names nothing, or
-// that loops. The hook reads both as there and not to be seen, unreadable; lib/machine.mjs reads the second as
-// unreadable (ELOOP), and the first, on POSIX, as absent - access(2) follows the link to nothing. A link that names
-// nothing is pinned apart there, the hook the stricter reader (ADR-0234, amended 2026-11-15), and so is a folder this
-// user may search and not list, which the module reads through to a name that is not there and the hook cannot list.
-test('posture not mirrored (a name its folder lists and the hook cannot see): the hook is the stricter reader, by both codes', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-unseen-');
-  const shell = postureScript(dir);
-  // A folder this user may search and not list, holding no config: the module reads it as absent.
-  const unlisted = path.join(dir, 'unlisted');
-  fs.mkdirSync(unlisted);
-  const none = path.join(unlisted, 'fetchproof.config.json');
-  fs.chmodSync(unlisted, 0o311);
-  try {
-    let listRefused = false;
-    try { fs.readdirSync(unlisted); } catch (error) { listRefused = error.code === 'EACCES' || error.code === 'EPERM'; }
-    assert.equal(shell(none).status, listRefused ? 2 : 0, `the hook's reader for a folder ${listRefused ? 'it may not list' : 'it lists'}`);
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: none }).exitCode, 0, 'lib/machine.mjs for a folder it may search');
-  } finally {
-    fs.chmodSync(unlisted, 0o755);
-  }
-  // A link to nothing at the config's name.
-  const dangling = path.join(dir, 'dangling', 'fetchproof.config.json');
-  fs.mkdirSync(path.dirname(dangling));
-  requireSymlink(path.join(dir, 'dangling', 'nowhere.json'), dangling, 'a config that is a link to nothing');
-  const unseen = shell(dangling);
-  assert.equal(unseen.status, 2, `the hook's reader for a link to nothing: ${unseen.stderr}`);
-  assert.ok(unseen.stderr.includes('its folder lists it, and it is not to be seen'), unseen.stderr);
-  // access(2) follows it to ENOENT on POSIX, absent; on Windows access answers for the link itself, and the module reads
-  // no file there, unreadable - the two agree there.
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: dangling }).exitCode, process.platform === 'win32' ? 2 : 0, 'lib/machine.mjs for a link to nothing');
-  // Two links that name each other: unreadable to both.
-  const loop = path.join(dir, 'loop');
-  fs.mkdirSync(loop);
-  const looped = path.join(loop, 'fetchproof.config.json');
-  requireSymlink(path.join(loop, 'other.json'), looped, 'a config that is a link in a loop');
-  fs.symlinkSync(looped, path.join(loop, 'other.json'), 'file');
-  assert.equal(shell(looped).status, 2, 'the hook\'s reader for a link in a loop');
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: looped }).exitCode, 2, 'lib/machine.mjs for a link in a loop');
-});
-
-// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 6: in a Windows sh the hook followed the links
-// the MSYS and Cygwin runtimes make - a `sys` link, a `.lnk` shortcut - which node reads as a file holding the link, or as
-// no file, so a link to a fail-open config read fail-open here where lib/machine.mjs failed closed. In a Windows sh a
-// snapshot that is a link is not held, and a config that is a link is read through first - a fail-closed file it names is
-// fail-closed - and is otherwise unreadable to the hook, held to a snapshot that is a file (ADR-0234, amended 2026-11-15
-// and 2026-11-26; the test below, and the README test of round 5, 2026-11-27, finding 8); where node reads such a name
-// through - a link Windows makes - or reads no file there - a `.lnk` - the hook is the stricter reader, pinned by both
-// codes. Elsewhere a link is one both follow. The hook is asked before the module, which writes a snapshot of a config it
-// reads.
-test('posture agreement (a config or a snapshot that is a link): no link reads looser in the hook than in lib/machine.mjs', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-links-');
-  const shell = postureScript(dir);
-  const CONFIG = 'fetchproof.config.json';
-  const both = (at) => {
-    const sh = shell(path.join(at, CONFIG)).status;
-    return { module: posture({ ...process.env, FETCHPROOF_CONFIG: path.join(at, CONFIG) }).exitCode, sh };
-  };
-  const folder = (name) => {
-    const at = path.join(dir, name);
-    fs.mkdirSync(at);
-    writeText(path.join(at, 'open.json'), '{"failOpen": true}');
-    return at;
-  };
-  if (!windowsSh()) {
-    const at = folder('posix');
-    writeText(path.join(at, 'closed.json'), '{"failOpen": false}');
-    fs.symlinkSync('closed.json', path.join(at, CONFIG));
-    assert.deepEqual(both(at), { module: 1, sh: 1 }, 'a link both readers follow');
-    return;
-  }
-  // ln -s as the MSYS runtime makes it, by MSYS=winsymlinks:<kind>, inside the test's own folder.
-  const link = (kind, at, target, name) => {
-    const made = spawnSync(SH, ['-c', 'ln -s "$1" "$2"', 'sh', target, name], { cwd: at, encoding: 'utf8', env: { ...process.env, MSYS: `winsymlinks:${kind}` } });
-    assert.equal(made.status, 0, `ln -s (${kind}): ${made.stderr}`);
-  };
-  let at = folder('sys');
-  link('sys', at, 'open.json', CONFIG);
-  assert.deepEqual(both(at), { module: 2, sh: 2 }, 'a config that is a sys link to a fail-open file, and no snapshot');
-  at = folder('sys-snapshot');
-  link('sys', at, 'open.json', CONFIG);
-  writeText(path.join(at, `${CONFIG}.last-good`), '{"failOpen": false}');
-  assert.deepEqual(both(at), { module: 1, sh: 1 }, 'a config that is a sys link, and a snapshot that is a file');
-  at = folder('snapshot-sys');
-  writeText(path.join(at, CONFIG), '{"failOpen": fal');
-  link('sys', at, 'open.json', `${CONFIG}.last-good`);
-  assert.deepEqual(both(at), { module: 2, sh: 2 }, 'a config cut short, and a snapshot that is a sys link to a fail-open file');
-  // Not mirrored, the hook the stricter reader.
-  at = folder('lnk');
-  link('lnk', at, 'open.json', CONFIG);
-  assert.deepEqual(both(at), { module: 0, sh: 2 }, 'a config that is a .lnk shortcut: no file to node, a link to this shell');
-  at = folder('native');
-  requireSymlink('open.json', path.join(at, CONFIG), 'a config that is a link Windows makes');
-  assert.deepEqual(both(at), { module: 0, sh: 2 }, 'a config that is a link Windows makes, and no snapshot');
-  // The module refreshes the snapshot from a config it reads, and the hook holds that.
-  assert.deepEqual(both(at), { module: 0, sh: 0 }, 'a config that is a link Windows makes, beside the snapshot the module wrote');
-});
-
-// The phase-2 review of the gates and hooks, round 4 (2026-11-15), finding 1, a regression of round 3's reading of a link:
-// in a Windows sh a config that is a link Windows makes was held to the snapshot beside it, which lib/machine.mjs wrote
-// while the file the link names said fail-open; that file edited to fail-closed since read fail-open here, where the
-// module reads it through the link and fails closed. What the link names is read first now, and a fail-closed config
-// there is fail-closed; one that says fail-open holds the snapshot, which is then never looser than the module
-// (ADR-0234, amended 2026-11-26). Elsewhere both readers follow the link. The hook is asked before the module, which
-// rewrites the snapshot from a config it reads.
-test('posture agreement (a config that is a link, edited since its snapshot): a fail-closed file it names is fail-closed to both', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-link-edited-');
-  const shell = postureScript(dir);
-  const config = path.join(dir, 'fetchproof.config.json');
-  const named = path.join(dir, 'named.json');
-  writeText(named, '{"failOpen": false}');
-  requireSymlink('named.json', config, 'a config that is a link Windows makes');
-  writeText(`${config}.last-good`, '{"failOpen": true}');
-  const fromHook = shell(config);
-  assert.equal(fromHook.status, 1, `the hook held a fail-open snapshot over the fail-closed file the link names: ${fromHook.stderr}`);
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 1, 'lib/machine.mjs reads the file the link names');
-  // The other way round, a fail-open file and a fail-closed snapshot: in a Windows sh the hook holds the snapshot, the
-  // stricter reader there (not mirrored); elsewhere both read the file.
-  writeText(named, '{"failOpen": true}');
-  writeText(`${config}.last-good`, '{"failOpen": false}');
-  assert.equal(shell(config).status, windowsSh() ? 1 : 0, 'the hook for a link to a fail-open file beside a fail-closed snapshot');
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, 'lib/machine.mjs for a link to a fail-open file');
-});
-
-// The same review, finding 2: in a Windows sh the hook went through a folder that is a link the MSYS or Cygwin runtime
-// made - Cygwin's WSL-style reparse point, which this shell follows - to a fail-open config node cannot look at (EACCES),
-// and read it fail-open where lib/machine.mjs failed closed. A config and its snapshot are read there only when a Windows
-// program opens them, as node is one: git, which runs the hook, is asked (ADR-0234, amended 2026-11-26). Both refusals
-// are stood in for, as each reader meets them behind such a folder: EACCES from access(2) and the reads for the module,
-// a git that opens nothing for the hook. A sh that is no Windows sh asks nothing of git, and reads the file. Round 5
-// (2026-11-27), finding 7: the hook then named such a link as the cause of whatever git refused, where there was no link -
-// a file this user may not read, one another program holds - and said no snapshot parsed beside one that did (finding 4).
-// The stand-in git was put on the PATH the sh is given, which Git's `bin\sh.exe` puts after Git's own folders: started from
-// PowerShell the hook asked the real git, and the suite was red (the phase-2 review of the tests and harness, round 7,
-// 2026-12-23, finding 3).
-test('posture agreement (a config a Windows program cannot open): unreadable to both readers in a Windows sh', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-unopened-');
-  const shell = postureScript(dir);
-  const behind = path.join(dir, 'behind');
-  const config = path.join(behind, 'fetchproof.config.json');
-  writeText(config, '{"failOpen": true}');
-  writeText(`${config}.last-good`, '{"failOpen": true}');
-  const bin = tempDir('fp-hook-git-');
-  writeText(path.join(bin, 'git'), `#!/bin/sh${CH(10)}exit 128${CH(10)}`);
-  fs.chmodSync(path.join(bin, 'git'), 0o755);
-  const fromHook = shell(config, bin);
-  if (!windowsSh()) {
-    assert.equal(fromHook.status, 0, `a sh that is no Windows sh asked git: ${fromHook.stderr}`);
-    return;
-  }
-  assert.equal(fromHook.status, 2, `the hook read a config a Windows program cannot open: ${fromHook.stderr}`);
-  assert.ok(fromHook.stderr.includes('cannot be opened by a Windows program'), fromHook.stderr);
-  // No cause that is not known: the stand-in refuses with no link anywhere, and the snapshot beside it parses (round 5,
-  // 2026-11-27, findings 7 and 4).
-  assert.ok(!fromHook.stderr.includes('reaches it through a link'), `the hook named a link as the cause, and there is none: ${fromHook.stderr}`);
-  assert.ok(fromHook.stderr.includes('its last-good snapshot cannot be opened by a Windows program') && !fromHook.stderr.includes('no last-good snapshot that parses'),
-    `the hook said no snapshot parses beside a config, and one does: ${fromHook.stderr}`);
-  const real = { accessSync: fs.accessSync, readFileSync: fs.readFileSync };
-  const inside = (p) => path.resolve(String(p)).toLowerCase().startsWith(`${path.resolve(behind).toLowerCase()}${path.sep}`);
-  for (const call of Object.keys(real)) {
-    fs[call] = function refused(p, ...rest) {
-      if (inside(p)) throw Object.assign(new Error(`EACCES: permission denied, ${call} '${p}'`), { code: 'EACCES' });
-      return real[call].call(this, p, ...rest);
-    };
-  }
-  let fromModule;
-  try { fromModule = posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode; } finally { Object.assign(fs, real); }
-  assert.equal(fromModule, 2, 'lib/machine.mjs read a config it could not look at');
-  // Not mirrored, the hook the stricter, and the real git asked: behind a folder that is a `sys` link node reads a file and
-  // finds no config (absent), and git does not enter it.
-  const target = path.join(dir, 'real');
-  writeText(path.join(target, 'fetchproof.config.json'), '{"failOpen": true}');
-  const made = spawnSync(SH, ['-c', 'ln -s "$1" "$2"', 'sh', 'real', 'sysdir'], { cwd: dir, encoding: 'utf8', env: { ...process.env, MSYS: 'winsymlinks:sys' } });
-  assert.equal(made.status, 0, `ln -s (sys): ${made.stderr}`);
-  const behindSys = path.join(dir, 'sysdir', 'fetchproof.config.json');
-  const sysHook = shell(behindSys);
-  assert.equal(sysHook.status, 2, `the hook read a config behind a sys link folder: ${sysHook.stderr}`);
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: behindSys }).exitCode, 0, 'lib/machine.mjs for a config behind a sys link folder');
-});
-
-// The same review, finding 3: a config on a network share that is not there - a share renamed, a server that cannot be
-// reached - is unreadable to lib/machine.mjs (libuv gives UNKNOWN, not ENOENT), and the hook walked up past the share to
-// a folder it could list and read it as absent, the fail-open default. The walk stops at the share, //server/share, and a
-// share that is not to be seen is unreadable (ADR-0234, amended 2026-11-26). A UNC path is Windows': elsewhere two slashes
-// at the start are the root, so such a path names no share, and each reader reads the file it names or finds none. This
-// test and six more asked which platform the host is as a capability, and reported UNSUP on the other one, which CI never
-// waives, so no leg of it could pass (the phase-2 review of the tests and harness, round 6, 2026-12-23, finding 1): each
-// asserts on both now.
-test('posture agreement (a config on a network share that is not there): unreadable to both readers, not absent', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-share-');
-  const share = `//localhost/fetchproof-no-such-share-${process.pid}`;
-  const config = `${share}/agents/fetchproof.config.json`;
-  const fromHook = postureScript(dir)(config);
-  if (!windowsSh()) {
-    assert.equal(fromHook.status, 0, `the hook read a path below the root as a share that cannot be reached: ${fromHook.stderr}`);
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, 'lib/machine.mjs for a path below the root that names nothing');
-    writeText(path.join(dir, 'fetchproof.config.json'), '{"failOpen": false}');
-    const twoSlashes = `/${dir}/fetchproof.config.json`;
-    assert.equal(postureScript(dir)(twoSlashes).status, 1, 'the hook did not read a fail-closed config named by two slashes at the start');
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: twoSlashes }).exitCode, 1, 'lib/machine.mjs for the same config');
-    return;
-  }
-  let seen = 'there';
-  try { fs.statSync(share); } catch (error) { seen = error.code ?? error.message; }
-  requireCapability(seen !== 'there' && seen !== 'ENOENT', 'SHARE-NOT-UNREADABLE',
-    `this host reads a share that is not there as ${seen}, so there is no unreadable share to check`);
-  assert.equal(fromHook.status, 2, `the hook read a config on a share that is not there as ${fromHook.status === 0 ? 'absent' : fromHook.status}: ${fromHook.stderr}`);
-  assert.ok(fromHook.stderr.includes(`the share ${share} cannot be reached`), fromHook.stderr);
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 2, `lib/machine.mjs for a share it reads as ${seen}`);
-});
-
-/** The drive letters the Windows sh's runtime lists in its mount table, /proc/mounts. */
-const mountedLetters = () => [...String(spawnSync(SH, ['-c', 'cat /proc/mounts'], { encoding: 'utf8' }).stdout).matchAll(/^([A-Za-z]): /gm)]
-  .map((m) => m[1].toUpperCase());
-/** What node's stat(2) says of a drive's root: 'there', or the code it fails with. */
-const driveRoot = (letter) => { try { fs.statSync(`${letter}:/`); return 'there'; } catch (error) { return error.code ?? error.message; } };
-
-// The phase-2 review of the gates and hooks, round 5 (2026-11-27), finding 3, a gap round 4's share stop left: a drive
-// letter Windows has and cannot reach - a removable drive with no medium, a mapped drive whose server is gone - is
-// unreadable to lib/machine.mjs (libuv gives UNKNOWN, not ENOENT), and the hook's walk reached the drive's root, which has
-// no folder above it to list, and read the config there as absent, the fail-open default. The walk stops at a drive root
-// the runtime's mount table lists and the shell does not see (ADR-0234, amended 2026-11-27). On any Windows sh: a mount
-// table standing in for /proc/mounts lists a letter this host lacks, which the hook then reads as a drive that cannot be
-// reached; and the real table, which does not list it, leaves it absent to both readers, as node reads it (ENOENT). Where
-// the host has a drive it cannot reach, that one is asked too, and is unreadable to both. Elsewhere a letter and a colon
-// name a folder below the working one, whatever a table lists (the phase-2 review of the tests and harness, round 6,
-// 2026-12-23, finding 1: this and the test of a real drive, which this one holds now, were UNSUP there).
-test('the hook\'s reader stops at the root of a drive the mount table lists and the shell does not see', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const listed = mountedLetters();
-  const lacking = [...'QRSTUVWXYZJKLMNOP'].find((letter) => !listed.includes(letter) && driveRoot(letter) === 'ENOENT');
-  requireCapability(lacking, 'NO-FREE-DRIVE-LETTER', 'every letter this test tries names a drive on this host');
-  const dir = tempDir('fetchproof-posture-drive-');
-  const config = `${lacking}:/agents/fetchproof.config.json`;
-  const parts = readText(HOOK).split('# --- can we run the gate')[0].split(' /proc/mounts 2>/dev/null');
-  assert.equal(parts.length, 2, 'the hook\'s reader does not read the letters Windows has from /proc/mounts, once, so it cannot stop at a drive root');
-  const table = path.join(dir, 'mounts');
-  writeText(table, `${lacking}: /${lacking.toLowerCase()} unknown binary,noacl,posix=0,user,noumount,auto 1 1${CH(10)}`);
-  const standIn = path.join(dir, 'posture-stand-in.sh');
-  writeText(standIn, `${parts.join(` "${table.split(CH(92)).join('/')}" 2>/dev/null`)}${CH(10)}posture_without_kit "$1"${CH(10)}exit $?${CH(10)}`);
-  const stopped = spawnSync(SH, [standIn, config], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
-  if (!windowsSh()) {
-    assert.equal(stopped.status, 0, `the hook read a folder below the working one as a drive that cannot be reached: ${stopped.stderr}`);
-    writeText(path.join(dir, config), '{"failOpen": false}');
-    assert.equal(spawnSync(SH, [standIn, config], { cwd: dir, encoding: 'utf8', timeout: 30_000 }).status, 1, 'the hook did not read the fail-closed config in that folder');
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: path.join(dir, config) }).exitCode, 1, 'lib/machine.mjs for the same config');
-    return;
-  }
-  assert.equal(stopped.status, 2, `the hook read a config on a drive the table lists and it cannot see as ${stopped.status}: ${stopped.stderr}`);
-  assert.ok(stopped.stderr.includes(`the drive ${lacking}: cannot be reached`), stopped.stderr);
-  assert.equal(postureScript(dir)(config).status, 0, 'the hook read a config on a drive letter Windows does not have as unreadable');
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, 'lib/machine.mjs for a drive letter Windows does not have');
-  // A drive this host has and cannot reach, where it has one: a removable drive with no medium, a mapped drive whose server is gone.
-  const unreachable = listed.find((letter) => !['there', 'ENOENT'].includes(driveRoot(letter)));
-  if (unreachable) {
-    const there = `${unreachable}:/agents/fetchproof.config.json`;
-    const fromHook = postureScript(dir)(there);
-    assert.equal(fromHook.status, 2, `the hook read a config on a drive it cannot reach as ${fromHook.status === 0 ? 'absent' : fromHook.status}: ${fromHook.stderr}`);
-    assert.ok(fromHook.stderr.includes(`the drive ${unreachable}: cannot be reached`), fromHook.stderr);
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: there }).exitCode, 2, `lib/machine.mjs for a drive node reads as ${driveRoot(unreachable)}`);
-  }
-});
-
-// The phase-2 review of the gates and hooks, round 5 (2026-11-27), finding 4, a regression of round 4's `windows_reads`:
-// git refused what node reads - a config path of 260 characters or more (core.longpaths at its default), a folder it
-// cannot enter, and one below a repository it could not set up on its way in - and in a Windows sh the hook read a
-// config there, or none there, as one node cannot read: fail-closed, on the default machine too, where lib/machine.mjs
-// reads it or finds none. git reads the file with core.longpaths now and sets up no repository, and a folder of 259
-// characters or more, which it cannot enter, is read as this shell reads it (ADR-0234, amended 2026-11-27).
-test('posture agreement (a config at a long path, or none in a long folder): the hook reads what lib/machine.mjs reads', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-long-');
-  const shell = postureScript(dir);
-  let long = dir;
-  while (long.length < 300) long = path.join(long, 'a-folder-of-a-long-path');
-  try { fs.mkdirSync(long, { recursive: true }); } catch (error) {
-    requireCapability(false, 'LONG-PATH-REFUSED', `this host refuses a folder of ${long.length} characters (${error.code}), so a config there cannot be checked`);
-  }
-  const config = path.join(long, 'fetchproof.config.json');
-  const none = shell(config);
-  assert.equal(none.status, 0, `the hook read no config in a folder of ${long.length} characters as ${none.status}: ${none.stderr}`);
-  assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, 'lib/machine.mjs for no config in a long folder');
-  for (const [text, code] of [['{"failOpen": true}', 0], ['{"failOpen": false}', 1]]) {
-    writeText(config, text);
-    const fromHook = shell(config);
-    assert.equal(fromHook.status, code, `the hook read ${text} at a path of ${config.length} characters as ${fromHook.status}: ${fromHook.stderr}`);
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, code, `lib/machine.mjs for ${text} at a long path`);
-  }
-}, { periods: 2 });
-
-// The same finding: below a .git file naming a folder that is gone - what a pruned linked worktree or a moved submodule
-// leaves - or a repository whose config git cannot parse, git died setting the repository up on its way into the folder,
-// and the hook read a config absent from it as one node cannot look at, naming a link that was not there.
-test('posture agreement (no config below a repository git cannot set up): absent to both readers', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-repo-above-');
-  const shell = postureScript(dir);
-  const stale = path.join(dir, 'stale');
-  fs.mkdirSync(path.join(stale, 'agents'), { recursive: true });
-  writeText(path.join(stale, '.git'), `gitdir: ${path.join(stale, 'gone').split(CH(92)).join('/')}${CH(10)}`);
-  const broken = path.join(dir, 'broken');
-  fs.mkdirSync(path.join(broken, 'agents'), { recursive: true });
-  git(broken, fixtureInitArgs());
-  writeText(path.join(broken, '.git', 'config'), `[core${CH(10)}`);
-  for (const at of [stale, broken]) {
-    const config = path.join(at, 'agents', 'fetchproof.config.json');
-    const fromHook = shell(config);
-    assert.equal(fromHook.status, 0, `the hook read no config below the ${path.basename(at)} repository as ${fromHook.status}: ${fromHook.stderr}`);
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: config }).exitCode, 0, `lib/machine.mjs below the ${path.basename(at)} repository`);
-  }
-});
-
-// The phase-2 review of the gates and hooks, round 5 (2026-11-27), finding 5, a regression of round 4's `windows_reads` and
-// share stop: in a Windows sh a FETCHPROOF_CONFIG written with the prefix Windows reads to lift its length limit or name a
-// device - `\\?\` or `\\.\`, of either separator - read fail-closed whatever the file said: git opens no file so named,
-// and `//./` lost its `.` and read as a share that is not there. The prefix is read as lib/core.mjs's plainPath reads it,
-// and the file is the one node opens (ADR-0234, amended 2026-11-27). Elsewhere it is no prefix but names in a path: `//./`
-// leads back to the file from the root, and each other spelling names a file that is not there (the phase-2 review of the
-// tests and harness, round 6, 2026-12-23, finding 1: this was UNSUP there).
-test('posture agreement (FETCHPROOF_CONFIG written with a device prefix): the hook reads the file the module reads', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const B = CH(92);
-  const dir = tempDir('fetchproof-posture-device-');
-  const script = path.join(dir, 'posture.sh');
-  writeText(script, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$CONFIG"${CH(10)}exit $?${CH(10)}`);
-  const config = path.join(dir, 'fetchproof.config.json');
-  const slashed = config.split(B).join('/');
-  // Each prefix in each separator once: in a Windows sh over a fail-open, a fail-closed and an absent config, elsewhere over
-  // a fail-closed one, which the one spelling that names it reads.
-  for (const [spelled, text, code] of windowsSh() ? [
-    [`//?/${slashed}`, '{"failOpen": true}', 0],
-    [`${B}${B}?${B}${config}`, '{"failOpen": false}', 1],
-    [`//./${slashed}`, null, 0],
-    [`${B}${B}.${B}${config}`, '{"failOpen": true}', 0],
-  ] : [
-    [`//./${config}`, '{"failOpen": false}', 1],
-    [`//?/${config}`, '{"failOpen": false}', 0],
-    [`${B}${B}?${B}${config}`, '{"failOpen": false}', 0],
-    [`${B}${B}.${B}${config}`, '{"failOpen": false}', 0],
+  const dir = plainRepo();
+  const noKit = path.join(tempDir('fp-no-kit-'), 'nowhere', 'fetchproof');
+  const absent = path.join(tempDir(), 'absent.json');
+  for (const [name, env, said] of [
+    ['a FETCHPROOF_HOME that holds no kit', { FETCHPROOF_HOME: noKit }, 'the kit is not deployed at'],
+    ['and a FETCHPROOF_CONFIG that is not there', { FETCHPROOF_HOME: noKit, FETCHPROOF_CONFIG: absent }, 'the kit is not deployed at'],
+    ['and one that says fail-open', { FETCHPROOF_HOME: noKit, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: true }) }, 'the kit is not deployed at'],
+    ['options node refuses', { NODE_OPTIONS: '--no-such-option-of-node', FETCHPROOF_CONFIG: absent }, 'could not run here'],
   ]) {
-    if (text === null) fs.rmSync(config, { force: true });
-    else writeText(config, text);
-    fs.rmSync(`${config}.last-good`, { force: true });
-    const env = { ...process.env, FETCHPROOF_CONFIG: spelled };
-    const fromHook = spawnSync(SH, [script], { encoding: 'utf8', timeout: 30_000, env });
-    assert.equal(fromHook.status, code, `the hook read ${text ?? 'no config'} through ${spelled} as ${fromHook.status}: ${fromHook.stderr}`);
-    assert.equal(posture(env).exitCode, code, `lib/machine.mjs for ${text ?? 'no config'} through ${spelled}`);
+    const closed = runHook(dir, { env, hook: closedHook() });
+    assert.equal(closed.status, 1, `${name} let a commit through on a fail-closed machine:${CH(10)}${closed.stdout}${closed.stderr}`);
+    assert.ok(closed.stderr.includes(said) && closed.stderr.includes('BLOCKING (fail-closed)'), `${name}: ${closed.stderr}`);
+    const open = runHook(dir, { env, hook: closedHook({ marked: false }) });
+    assert.equal(open.status, 0, `${name} blocked a machine that is not marked:${CH(10)}${open.stdout}${open.stderr}`);
+    assert.ok(open.stderr.includes('allowing this commit (fail-open)'), `${name}: ${open.stderr}`);
   }
-}, { periods: 2 });
+});
+
+test('whatever is at the mark\'s name marks the machine, and the hook looks beside FETCHPROOF_HOME\'s kit too', () => {
+  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
+  const dir = plainRepo();
+  const kits = tempDir('fp-mark-');
+  const env = { FETCHPROOF_HOME: path.join(kits, 'fetchproof') };
+  const mark = failClosedMark(env);
+  assert.equal(path.dirname(mark), kits, 'the mark stands beside the kit\'s folder, which an install writes over');
+  const decided = () => runHook(dir, { env }).status;
+  assert.equal(decided(), 0, 'a machine with no mark is fail-open');
+  markFailClosed(true, env);
+  assert.deepEqual([markedFailClosed(env), decided()], [true, 1], 'the mark the module writes is the one the hook reads');
+  markFailClosed(false, env);
+  assert.deepEqual([markedFailClosed(env), decided()], [false, 0], 'and out again');
+  writeText(mark, '');
+  assert.deepEqual([markedFailClosed(env), decided()], [true, 1], 'an empty file');
+  fs.rmSync(mark);
+  fs.mkdirSync(mark);
+  assert.deepEqual([markedFailClosed(env), decided()], [true, 1], 'a folder');
+  fs.rmdirSync(mark);
+  requireSymlink(path.join(kits, 'nothing'), mark, 'a mark that is a link to nothing');
+  assert.deepEqual([markedFailClosed(env), decided()], [true, 1], 'a link to nothing');
+});
 
 // The same finding end to end: FETCHPROOF_HOME so written named no kit the shell found (`//./` lost its `.`), or one node
 // could not start (`node --check` of a `//?/` main module: EISDIR), and every commit was decided by the posture - refused
@@ -1388,196 +861,68 @@ test('a FETCHPROOF_HOME written with a device prefix names the kit, and the gate
   const B = CH(92);
   const dir = plainRepo();
   if (!windowsSh()) {
-    const elsewhere = runHook(dir, { env: { FETCHPROOF_HOME: `//?/${KIT_ROOT}`, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+    const elsewhere = runHook(dir, { env: { FETCHPROOF_HOME: `//?/${KIT_ROOT}` }, hook: closedHook() });
     assert.equal(elsewhere.status, 1, `the hook took //?/ for a prefix, where it names a folder: ${elsewhere.stdout}${elsewhere.stderr}`);
     assert.ok(elsewhere.stderr.includes(`the kit is not deployed at /?${KIT_ROOT}`), elsewhere.stderr);
   }
   for (const home of windowsSh() ? [`${B}${B}.${B}${KIT_ROOT}`, `//?/${KIT_ROOT.split(B).join('/')}`] : [`//./${KIT_ROOT}`]) {
-    const result = runHook(dir, { env: { FETCHPROOF_HOME: home, FETCHPROOF_CONFIG: isolatedConfig({ failOpen: false }) } });
+    const result = runHook(dir, { env: { FETCHPROOF_HOME: home }, hook: closedHook() });
     assert.equal(result.status, 0, `${home}: the gate did not run: ${result.stdout}${result.stderr}`);
     assert.ok(!result.stderr.includes('is not deployed'), `${home}: ${result.stderr}`);
   }
 });
 
-// #367: lib/machine.mjs resolves FETCHPROOF_CONFIG, which drops a trailing slash; the hook
-// tested `fp.json/` as typed, found no file and answered fail-open for a fail-closed machine.
-// A trailing backslash is Windows' spelling of the same mistake (fresh-eyes review, 2026-10-18).
-for (const tail of ['/', '\\']) {
-  test(`posture agreement (trailing ${JSON.stringify(tail)} on FETCHPROOF_CONFIG): the hook and the module read one file`, () => {
-    const dir = tempDir('fetchproof-posture-slash-');
-    const config = path.join(dir, 'fetchproof.config.json');
-    writeText(config, '{"failOpen": false}');
-    assert.equal(posture({ ...process.env, FETCHPROOF_CONFIG: `${config}${tail}` }).exitCode, 1);
-
-    requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-    const script = `${readText(HOOK).split('# --- can we run the gate')[0]}\nposture_without_kit "$CONFIG"\nexit $?\n`;
-    const scriptFile = path.join(dir, 'posture.sh');
-    writeText(scriptFile, script);
-    const shell = spawnSync(SH, [scriptFile], { encoding: 'utf8', timeout: 30_000, env: { ...process.env, FETCHPROOF_CONFIG: `${config}${tail}` } });
-    assert.equal(shell.status, 1, `the hook's reader read another file: ${shell.stderr}`);
-  });
-}
-
-// #367: git runs the hook from the top level, where a relative value names top/fp.json; the module
-// read it against its own working directory, so gate.mjs or doctor from research/ found no file
-// and answered fail-open for a fail-closed machine.
-test('posture agreement (relative FETCHPROOF_CONFIG): the module from a subdirectory reads the file the hook reads', () => {
-  requireGit('a repository top level');
-  const top = tempDir('fetchproof-posture-relative-');
-  const init = spawnSync('git', ['init', '-q', top], { encoding: 'utf8', windowsHide: true });
-  assert.equal(init.status, 0, init.stderr);
-  writeText(path.join(top, 'fp.json'), '{"failOpen": false}');
-  const sub = path.join(top, 'research');
-  fs.mkdirSync(sub, { recursive: true });
-  const probe = `import('${pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href}').then((m) => process.stdout.write(String(m.posture(process.env).exitCode)));`;
-  const fromModule = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {
-    cwd: sub, encoding: 'utf8', windowsHide: true, env: { ...process.env, FETCHPROOF_CONFIG: 'fp.json' },
-  });
-  assert.equal(fromModule.status, 0, fromModule.stderr);
-  assert.equal(fromModule.stdout, '1', 'lib/machine.mjs from research/ did not read the top-level config');
-
+// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 5: lib/machine.mjs resolves FETCHPROOF_HOME as text -
+// path.resolve - and the hook took it as typed, so a `..` after a name that is not a folder (`none/..`) named no kit here while the
+// module found one: "not deployed" where the gate runs.
+test('the kit named through .. and a folder that is not there is the kit, and the gate runs', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const scriptFile = path.join(tempDir('fetchproof-posture-relative-sh-'), 'posture.sh');
-  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nposture_without_kit "$CONFIG"\nexit $?\n`);
-  const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env: { ...process.env, FETCHPROOF_CONFIG: 'fp.json' } });
-  assert.equal(shell.status, 1, `the hook's reader, run from the top level as git runs it, disagreed: ${shell.stderr}`);
-});
-
-// Found beside the phase-2 review of the tests and harness, round 7, 2026-12-23: a config named relative to the repository
-// was joined to the working directory as the shell spells it, and Git for Windows' shell hands a Windows program such a path
-// unchanged where it holds an apostrophe. So below C:/Users/O'Brien git could open no config so named, and the hook failed
-// closed on a fail-open machine wherever it decides alone (ADR-0234, amended 2026-12-23).
-test("posture agreement (a relative FETCHPROOF_CONFIG or FETCHPROOF_HOME below a folder named with an apostrophe): the hook reads the file the module reads", () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const scriptFile = path.join(tempDir('fetchproof-posture-quoted-sh-'), 'posture.sh');
-  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$CONFIG"${CH(10)}exit $?${CH(10)}`);
-  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(String(m.posture(process.env).exitCode)));`;
-  for (const [name, named, file] of [["o'neil", { FETCHPROOF_CONFIG: 'fp.json' }, 'fp.json'], ["a b's", { FETCHPROOF_HOME: 'kits/fetchproof' }, 'kits/fetchproof.config.json']]) {
-    const top = path.join(tempDir('fetchproof-posture-quoted-'), name);
-    const env = { ...process.env, ...named };
-    if (!named.FETCHPROOF_CONFIG) delete env.FETCHPROOF_CONFIG;
-    writeText(path.join(top, file), '{"failOpen": true}');
-    const fromModule = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { cwd: top, encoding: 'utf8', windowsHide: true, env });
-    assert.equal(fromModule.stdout, '0', `lib/machine.mjs for ${JSON.stringify(named)} below ${name}: ${fromModule.stderr}`);
-    const fromHook = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 60_000, env });
-    assert.equal(fromHook.status, 0, `the hook's reader for ${JSON.stringify(named)} below ${name}: ${fromHook.error?.code ?? ''} ${fromHook.stderr}`);
-  }
-}, { periods: 2 });
-
-// The phase-2 review of the gates and hooks, round 3 (2026-11-15), finding 5: lib/machine.mjs resolves FETCHPROOF_CONFIG
-// and FETCHPROOF_HOME as text - path.resolve - and the hook took them as typed, so a `..` after a name that is not a
-// folder (`none/..`, `afile/..`) or a trailing `/.` named no file here while the module read one: the posture decided by
-// the default where doctor and `gate.mjs --posture` read the file, and the kit was "not deployed" where the gate ran.
-test('posture agreement (FETCHPROOF_CONFIG and FETCHPROOF_HOME spelled with .. and .): the hook reads the file the module names', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = tempDir('fetchproof-posture-spelled-');
-  writeText(path.join(dir, 'afile'), `a file, not a folder${CH(10)}`);
-  writeText(path.join(dir, 'fp.json'), '{"failOpen": false}');
-  const scriptFile = path.join(dir, 'posture.sh');
-  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}${CH(10)}posture_without_kit "$CONFIG"${CH(10)}exit $?${CH(10)}`);
-  const sh = (env) => spawnSync(SH, [scriptFile], { encoding: 'utf8', timeout: 30_000, env });
-  for (const rest of ['none/../fp.json', 'afile/../fp.json', 'fp.json/.', './/fp.json']) {
-    const env = { ...process.env, FETCHPROOF_CONFIG: `${dir}/${rest}` };
-    assert.equal(posture(env).exitCode, 1, `lib/machine.mjs for FETCHPROOF_CONFIG=<dir>/${rest}`);
-    const shell = sh(env);
-    assert.equal(shell.status, 1, `the hook's reader for FETCHPROOF_CONFIG=<dir>/${rest}: ${shell.stderr}`);
-  }
-  const kits = path.join(dir, 'kits');
-  writeText(path.join(kits, 'fetchproof.config.json'), '{"failOpen": false}');
-  for (const rest of ['none/../fetchproof', 'fetchproof/.', '/fetchproof']) {
-    const env = { ...process.env, FETCHPROOF_HOME: `${kits}/${rest}` };
-    delete env.FETCHPROOF_CONFIG;
-    assert.equal(posture(env).exitCode, 1, `lib/machine.mjs for FETCHPROOF_HOME=<kits>/${rest}`);
-    const shell = sh(env);
-    assert.equal(shell.status, 1, `the hook's reader for FETCHPROOF_HOME=<kits>/${rest}: ${shell.stderr}`);
-  }
-  // The kit itself, named through the same text: the gate runs, where it had been "not deployed".
-  const repo = plainRepo();
-  const spelled = `${path.dirname(KIT_ROOT)}/none/../${path.basename(KIT_ROOT)}`;
-  const ran = runHook(repo, { env: { FETCHPROOF_HOME: spelled } });
+  const ran = runHook(plainRepo(), { env: { FETCHPROOF_HOME: `${path.dirname(KIT_ROOT)}/none/../${path.basename(KIT_ROOT)}` } });
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
   assert.ok(!ran.stderr.includes('not deployed'), `the hook found no kit where kitHome names one: ${ran.stderr}`);
 });
 
-// Found 2026-11-09, writing the README's "When the commit gate cannot judge" (ADR-0234): with
-// FETCHPROOF_HOME set and FETCHPROOF_CONFIG unset, the hook read its posture from
-// $HOME/.agents/fetchproof.config.json, while configPath - and so doctor, `gate.mjs --posture`,
-// the edit gate, and the saveConfig that `install-hooks.mjs --fail-closed` runs - names the
-// config beside the folder FETCHPROOF_HOME names. Every pin above sets FETCHPROOF_CONFIG, so none
-// saw it: a kit missing from FETCHPROOF_HOME was allowed on a machine doctor called fail-closed.
-// Every direction is pinned: the hook follows the module also where the profile's config is the
-// stricter one, and where the config beside FETCHPROOF_HOME's folder is not there at all.
-test('with FETCHPROOF_HOME alone set, the hook decides a missing kit by the posture gate.mjs --posture reports', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const dir = plainRepo();
-  const root = tempDir('fp-hook-home-only-');
-  const home = path.join(root, 'home');
-  const env = { ...process.env, HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(root, 'kits', 'fetchproof') };
-  delete env.FETCHPROOF_CONFIG;
-  const beside = path.join(root, 'kits', 'fetchproof.config.json');
-  for (const { failOpen, profile, code, said } of [
-    { failOpen: false, profile: true, code: 1, said: /the kit is not deployed at .* - BLOCKING \(fail-closed\)/ },
-    { failOpen: true, profile: false, code: 0, said: /the kit is not deployed at .* - allowing this commit \(fail-open\)/ },
-    { failOpen: null, profile: false, code: 0, said: /the kit is not deployed at .* - allowing this commit \(fail-open\)/ },
-  ]) {
-    // What `install-hooks.mjs --fail-closed` and `--fail-open` run; null: no config there at all.
-    if (failOpen === null) for (const file of [beside, `${beside}.last-good`]) fs.rmSync(file, { force: true });
-    else saveConfig({ failOpen }, env);
-    writeText(path.join(home, '.agents', 'fetchproof.config.json'), `${JSON.stringify({ failOpen: profile })}\n`);
-    const asked = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--posture'], { cwd: dir, encoding: 'utf8', windowsHide: true, env });
-    assert.equal(asked.status, code, `gate.mjs --posture did not read the config saved beside FETCHPROOF_HOME: ${asked.stdout}${asked.stderr}`);
-    const result = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
-    assert.equal(result.status, code, `the hook read another posture than gate.mjs --posture's "${asked.stdout.trim()}":\n${result.stdout}${result.stderr}`);
-    assert.match(result.stderr, said);
-  }
-});
-
 /**
- * The same finding, one spelling at a time. For each env (FETCHPROOF_CONFIG unset unless the row
- * sets it), the file configPath names - asked of a node run in `top`, as the gate runs from the
- * top level git runs the hook from - and the hook's reader run there, with a fail-closed config
- * at that file alone: one line per spelling the two readers disagree on.
+ * For each env, the kit's folder as kitHome names it - asked of a node run in `top`, as the gate runs from the top level git runs the
+ * hook from - and as the hook run there names it: one line per spelling the two disagree on (ADR-0234, ADR-0242). The hook looks for
+ * the kit there, and beside it for the mark.
  */
-function homeSpellingsDisagree(rows) {
+function kitsNamedApart(rows, { top, root }) {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const root = tempDir('fetchproof-posture-home-');
-  const top = path.join(root, 'a', 'b');
+  const scriptFile = path.join(root, 'names.sh');
+  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s' "$KIT_HOME"\n`);
+  return rows.flatMap(([name, env]) => {
+    const kit = nodeKitHome(env, top);
+    const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env });
+    assert.equal(shell.status, 0, shell.stderr);
+    return path.resolve(shell.stdout) === path.resolve(kit) ? [] : [`${name}: kitHome names ${kit}, the hook ${shell.stdout}`];
+  });
+}
+
+/** kitHome as a node started with `env` names it: homedir() reads its own process's variables. */
+function nodeKitHome(env, cwd) {
+  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(m.kitHome()));`;
+  const asked = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { cwd, encoding: 'utf8', windowsHide: true, env });
+  assert.equal(asked.status, 0, asked.stderr);
+  return asked.stdout;
+}
+
+/** The rows of a FETCHPROOF_HOME test, run in a folder below the test's own, under a home of its own. */
+function homeSpellingsDisagree(rows) {
+  const root = tempDir('fetchproof-kit-home-');
+  const top = path.join(root, 'a', "o'neil");
   const home = path.join(root, 'home');
   fs.mkdirSync(top, { recursive: true });
   const base = { ...process.env, HOME: home, USERPROFILE: home };
   delete base.FETCHPROOF_HOME;
-  delete base.FETCHPROOF_CONFIG;
-  const spelled = rows.map(([name, env]) => [name, env(root)]);
-  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(JSON.stringify(JSON.parse(process.env.FP_ROWS).map((env) => m.configPath({ ...process.env, ...env })))));`;
-  const asked = spawnSync(process.execPath, ['--input-type=module', '-e', probe], {
-    cwd: top, encoding: 'utf8', windowsHide: true, env: { ...base, FP_ROWS: JSON.stringify(spelled.map(([, env]) => env)) },
-  });
-  assert.equal(asked.status, 0, asked.stderr);
-  const files = JSON.parse(asked.stdout);
-  const scriptFile = path.join(root, 'posture.sh');
-  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s' "$CONFIG" >&2\nposture_without_kit "$CONFIG"\nexit $?\n`);
-  // The folder by either name: node's working directory is the physical one (macOS's /var is a link).
-  const inside = (file) => [root, fs.realpathSync(root)].some((folder) => {
-    const within = path.relative(folder, file);
-    return within && !within.startsWith('..') && !path.isAbsolute(within);
-  });
-  const disagree = [];
-  spelled.forEach(([name, env], i) => {
-    const file = files[i];
-    assert.ok(inside(file), `configPath named a file outside the test's folder: ${file}`);
-    writeText(file, '{"failOpen": false}\n');
-    const shell = spawnSync(SH, [scriptFile], { cwd: top, encoding: 'utf8', timeout: 30_000, env: { ...base, ...env } });
-    fs.rmSync(file);
-    if (shell.status !== 1) disagree.push(`${name} ${JSON.stringify(env)}: configPath names ${file}, the hook read ${shell.stderr.trim() || '(nothing)'} (exit ${shell.status})`);
-  });
-  return disagree;
+  return kitsNamedApart(rows.map(([name, env]) => [name, { ...base, ...env(root) }]), { top, root });
 }
 
 // A backslash, built rather than typed (the spellings below are Windows' as well as POSIX's).
 const BS = String.fromCharCode(92);
 const kitIn = (root) => path.join(root, 'kit', 'fetchproof');
 
-test('posture agreement (FETCHPROOF_HOME alone, written absolute): the hook reads the file configPath names', () => {
+test('a FETCHPROOF_HOME written absolute names one kit to the hook and to kitHome', () => {
   const disagree = homeSpellingsDisagree([
     ['as path.join writes it', (root) => ({ FETCHPROOF_HOME: kitIn(root) })],
     ['with / between folders and a final backslash', (root) => {
@@ -1586,14 +931,14 @@ test('posture agreement (FETCHPROOF_HOME alone, written absolute): the hook read
     }],
     ['with a trailing /', (root) => ({ FETCHPROOF_HOME: `${kitIn(root)}/` })],
     ['with a trailing backslash', (root) => ({ FETCHPROOF_HOME: `${kitIn(root)}${BS}` })],
+    ['with a trailing /.', (root) => ({ FETCHPROOF_HOME: `${kitIn(root)}/.` })],
     ['through a folder that is not there and back', (root) => ({ FETCHPROOF_HOME: [root, 'kit', 'none', '..', 'fetchproof'].join(path.sep) })],
     ['with . and a doubled separator', (root) => ({ FETCHPROOF_HOME: [root, '', 'kit', '.', 'fetchproof'].join(path.sep) })],
-    ['beside an empty FETCHPROOF_CONFIG', (root) => ({ FETCHPROOF_HOME: kitIn(root), FETCHPROOF_CONFIG: '' })],
   ]);
-  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+  assert.deepEqual(disagree, [], `the hook names another kit than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
 });
 
-test('posture agreement (FETCHPROOF_HOME alone, written relative): the hook, from the top level, reads the file configPath names', () => {
+test('a FETCHPROOF_HOME written relative names one kit to the hook, from the top level, and to kitHome', () => {
   const disagree = homeSpellingsDisagree([
     ['kit/fetchproof', () => ({ FETCHPROOF_HOME: 'kit/fetchproof' })],
     ['kit, a backslash, fetchproof', () => ({ FETCHPROOF_HOME: `kit${BS}fetchproof` })],
@@ -1601,33 +946,22 @@ test('posture agreement (FETCHPROOF_HOME alone, written relative): the hook, fro
     ['.', () => ({ FETCHPROOF_HOME: '.' })],
     ['..', () => ({ FETCHPROOF_HOME: '..' })],
   ]);
-  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+  assert.deepEqual(disagree, [], `the hook names another kit than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
 });
 
-test('posture agreement (FETCHPROOF_HOME empty or unset): the hook reads the profile\'s config, as configPath does', () => {
+test('with FETCHPROOF_HOME empty or unset the hook names the profile\'s kit, as kitHome does', () => {
   const disagree = homeSpellingsDisagree([
     ['empty', () => ({ FETCHPROOF_HOME: '' })],
     ['unset', () => ({})],
   ]);
-  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+  assert.deepEqual(disagree, [], `the hook names another kit than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
 });
 
-// Found 2026-11-09, probing the question ADR-0234 left open (ADR-0242): with FETCHPROOF_HOME unset
-// the hook looked for the kit and its config under $HOME, while node's homedir() - so kitHome,
-// configPath, the install, doctor and `gate.mjs --posture` - reads USERPROFILE on Windows and never
-// HOME. git hands a hook HOMEDRIVE and HOMEPATH as HOME when that folder exists, and an operator may
-// set HOME: where the two named two folders, the hook said the kit was not deployed on every commit
-// and decided each by a posture file nothing else reads - fail-open where `gate.mjs --posture` said
-// fail-closed. The tests below set HOME and USERPROFILE apart, under their own folder, and hold the
-// hook to what node answers in that environment: USERPROFILE's folder on Windows, HOME's elsewhere.
-
-/** kitHome and configPath as a node started with `env` names them: homedir() reads its own process's variables. */
-function nodeHomeNames(env, cwd) {
-  const probe = `import(${JSON.stringify(pathToFileURL(path.join(KIT_ROOT, 'lib', 'machine.mjs')).href)}).then((m) => process.stdout.write(JSON.stringify({ kit: m.kitHome(), config: m.configPath() })));`;
-  const asked = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { cwd, encoding: 'utf8', windowsHide: true, env });
-  assert.equal(asked.status, 0, asked.stderr);
-  return JSON.parse(asked.stdout);
-}
+// Found 2026-11-09, probing the question ADR-0234 left open (ADR-0242): with FETCHPROOF_HOME unset the hook looked for the kit under
+// $HOME, while node's homedir() - so kitHome, the install and doctor - reads USERPROFILE on Windows and never HOME. git hands a hook
+// HOMEDRIVE and HOMEPATH as HOME when that folder exists, and an operator may set HOME: where the two named two folders, the hook said
+// the kit was not deployed on every commit. The tests below set HOME and USERPROFILE apart, under their own folder, and hold the hook
+// to what node answers in that environment: USERPROFILE's folder on Windows, HOME's elsewhere.
 
 /** The environment with HOME and USERPROFILE as `spell` writes two folders under `root`, and FETCHPROOF_HOME and FETCHPROOF_CONFIG unset. */
 function homesApart(root, spell = (home, profile) => ({ HOME: home, USERPROFILE: profile })) {
@@ -1642,88 +976,46 @@ const inFolder = (folder, file) => {
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
 };
 
-test('with HOME and USERPROFILE apart, the hook runs the kit and reads the posture under the home node reads', () => {
+test('with HOME and USERPROFILE apart, the hook runs the kit and reads the mark under the home node reads', () => {
   requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
   const dir = plainRepo();
   const root = tempDir('fp-hook-homes-apart-');
   const env = homesApart(root);
-  const { kit, config } = nodeHomeNames(env, dir);
-  for (const named of [kit, config]) assert.ok(inFolder(root, named), `node named a place outside the test's folder: ${named}`);
-  // The home node does not read holds the opposite posture, so a hook that reads it shows.
-  const unread = inFolder(env.USERPROFILE, config) ? env.HOME : env.USERPROFILE;
-  for (const { failOpen, code, said } of [
-    { failOpen: false, code: 1, said: /the kit is not deployed at .* - BLOCKING \(fail-closed\)/ },
-    { failOpen: true, code: 0, said: /the kit is not deployed at .* - allowing this commit \(fail-open\)/ },
-  ]) {
-    writeText(config, `${JSON.stringify({ failOpen })}\n`);
-    writeText(path.join(unread, '.agents', 'fetchproof.config.json'), `${JSON.stringify({ failOpen: !failOpen })}\n`);
-    const asked = spawnSync(process.execPath, [path.join(KIT_ROOT, 'bin', 'gate.mjs'), '--posture'], { cwd: dir, encoding: 'utf8', windowsHide: true, env });
-    assert.equal(asked.status, code, `gate.mjs --posture did not read the config under the home node reads: ${asked.stdout}${asked.stderr}`);
-    const result = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
-    assert.equal(result.status, code, `the hook read another posture than gate.mjs --posture's "${asked.stdout.trim()}":\n${result.stdout}${result.stderr}`);
-    assert.match(result.stderr, said);
-  }
+  const kit = nodeKitHome(env, dir);
+  assert.ok(inFolder(root, kit), `node named a place outside the test's folder: ${kit}`);
+  const run = () => spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
+  // The mark under the home node does not read is another machine's, or none's.
+  const unread = inFolder(env.USERPROFILE, kit) ? env.HOME : env.USERPROFILE;
+  writeText(path.join(unread, '.agents', 'fetchproof.fail-closed'), '');
+  const open = run();
+  assert.equal(open.status, 0, `the hook read the mark under the home node does not read: ${open.stdout}${open.stderr}`);
+  assert.match(open.stderr, /the kit is not deployed at .* - allowing this commit \(fail-open\)/);
+  writeText(path.join(path.dirname(kit), 'fetchproof.fail-closed'), '');
+  const closed = run();
+  assert.equal(closed.status, 1, `${closed.stdout}${closed.stderr}`);
+  assert.match(closed.stderr, /the kit is not deployed at .* - BLOCKING \(fail-closed\)/);
   // The kit where the install puts it, under the home node reads: the hook runs it.
   writeText(path.join(kit, 'bin', 'gate.mjs'), "console.error('the kit under the home node reads judged this commit');");
-  const ran = spawnSync(SH, [HOOK], { cwd: dir, encoding: 'utf8', timeout: 60_000, env });
+  const ran = run();
   assert.match(ran.stderr, /the kit under the home node reads judged this commit/, `the hook did not run the kit under the home node reads:\n${ran.stdout}${ran.stderr}`);
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
 });
 
-/**
- * The same, spelling by spelling: for each way of writing HOME and USERPROFILE (FETCHPROOF_HOME and
- * FETCHPROOF_CONFIG unset), the file configPath names in that environment, and the hook's reader run
- * in it with a fail-closed config at that file alone: one line per spelling the two readers disagree on.
- */
-function profileSpellingsDisagree(rows) {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const root = tempDir('fetchproof-posture-profile-');
-  const scriptFile = path.join(root, 'posture.sh');
-  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s' "$CONFIG" >&2\nposture_without_kit "$CONFIG"\nexit $?\n`);
-  const disagree = [];
-  for (const [name, spell] of rows) {
-    const env = homesApart(root, spell);
-    const { config } = nodeHomeNames(env, root);
-    assert.ok(inFolder(root, config), `configPath named a file outside the test's folder: ${config}`);
-    writeText(config, '{"failOpen": false}\n');
-    const shell = spawnSync(SH, [scriptFile], { cwd: root, encoding: 'utf8', timeout: 30_000, env });
-    fs.rmSync(config);
-    if (shell.status !== 1) disagree.push(`${name} ${JSON.stringify({ HOME: env.HOME, USERPROFILE: env.USERPROFILE })}: configPath names ${config}, the hook read ${shell.stderr.trim() || '(nothing)'} (exit ${shell.status})`);
-  }
-  return disagree;
-}
-
-test('posture agreement (HOME and USERPROFILE apart, FETCHPROOF_HOME unset): the hook reads the file configPath names', () => {
-  const disagree = profileSpellingsDisagree([
-    ['as path.join writes them', (home, profile) => ({ HOME: home, USERPROFILE: profile })],
-    ['USERPROFILE with / between folders', (home, profile) => ({ HOME: home, USERPROFILE: profile.split(path.sep).join('/') })],
-    ['USERPROFILE with a trailing separator', (home, profile) => ({ HOME: home, USERPROFILE: `${profile}${path.sep}` })],
-    ['USERPROFILE with a doubled separator', (home, profile) => ({ HOME: home, USERPROFILE: profile.replace(`${path.sep}profile`, `${path.sep}${path.sep}profile`) })],
-  ]);
-  assert.deepEqual(disagree, [], `the hook's reader read another file than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
-});
-
-// The same finding where USERPROFILE holds no home homedir() keeps - empty, two characters (below
-// three it throws) or not absolute: lib/core.mjs's homeDir() then takes the account's own folder, and
-// the hook asks node for it, as it does for an empty HOME (ADR-0072). Compared by name alone: that
-// folder is the machine's own profile, so nothing there is read or written.
-test('with a USERPROFILE homedir() does not keep, the hook names the kit and the config node falls back to', () => {
-  requireCapability(SH, 'SHELL-NOT-FOUND', `no POSIX sh on this host (tried: ${SH_TRIED.join(', ')})`);
-  const root = tempDir('fp-hook-profile-fallback-');
-  const scriptFile = path.join(root, 'names.sh');
-  writeText(scriptFile, `${readText(HOOK).split('# --- can we run the gate')[0]}\nprintf '%s|%s' "$KIT_HOME" "$CONFIG"\n`);
-  const disagree = [];
-  for (const [name, USERPROFILE] of [['empty', ''], ['two characters', 'C:'], ['relative', 'profile']]) {
-    const env = homesApart(root, (home) => ({ HOME: home, USERPROFILE }));
-    const fromNode = nodeHomeNames(env, root);
-    const shell = spawnSync(SH, [scriptFile], { cwd: root, encoding: 'utf8', timeout: 30_000, env });
-    assert.equal(shell.status, 0, shell.stderr);
-    const [kit, config] = shell.stdout.split('|');
-    if (path.resolve(kit) !== path.resolve(fromNode.kit) || path.resolve(config) !== path.resolve(fromNode.config)) {
-      disagree.push(`${name} (USERPROFILE ${JSON.stringify(USERPROFILE)}): node names ${fromNode.kit} and ${fromNode.config}, the hook ${kit} and ${config}`);
-    }
-  }
-  assert.deepEqual(disagree, [], `the hook named another kit or config than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
+test('HOME and USERPROFILE apart, however they are written, name one kit to the hook and to kitHome', () => {
+  const root = tempDir('fetchproof-kit-profile-');
+  const spelled = (name, spell) => [name, homesApart(root, spell)];
+  const rows = [
+    spelled('as path.join writes them', (home, profile) => ({ HOME: home, USERPROFILE: profile })),
+    spelled('USERPROFILE with / between folders', (home, profile) => ({ HOME: home, USERPROFILE: profile.split(path.sep).join('/') })),
+    spelled('USERPROFILE with a trailing separator', (home, profile) => ({ HOME: home, USERPROFILE: `${profile}${path.sep}` })),
+    spelled('USERPROFILE with a doubled separator', (home, profile) => ({ HOME: home, USERPROFILE: profile.replace(`${path.sep}profile`, `${path.sep}${path.sep}profile`) })),
+    // No home homedir() keeps - empty, two characters (below three it throws) or not absolute: lib/core.mjs's homeDir() then takes the
+    // account's own folder, and the hook asks node for it, as it does for an empty HOME (ADR-0072). Compared by name alone: that folder
+    // is the machine's own profile, so nothing there is read or written.
+    ...[['empty', ''], ['two characters', 'C:'], ['relative', 'profile']].map(([name, USERPROFILE]) => spelled(`USERPROFILE ${name}`, (home) => ({ HOME: home, USERPROFILE }))),
+  ];
+  const disagree = kitsNamedApart(rows, { top: root, root });
+  assert.deepEqual(disagree, [], `the hook names another kit than lib/machine.mjs:\n  ${disagree.join('\n  ')}`);
 });
 
 test('the staged path list is DATA, not arguments: argv stays bounded', () => {
@@ -2310,20 +1602,6 @@ test('README names the commits the gate judges - git commit, a merge, git am - a
     'a tool that runs no git hook are not judged either',
   ]) assert.ok(readme.includes(said), `README.md does not say: ${said}`);
   assert.ok(!readme.includes('so every commit and every Claude Code edit'), 'README.md still says the gate judges every commit');
-});
-
-// The phase-2 review of the gates and hooks, round 5 (2026-11-27), finding 8: README said a config the hook reads as a link
-// in a Windows sh is held to the last config that parsed beside it, and since round 4 the file a link names is read first
-// and blocks where it says fail-closed, whatever the snapshot says (ADR-0234, amended 2026-11-26). README says so, and
-// names the states both readers read as unreadable that it left out: a file this user may not read or another program
-// holds, a folder a Windows program does not enter, a share or a drive that cannot be reached.
-test('README says the file a config link names is read first and blocks where it says fail-closed', () => {
-  const readme = readText(path.join(KIT_ROOT, '..', 'README.md')).split(CH(10)).map((line) => line.trim()).join(' ');
-  for (const said of [
-    'a link, whose file is read first and blocks where it says fail-closed - is held to the last config that parsed beside it',
-    'a file this user may not read or another program holds',
-    'a Windows program does not enter, on a share or a drive that cannot be reached',
-  ]) assert.ok(readme.includes(said), `README.md does not say: ${said}`);
 });
 
 // The hooks of a commit git makes without pre-commit, which the kit's run the commit gate in before they hand on (the

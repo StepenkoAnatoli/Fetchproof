@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from './programs.mjs';
 import { fileURLToPath } from 'node:url';
-import { PATHS, exists, presence, readText, readFileState, readMachineFile, jsonProblem, writeText, ensureDir, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
+import { PATHS, exists, presence, readText, readFileState, readMachineFile, jsonProblem, writeText, ensureDir, removeFile, readJson, nowIso, parseJson, homeDir, shownPath, isInside, askingGit, envWithout, ownIndex, PATHSPEC_SWITCHES, REPOSITORY_NAMES, repositoryChosenBy } from './core.mjs';
 
 // ---------------------------------------------------------------- anchors (ADR-0012)
 
@@ -174,6 +174,43 @@ function resolveConfigVariable(raw) {
 
 function lastGoodPath(file) {
   return `${file}.last-good`;
+}
+
+/**
+ * The file that is there on a machine set to fail closed: all the commit hook reads of the posture, when it can start neither node nor
+ * the kit to ask (ADR-0312). It stands beside the kit's folder, where the hook looks from its own path, and outside it, so an install
+ * leaves it (ADR-0002). It says nothing but that it is there.
+ */
+export function failClosedMark(env = process.env) {
+  return path.join(agentsHome(env), 'fetchproof.fail-closed');
+}
+
+/** Whether anything is at the mark's name, a link to nothing included: what the hook asks. No, as in sh, where this user may not look. */
+export function markedFailClosed(env = process.env) {
+  try { return Boolean(fs.lstatSync(failClosedMark(env))); } catch { return false; }
+}
+
+const MARK_TEXT = `This machine is set to fail closed: the commit gate blocks a commit it cannot judge.
+The commit hook reads that this file is there, and nothing of it. To end it, run install-hooks.mjs --fail-open.
+`;
+
+/** Puts the mark there, or takes it out. The operator's word, or a config that says fail-closed; nothing else takes one out. */
+export function markFailClosed(closed, env = process.env) {
+  const file = failClosedMark(env);
+  if (!closed) { removeFile(file); return; }
+  if (markedFailClosed(env)) return;
+  ensureDir(path.dirname(file));
+  writeText(file, MARK_TEXT);
+}
+
+/**
+ * A config edited by hand to fail closed marks the machine at the next read of it, as each read keeps the last-good snapshot. The other
+ * way it does not: a config that says fail-open leaves the mark, for `install-hooks.mjs --fail-open` and doctor's finding. A config that
+ * FETCHPROOF_CONFIG names marks nothing here: the variable is one shell's, the mark the machine's. Best effort, as the snapshot.
+ */
+function keepMark(settings, env) {
+  if (settings.failOpen || env.FETCHPROOF_CONFIG) return;
+  try { markFailClosed(true, env); } catch { /* doctor names a machine whose mark and config differ */ }
 }
 
 /**
@@ -433,7 +470,10 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     const { raw, problem } = objectIn(text ?? '', file);
     if (problem) throw new Error(problem);
     const { settings, retired, illTyped, unknown } = shape(raw);
-    if (refreshLastGood) refreshSnapshot(file, text, versionBeforeRead);
+    if (refreshLastGood) {
+      refreshSnapshot(file, text, versionBeforeRead);
+      keepMark(settings, env);
+    }
     return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped, unknownKeys: unknown };
   } catch (err) {
     // What is wrong with the file, in words that are true of it: JSON that parses is not

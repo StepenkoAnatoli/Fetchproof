@@ -1,7 +1,7 @@
 # ADR-0242 — On Windows the commit hook looks for the kit and its config under `USERPROFILE`, the home node reads, not under `HOME`
 
 - **Date:** 2026-11-09
-- **Status:** accepted
+- **Status:** accepted; superseded in part by [ADR-0312](0312-a-machine-set-to-fail-closed-is-marked-by-a-file-the-commit-hook-looks-for.md) (2026-12-29): the hook reads no config any more, and takes the kit's folder and the mark beside it from this home
 - **Area:** `fetchproof/githooks/pre-commit` (the folder `KIT_HOME` and the profile's `CONFIG` join
   `.agents` to when `FETCHPROOF_HOME` is unset: `PROFILE_HOME`, `node_home`, `windows_sh`, `slashed`;
   `agents_config` now uses the last two); `README.md` ("When the commit gate cannot judge"); the

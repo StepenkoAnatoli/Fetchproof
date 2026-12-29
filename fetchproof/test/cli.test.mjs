@@ -3643,6 +3643,7 @@ test('install-hooks --dry-run writes nothing on any path: role, posture, uninsta
   assert.match(declared.out, /would (set|declare) role/, declared.all);
   assert.match(declared.out, /would set posture/, declared.all);
   assert.equal(fs.existsSync(config), false, 'a dry run wrote the machine config');
+  assert.equal(fs.existsSync(path.join(home, '.agents', 'fetchproof.fail-closed')), false, 'a dry run marked the machine');
   assert.equal(snapshot(), before, 'a dry run with --role and --fail-closed changed a file');
 
   assert.match(run('install-hooks.mjs', ['--help'], { root: home, env }).out, /--uninstall +remove the two gates, and set core\.hooksPath back to what it was\. The kit,\s+its skills, the machine config and the install record stay\n/);
@@ -3817,6 +3818,8 @@ test('install-hooks registers the edit hook by the posture it leaves, and its dr
   const closed = run('install-hooks.mjs', ['--edit-only', '--fail-closed'], { root: home, env });
   assert.equal(closed.status, 0, closed.all);
   assert.match(closed.out, /edit gate: registered in .* - onFailure "block", timeout 120 s/, closed.all);
+  const mark = path.join(home, '.agents', 'fetchproof.fail-closed');
+  assert.ok(fs.existsSync(mark), '--fail-closed left no mark for the commit hook, though a FETCHPROOF_CONFIG is set (ADR-0312)');
   assert.equal(hook().length, 1);
   assert.deepEqual([hook()[0].onFailure, hook()[0].timeout], ['block', 120]);
 
@@ -3824,10 +3827,31 @@ test('install-hooks registers the edit hook by the posture it leaves, and its dr
   assert.equal(reopening.status, 0, reopening.all);
   assert.match(reopening.out, /would register in /, reopening.all);
   assert.doesNotMatch(reopening.out, /onFailure/, `a fail-open preview promised a registration that blocks:\n${reopening.all}`);
+  assert.ok(fs.existsSync(mark), 'a dry run took the mark out');
   const open = run('install-hooks.mjs', ['--edit-only', '--fail-open'], { root: home, env });
   assert.equal(open.status, 0, open.all);
+  assert.equal(fs.existsSync(mark), false, '--fail-open left the mark, and the commit hook closed');
   assert.equal(hook().length, 1);
   assert.deepEqual(Object.keys(hook()[0]).sort(), ['command', 'type']);
+});
+
+// ADR-0312: a machine an older kit set to fail closed has the config and no mark, and the new hook reads the mark alone. Without this the
+// update itself turned the machine back.
+test('an install over a kit that knew no mark marks a machine its config sets to fail closed, and leaves one alone that is not', () => {
+  const home = tempDir('fp-mark-upgrade-');
+  const env = { HOME: home, USERPROFILE: home, FETCHPROOF_HOME: path.join(home, '.agents', 'fetchproof'),
+    FETCHPROOF_CONFIG: path.join(home, 'elsewhere.json'), FETCHPROOF_INSTALL_STATE: path.join(home, 'install.json') };
+  const mark = path.join(home, '.agents', 'fetchproof.fail-closed');
+  fs.writeFileSync(env.FETCHPROOF_CONFIG, '{"failOpen": true}');
+  const open = run('install.mjs', [], { root: home, env });
+  assert.deepEqual([open.status, fs.existsSync(mark)], [0, false], open.all);
+  fs.writeFileSync(env.FETCHPROOF_CONFIG, '{"failOpen": false}');
+  const preview = run('install.mjs', ['--dry-run'], { root: home, env });
+  assert.deepEqual([preview.status, fs.existsSync(mark)], [0, false], preview.all);
+  const closed = run('install.mjs', [], { root: home, env });
+  assert.deepEqual([closed.status, fs.existsSync(mark)], [0, true], closed.all);
+  const again = run('install.mjs', [], { root: home, env });
+  assert.deepEqual([again.status, fs.existsSync(mark)], [0, true], 'the next install took the mark for a file of the kit');
 });
 
 // The review from six points of view (2026-12-24), F-1 (ADR-0298): the edit gate's approval is set as its mode is, by a flag, and saved in

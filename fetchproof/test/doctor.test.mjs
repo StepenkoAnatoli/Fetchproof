@@ -2104,6 +2104,24 @@ test('doctor asks pre-merge-commit and pre-applypatch for their executable bit t
   assert.equal(asked({ 'pre-commit': 0o755, 'pre-merge-commit': 0o755, 'pre-applypatch': 0o700 }).state, 'current');
 });
 
+// ADR-0312: the commit hook reads the mark and every command the config, so doctor names a machine where they differ, and how to end it.
+test('doctor warns where the mark the commit hook reads and the config differ, either way, and is silent where they agree', () => {
+  for (const [failOpen, marked, said, fix] of [
+    [true, true, /says fail-open, and the commit hook still blocks/, /install-hooks\.mjs --fail-open/],
+    [false, false, /says fail-closed, and the commit hook does not know/, /install-hooks\.mjs --fail-closed/],
+    [true, false], [false, true],
+  ]) {
+    const { dir, env } = machine({ config: { failOpen } });
+    const at = { ...env, FETCHPROOF_HOME: path.join(dir, 'fetchproof') };
+    if (marked) writeText(path.join(dir, 'fetchproof.fail-closed'), '');
+    const finding = find(machineHealth({ env: at, probe: READY }), 'posture-mark');
+    if (!said) { assert.equal(finding, undefined, JSON.stringify(finding)); continue; }
+    assert.equal(finding?.severity, 'warn', `failOpen ${failOpen}, marked ${marked}: ${JSON.stringify(finding)}`);
+    assert.match(finding.detail, said);
+    assert.match(finding.fix, fix);
+  }
+});
+
 // The same finding, the install's half: install-hooks made pre-commit executable alone, so the hooks of a merge and of git
 // am stayed as a backup restore left them. It makes all three executable (installer.mjs, JUDGING_HOOKS). Real modes:
 // Windows has no executable bit to set, and git runs a hook there whatever its mode, so there the install says so and
