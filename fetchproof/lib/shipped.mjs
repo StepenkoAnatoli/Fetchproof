@@ -27,7 +27,7 @@ export const RECORD = '.written-by-fetchproof.json';
  * the number of the kit that wrote it, and an older kit leaves the copy of a newer one: a project's skills travel with it, between
  * machines whose kits differ, and a hash does not say which of two versions came first.
  */
-export const SKILLS_REVISION = 7;
+export const SKILLS_REVISION = 8;
 
 /** Where the kit keeps its skill set (ADR-0146): one directory per skill, beside `skill/`. */
 export const SKILL_SET_DIR = 'skills';

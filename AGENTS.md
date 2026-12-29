@@ -194,6 +194,16 @@ unknown its `why` names is `CLOSED`. If you cannot finish what was interrupted, 
 plainly what state you left it in. There is no check for this, deliberately: whether an
 agent oriented before acting is not something a gate can judge.
 
+**A capture is what a page said on the day it was collected, not what it says now.** Before you
+hand over an answer, a brief or code that rests on pages an earlier session collected, look
+whether they changed: `node fetchproof/bin/research.mjs --force` reads each page the plan names
+in `urls` again, one collected the same day too, and says of each whether it changed and which
+row holds it now. It asks the plan's searches again as well: run it with `--plan` on a copy
+whose `queries` is empty. On Firecrawl each page costs a credit, and a PDF one more for each of
+its pages: `--dry-run` first, and where the operator has not agreed to that spending, or on a
+builder, which does not collect, do not look; say instead the day on which each page was read,
+and never that it is current or was read today (ADR-0313).
+
 ## Rule 1 - research first, then build
 
 Before you propose a design or write code, the blocking unknowns must be closed with evidence. This is not advisory.

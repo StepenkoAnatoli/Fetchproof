@@ -237,6 +237,22 @@ function whyFetched(decision) {
   return decision.reason;
 }
 
+/** Every capture of the project, for comparing one's text with another's (`sameText`). */
+const capturesOf = (root) => comparedCaptures((file) => { const page = readText(resolve(root, file)); return page === null ? null : parseCapture(page).body; });
+
+/**
+ * What a refresh found, for the reader who has to know which rows to read again: whether the page's text changed since the row `was`,
+ * which stood for it until now, and which row, `now`, holds it. '' where no row stood for it, or its capture is gone: there is nothing to
+ * compare. By the text, as quotes are compared, and not by the file: on a later day an unchanged page gets a capture and a row of its own.
+ * The line said "refreshed: --force" of a changed page and of that one alike (ADR-0313).
+ */
+function sinceThen(root, was, now) {
+  const texts = capturesOf(root);
+  if (!was || !texts.readable(was.raw)) return '';
+  if (sameText(texts, was.raw, now.raw)) return `; the page reads as it did in ${was.id}, and ${now.id} holds it now`;
+  return `; the page has changed since ${was.id}: read ${now.id}, and move what cites ${was.id}`;
+}
+
 /**
  * The source type a capture is BORN with.
  *
@@ -358,7 +374,7 @@ function sourceCells(root, corpus, entry, { ledger, type, title, day, usedFor })
  */
 export function leftOut(corpus, entry, text = corpus.evidenceFile?.text ?? '') {
   if (text.includes(path.posix.basename(entry.file))) return `${PATHS.evidence} names it`;
-  const compared = comparedCaptures((file) => { const page = readText(resolve(corpus.root, file)); return page === null ? null : parseCapture(page).body; });
+  const compared = capturesOf(corpus.root);
   const holdsIt = (row) => corpus.captures.byFile.has(row.raw) && sameText(compared, row.raw, entry.file);
   const rows = corpus.evidence.filter((row) => urlKey(row.url) === urlKey(entry.url));
   const superseded = supersededRows({ ...corpus, evidence: rows });
@@ -435,7 +451,7 @@ export function collectOne(root, url, {
     if (preview.hit) {
       const left = preview.uncited ? leftOut(corpus, preview.entry) : '';
       return { status: 'cached', url, entry: preview.entry, spent: 0,
-        reason: `fresh capture from ${preview.entry.retrieved}${left ? noRow(left) : preview.uncited ? '; no evidence row cites it, so a run writes one from it' : ''}` };
+        reason: `not fetched: the capture of ${preview.entry.retrieved} is used${left ? noRow(left) : preview.uncited ? '; no evidence row cites it, so a run writes one from it' : ''}` };
     }
     return { status: 'skipped', url, entry: null, reason: `would collect (${whyFetched(preview)})`, spent: 0 };
   }
@@ -481,7 +497,7 @@ export function collectOne(root, url, {
     if (decision.hit) {
       const row = decision.uncited ? missingRow(root, corpus, decision.entry, { ledger, usedFor }) : null;
       return { status: 'cached', url, entry: decision.entry, spent: 0, ...(row?.id ? { row, restored: true } : {}),
-        reason: `fresh capture from ${decision.entry.retrieved}${row?.id ? `; no evidence row cited it, so ${row.id} was written from it - to `
+        reason: `not fetched: the capture of ${decision.entry.retrieved} is used${row?.id ? `; no evidence row cited it, so ${row.id} was written from it - to `
           + 'leave the page out, delete the row and name the capture below the table' : row ? noRow(row.left) : ''}` };
     }
     const gone = recentlyGone(root, url, { refreshDays, force, now, transport: transportName, entries: ledger });
@@ -644,18 +660,21 @@ export function collectOne(root, url, {
     // move for nothing (found 2026-10-02, break-test pass 3: rows=2, ledger=2, captures=1).
     // The URL cell is read as `holdsUrl` says (the fresh-eyes re-review of ab08129, F3), and the Raw cell as every reader takes it, a
     // link, a code span or none: as written alone, such a row got a second one (the phase-2 review of the reader, 2026-12-26, F3).
-    const standing = table.rows.map((r) => evidenceRow(r))
+    const rows = table.rows.map((r) => evidenceRow(r));
+    // The row that stood for the page: the one of the capture that the cache would have used.
+    const was = decision.entry ? rows.findLast((r) => r.raw && r.raw !== entry.file && citedCapture(corpus.captures, decision.entry.file, [r])) : null;
+    const standing = rows
       .find((r) => holdsUrl(r.url, entry.url) && (r.raw || reused) && citedCapture(corpus.captures, entry.file, [r]));
     if (standing) {
       return {
         status: 'collected', url: entry.url, entry, row: { id: standing.id, finding: standing.finding },
-        reason: `${whyFetched(decision)}; the page is unchanged, so ${standing.id} stands`, spent: 1, waits,
+        reason: `${whyFetched(decision)}; ${was ? `the page has changed since ${was.id} and reads as it did in ${standing.id}, which stands` : `the page is unchanged, so ${standing.id} stands`}`, spent: 1, waits,
       };
     }
 
     const finding = firstFinding(result.markdown, result.title || url);
     const row = kept(() => addRow(root, corpus, entry, { text, table, retrieved: day, type, finding }));
-    return { status: 'collected', url: entry.url, entry, row, reason: whyFetched(decision), spent: 1, waits };
+    return { status: 'collected', url: entry.url, entry, row, reason: `${whyFetched(decision)}${sinceThen(root, was, { id: row.id, raw: entry.file })}`, spent: 1, waits };
   });
 }
 
