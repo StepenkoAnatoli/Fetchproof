@@ -5,6 +5,9 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
 
 ## Unreleased
 
+- **Changed: `fetch_corpus` says how long to wait for a run that is not done** (the independent audit, 2026-11-04, FP-075). "Call again
+  shortly" gave an agent no number. It is 30 seconds now: 30 collections of this repository took 19 to 77 seconds. The fields of the
+  answer are as they were.
 - **Changed: on a machine set to fail closed, no variable of the committer's lets a commit through unjudged** (ADR-0312; the independent
   audit, 2026-11-04, FP-044, and Fable's review, 2026-12-24). The commit hook read the machine config itself, from the file
   `FETCHPROOF_CONFIG` or `FETCHPROOF_HOME` named. It looks for `fetchproof.fail-closed` beside the kit's folder now.

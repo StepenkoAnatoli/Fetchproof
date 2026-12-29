@@ -661,7 +661,7 @@ machine config, default `collector`).
 | You see | It means | Next |
 |---|---|---|
 | `doctor` ends with `READY` | no check of the machine, its gates or this project's files failed; it says nothing of the research | collect |
-| `fetch_corpus` says `ready: false` | there is no package to read yet, and its text says why: the run is queued or goes on, waits for an approval on GitHub, or has failed | a run that goes on: ask again in a minute or two; one that waits or failed: do what the text says, as asking again changes nothing |
+| `fetch_corpus` says `ready: false` | there is no package to read yet, and its text says why: the run is queued or goes on, waits for an approval on GitHub, or has failed | a run that goes on: wait 30 seconds, then ask again; one that waits or failed: do what the text says, as asking again changes nothing |
 | `preflight` prints `FAIL` | each line names what is unproven, and where | collect or write what it names |
 | a package is valid and says `buildAuthorized: false` | the pages arrived as they were fetched, and nobody has judged them yet | review it: the map, the Findings, the brief |
 | `preflight` prints `PASS` and the brief is not written | each claim points at a page that was fetched | write `research/BRIEF.md` |

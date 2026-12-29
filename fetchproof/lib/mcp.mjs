@@ -412,7 +412,8 @@ async function callTool(message, deps) {
       // 2026-12-23, finding 6).
       const next = state.status === 'waiting'
         ? `a protection rule of its environment on GitHub holds it, for one until somebody approves it. Open ${shown(state.htmlUrl ?? 'the run')} to see which; call again once it runs.`
-        : 'call again shortly.';
+        // 30 collections of this repository, by GitHub's record of their jobs (read 2026-12-29): 19 to 77 seconds, half of them under 30.
+        : 'wait 30 seconds, then call again. Most runs end within two minutes; one that reads many pages can take far longer.';
       return ok(message.id, {
         structuredContent: { status: state.status, workflowRunId: args.workflow_run_id, ready: false },
         content: [text(`The run is ${shown(state.status)}. Nothing to fetch yet - ${next}`)],
