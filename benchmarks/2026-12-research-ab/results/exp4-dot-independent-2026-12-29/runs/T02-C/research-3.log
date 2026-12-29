@@ -1,0 +1,18 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+fallback:  none - if credits run out the run stops and says what is left (--fallback to switch to browser or http-keyless instead)
+  searches   up to 1 on firecrawl-cli, at up to 2 Firecrawl credits each
+  search     found 5 for "site:developers.cloudflare.com R2 pricing rounds up nearest million requests billing units" (firecrawl-cli)
+  cached    https://developers.cloudflare.com/r2/pricing/ - not fetched: the capture of 2026-12-29 is used
+  cached    https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/ - not fetched: the capture of 2026-12-29 is used
+  cached    https://developers.cloudflare.com/billing/understand/billing-policy/ - not fetched: the capture of 2026-12-29 is used
+  failed    https://d1-custom-bindings-docs.previews.developers.cloudflare.com/r2/pricing/index.md - the page answered HTTP 404 (Page not found) - an error page is not evidence
+
+run
+---
+depth      quick (budget 4 scrapes)
+collected  0
+cached     3
+failed     1
+spent      1 (budget consumed: collected + failed)
+
+searches   1 on firecrawl-cli (≈2 credits, estimated by the documented 2 per 10 results; doctor shows the balance)

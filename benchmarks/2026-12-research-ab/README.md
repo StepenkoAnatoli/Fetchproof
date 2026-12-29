@@ -229,3 +229,9 @@ To complete a full 6-task A/C comparison without exceeding the OpenRouter budget
 ## Updated Overall Verdict (Across All Experiments)
 
 **Does Fetchproof improve factual accuracy? Still unproven (no accuracy lift observed: `0.0 pp` on both verified comparisons — `6/6` vs `6/6` in Batch 2 `T06`, and `50/50` vs `50/50` + `14/14` vs `14/14` in Experiment 3).** On capable agents with web tools, the plain prompt already hit 100% on these 6 documentation tasks, while Fetchproof added **2.2x wall time** and **69 Firecrawl credits** in Experiment 3 (and **9.1x dollar cost** in Batch 2 `T06`) in exchange for **reproducible provenance** (hash-chained `.fetches.jsonl` ledgers, cached raw captures, and an enforceable gate that caught a real filename-hash typo in `Exp3 T02-C` and blocked unresearched writes in `Exp2 T01-C`). To actually separate accuracy between A and C, a future benchmark will need genuinely adversarial/multi-hop or stale-training-data tasks where a plain agent fails well below 100%, alongside fixing Fetchproof's schema-visibility and workflow friction.
+
+---
+
+## Independent Dot run (December 29, 2026; ungraded)
+
+See [the independent paired-run report and artifacts](results/exp4-dot-independent-2026-12-29/README.md). Twelve answers were submitted, all six Fetchproof runs reached preflight PASS with warnings, and the Firecrawl balance decreased by 57 credits (1,972 to 1,915). This separate exploratory run used ordinary web search for A and Firecrawl for C; the exact serving model and token counts are unavailable. The T04 prompt covers Apache-2.0 only. It is not pooled into the controlled benchmark or its provisional grades. The public artifact retains authored evidence and original ledger metadata/hashes, not third-party raw captures; the full original corpus was delivered privately to the owner. Independent grading is pending.

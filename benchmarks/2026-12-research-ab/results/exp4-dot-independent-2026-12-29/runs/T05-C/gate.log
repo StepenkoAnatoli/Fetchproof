@@ -1,0 +1,14 @@
+      check                              detail
+----  ---------------------------------  ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+warn  capture-completeness/partial-only  U-1 rests solely on partial captures (omitted: Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for)
+warn  capture-completeness/partial-only  U-2 rests solely on partial captures (omitted: Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for; Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for)
+warn  capture-completeness/partial-only  U-3 rests solely on partial captures (omitted: Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for)
+warn  capture-completeness/partial-only  U-4 rests solely on partial captures (omitted: Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for; Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for)
+warn  corroboration/single-source        U-1 rests on E-02 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice            U-2 cites 2 rows and all are github.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source        U-3 rests on E-03 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice            U-4 cites 2 rows and all are github.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 8 warning(s), 11 passing  [evidencePolicy=pluralist]

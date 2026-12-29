@@ -1,0 +1,3 @@
+research/BRIEF.md: authored (gate PASS)
+  contradictions  answered
+  decision        answered

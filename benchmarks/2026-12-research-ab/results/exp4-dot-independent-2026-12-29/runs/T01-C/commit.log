@@ -1,0 +1,33 @@
+[master (root-commit) 6e50a1e] research: assess OSMF public Nominatim policy
+ 31 files changed, 975 insertions(+)
+ create mode 100644 .gitattributes
+ create mode 100644 .gitignore
+ create mode 100644 AGENTS.md
+ create mode 100644 ANSWER.md
+ create mode 100644 RUN.md
+ create mode 100644 START_HERE.md
+ create mode 100644 brief.log
+ create mode 100644 decompose-dry-run.log
+ create mode 100644 decompose.log
+ create mode 100644 docs/ARCHITECTURE.md
+ create mode 100644 end.txt
+ create mode 100644 handoff.log
+ create mode 100644 preflight-final.log
+ create mode 100644 preflight.log
+ create mode 100644 research-dry-run.log
+ create mode 100644 research.log
+ create mode 100644 research/BRIEF.md
+ create mode 100644 research/DISCOVERY.md
+ create mode 100644 research/EVIDENCE.md
+ create mode 100644 research/MAP.md
+ create mode 100644 research/MAP.md.bak-2026-12-29
+ create mode 100644 research/SOURCES.md
+ create mode 100644 research/TIMELINE.md
+ create mode 100644 research/kit.json
+ create mode 100644 research/plan.json
+ create mode 100644 research/raw/.fetches.jsonl
+ create mode 100644 research/raw/.gitkeep
+ create mode 100644 research/raw/2026-12-29-nominatim-usage-policy-aka-geocoding-pol-osmfoundation-0e99a96f.md
+ create mode 100644 research/raw/2026-12-29-nominatim-usage-policy-aka-geocoding-pol-osmfoundation-0e99a96f.source.html
+ create mode 100644 scaffold.log
+ create mode 100644 start.txt

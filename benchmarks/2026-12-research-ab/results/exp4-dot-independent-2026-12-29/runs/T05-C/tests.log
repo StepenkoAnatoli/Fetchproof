@@ -1,0 +1,14 @@
+✔ one page without Link (2.074749ms)
+✔ follow opaque next URLs verbatim, including short/empty intermediate arrays; stop without next (0.746286ms)
+✔ wrapped results and alternate namespace (0.368782ms)
+✔ 204 does not parse body (0.191858ms)
+✔ reject HTTP error without reporting partial success (1.229036ms)
+✔ reject ambiguous body and repeated next (0.793446ms)
+ℹ tests 6
+ℹ suites 0
+ℹ pass 6
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 198.539864

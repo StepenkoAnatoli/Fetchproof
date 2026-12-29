@@ -1,0 +1,27 @@
+
+doctor - <benchmark-workspace>/Fetchproof
+------------------------------------------------------------------------
+      check             detail
+----  ----------------  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+info  deploy            doctor is running from the deployed kit itself (<benchmark-workspace>/home/.agents/fetchproof) - a tree compared with itself always matches, so drift against the repository is not measured here. To measure it, run the repository's copy: node <repository>/fetchproof/bin/doctor.mjs
+pass  machine-config    absent (<benchmark-workspace>/home/.agents/fetchproof.config.json); posture: fail-open
+pass  machine-role      collector - this machine may collect
+pass  node              node 24.24.0
+pass  proxy             https_proxy is set for https requests and http_proxy for http:// ones, and node 24.24.0 sends the kit's requests through them
+pass  git               git version 2.56.1
+pass  firecrawl-cli     Firecrawl CLI 1.25.3, the version this adapter is tested against
+pass  firecrawl-auth    authenticated, 1915 credits
+pass  transport         firecrawl-cli (the CLI is installed and authenticated)
+pass  search-transport  firecrawl-cli - same provider as fetch; one meter pays for both
+pass  project-gated     gated by research/DISCOVERY.md, research/EVIDENCE.md, research/plan.json, research/raw
+pass  preflight         PASS (3 warning(s))
+pass  ledger-chain      33 entries, chain verifies
+pass  overrides         none recorded
+pass  secret-scan       no match: 9 credential patterns over 1285 text file(s) with a 2000-file cap, dotfiles included, 1 binary file(s) skipped, excluding node_modules, .git, research/raw (at any depth)
+pass  gate-commit       <benchmark-workspace>/home/.agents/fetchproof/githooks (pre-commit executable)
+pass  gate-edit         registered in <benchmark-workspace>/home/.claude/settings.json, pointing at the deployed kit, with no onFailure and no timeout: on this fail-open machine a hook that fails or times out lets the edit through - Claude Code's default, which by the hooks reference blocks a failing hook instead on Windows without Git Bash
+pass  handoff           33 ledger entries, 27 evidence rows, every capture they cite on disk
+pass  bundle            66/80 still byte-identical to the 2026-09-17 archive; 14 changed as expected (corpus, map, ADR index)
+pass  skill             <benchmark-workspace>/home/.claude/skills/research-first
+
+READY  [role=collector, kit 0.10.0]

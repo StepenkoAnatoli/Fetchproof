@@ -1,0 +1,11 @@
+# T05-C
+- Started: 2026-12-29T21:49:24+00:00
+- Ended (before commit): 2026-12-29T21:51:53+00:00
+- Wall elapsed (UTC timestamps): 149 s
+- Decompose: 4 authenticated Firecrawl searches, 19 candidate pages.
+- Research: 4 fetched, 0 failed, 0 cached; 0 search queries in plan. No fallback.
+- Actual billed credits, tokens and model identifier: not observed. Dry-run forecast: up to 8 credits for decomposition searches and at least 4 page credits; not a measured balance delta.
+- Gate: PASS, 0 blocking, 8 warnings, 11 passing. Warnings: four partial-capture and four corroboration flags. Handoff verified four ledger entries.
+- Tests: 6 passed, 0 failed, mock only.
+- Mistake: initial plan maxSearches=0 invalid under schema; corrected to 1 (empty queries), logs retained; no charge for invalid dry run.
+- No actual GitHub calls by product/test. No credentials copied.

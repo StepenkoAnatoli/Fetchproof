@@ -1,0 +1,15 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+fallback:  none - if credits run out the run stops and says what is left (--fallback to switch to browser or http-keyless instead)
+  cached    https://developers.cloudflare.com/r2/pricing/ - not fetched: the capture of 2026-12-29 is used
+  skipped   https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/ - would collect (first capture)
+  skipped   https://developers.cloudflare.com/billing/understand/billing-policy/ - would collect (first capture)
+
+run
+---
+depth      quick (budget 3 scrapes)
+collected  0
+cached     1
+failed     0
+spent      0 (budget consumed: collected + failed)
+at most    3 page fetch(es) and 0 search(es) on firecrawl-cli - on Firecrawl at least 1 credit a page and 1 more for each page of a PDF, up to 2 credits a search (5 results asked for); a cached page costs nothing
+

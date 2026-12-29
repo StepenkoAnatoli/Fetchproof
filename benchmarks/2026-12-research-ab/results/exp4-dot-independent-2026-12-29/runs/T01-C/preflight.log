@@ -1,0 +1,12 @@
+      check                                  detail
+----  -------------------------------------  ------------------------------------------------------------------------------------------------------
+warn  collection-attempts/unknown-attempted  U-5 is KNOWN-UNKNOWN with no recorded fetch attempt - an unreachable fact should have been reached for
+warn  corroboration/single-source            U-1 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/single-source            U-2 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/single-source            U-3 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/single-source            U-4 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+
+verdict
+-------
+PASS  0 blocking, 5 warning(s), 11 passing  [evidencePolicy=pluralist]
+exit=0

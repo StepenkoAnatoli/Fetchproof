@@ -1,0 +1,13 @@
+      check                        detail
+----  ---------------------------  -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+warn  hygiene/brief-stale          research/BRIEF.md was drafted before the contract or evidence last changed - redraft with node <benchmark-workspace>/home/.agents/fetchproof/bin/brief.mjs
+warn  corroboration/one-voice      U-1 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source  U-2 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice      U-3 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice      U-4 cites 3 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 5 warning(s), 11 passing  [evidencePolicy=pluralist]
+
+note: research/BRIEF.md was drafted when the gate failed, and it passes now - redraft it with node <benchmark-workspace>/home/.agents/fetchproof/bin/brief.mjs

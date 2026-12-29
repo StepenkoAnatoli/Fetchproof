@@ -1,0 +1,20 @@
+[master (root-commit) d4517b1] research: pinned Node fs.globSync
+ 18 files changed, 15830 insertions(+)
+ create mode 100644 .gitattributes
+ create mode 100644 .gitignore
+ create mode 100644 AGENTS.md
+ create mode 100644 START_HERE.md
+ create mode 100644 docs/ARCHITECTURE.md
+ create mode 100644 research/BRIEF.md
+ create mode 100644 research/DISCOVERY.md
+ create mode 100644 research/EVIDENCE.md
+ create mode 100644 research/MAP.md
+ create mode 100644 research/MAP.md.bak-2026-12-29
+ create mode 100644 research/SOURCES.md
+ create mode 100644 research/TIMELINE.md
+ create mode 100644 research/kit.json
+ create mode 100644 research/plan.json
+ create mode 100644 research/raw/.fetches.jsonl
+ create mode 100644 research/raw/.gitkeep
+ create mode 100644 research/raw/2026-12-29-file-system-node-js-v22-12-0-documentati-nodejs-af7f71e1.md
+ create mode 100644 research/raw/2026-12-29-file-system-node-js-v22-12-0-documentati-nodejs-af7f71e1.source.html

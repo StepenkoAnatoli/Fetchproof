@@ -1,0 +1,10 @@
+      check                                  detail
+----  -------------------------------------  ------------------------------------------------------------------------------------------------------------------------------------------------
+warn  collection-attempts/unknown-attempted  U-4 is KNOWN-UNKNOWN with no recorded fetch attempt - an unreachable fact should have been reached for
+warn  corroboration/one-voice                U-1 cites 2 rows and all are apache.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice                U-2 cites 2 rows and all are apache.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice                U-3 cites 2 rows and all are apache.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 4 warning(s), 11 passing  [evidencePolicy=pluralist]
