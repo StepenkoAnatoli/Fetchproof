@@ -410,7 +410,8 @@ test('an unfinished run is reported, not waited on', async () => {
   const r = await handle(call('fetch_corpus', { repository: 'o/r', workflow_run_id: 42 }), d);
   assert.equal(r.result.structuredContent.ready, false);
   assert.equal(r.result.isError, undefined, 'still running is not a failure');
-  assert.match(r.result.content[0].text, /call again shortly/);
+  // "Call again shortly" gave an agent no number, and one that calls at once spends its turns and the token's rate limit (FP-075).
+  assert.match(r.result.content[0].text, /^The run is in_progress\. Nothing to fetch yet - wait 30 seconds, then call again\. Most runs end within two minutes/);
 });
 
 // The same review, finding 6: "The run is waiting. Nothing to fetch yet - call again shortly." for a run a required reviewer
