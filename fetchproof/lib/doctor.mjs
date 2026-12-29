@@ -627,14 +627,6 @@ export function gateHealth(root, { env = process.env, gitPaths: given = {}, reco
   return out;
 }
 
-function safeRead(file) {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
 export function editGateState(settings) {
   if (settings === null) return 'none';
   const hooks = settings?.hooks?.PreToolUse;
