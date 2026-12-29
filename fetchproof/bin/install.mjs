@@ -5,7 +5,7 @@ import '../lib/require-node.mjs';
 import path from 'node:path';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, writeFailure, spellCommand, tolerateClosedStdout } from '../lib/core.mjs';
 import { deploy, oldNameConfig } from '../lib/installer.mjs';
-import { machineRole, configPath, skillLocations, posture, markFailClosed, KIT_HOME } from '../lib/machine.mjs';
+import { machineRole, configPath, skillLocations, keepMark, KIT_HOME } from '../lib/machine.mjs';
 import { KIT_ROOT } from '../lib/scaffold.mjs';
 import { RECORD } from '../lib/shipped.mjs';
 import { heading, printableLine } from '../lib/render.mjs';
@@ -143,11 +143,9 @@ for (const f of result.failed) process.stderr.write(`could not refresh bound pro
 const installed = (script, args = '') => spellCommand(path.join(result.to, 'bin', script), args);
 
 // A machine set to fail closed by an older kit has no mark yet, which is all this kit's commit hook reads (ADR-0312).
-if (posture().exitCode === 1) {
-  try { markFailClosed(true); } catch (err) {
-    process.stderr.write(`the commit hook will not block a commit the gate cannot judge: ${printableLine(writeFailure(err) || err.message)} - run ${installed('install-hooks.mjs', '--fail-closed')}\n`);
-    process.exitCode = 1;
-  }
+try { keepMark(process.env, { anyConfig: true }); } catch (err) {
+  process.stderr.write(`the commit hook will not block a commit the gate cannot judge: ${printableLine(writeFailure(err) || err.message)} - run ${installed('install-hooks.mjs', '--fail-closed')}\n`);
+  process.exitCode = 1;
 }
 
 const role = machineRole();

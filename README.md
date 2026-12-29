@@ -150,7 +150,7 @@ and puts a file, `fetchproof.fail-closed`, beside the kit's folder: `~/.agents/f
 the one `FETCHPROOF_HOME` names. That it is there is all the commit hook reads, as it may have neither node nor the kit to ask
 (ADR-0312). It looks from its own path first, so no variable of a committer's turns a fail-closed machine back: not
 `FETCHPROOF_HOME`, `FETCHPROOF_CONFIG`, a `PATH` without node or a short `FETCHPROOF_GATE_TIMEOUT`. A config that you edit by hand
-to `false` puts the file there at the kit's next read of it. One that you edit back to `true` leaves it: run
+to `false` puts the file there at the next commit in any repository. One that you edit back to `true` leaves it: run
 `install-hooks.mjs --fail-open`. `doctor` warns, `posture-mark`, where the file and the config differ. With `FETCHPROOF_CONFIG` set
 only the flags and an install put the file there. What a committer can still do is `git commit --no-verify`, a `core.hooksPath` of the
 repository's own, and a `FETCHPROOF_HOME` that names another copy of the kit, whose gate then judges.

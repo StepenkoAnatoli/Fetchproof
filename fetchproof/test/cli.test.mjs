@@ -3852,6 +3852,17 @@ test('an install over a kit that knew no mark marks a machine its config sets to
   assert.deepEqual([closed.status, fs.existsSync(mark)], [0, true], closed.all);
   const again = run('install.mjs', [], { root: home, env });
   assert.deepEqual([again.status, fs.existsSync(mark)], [0, true], 'the next install took the mark for a file of the kit');
+
+  // The machine's own config, which no variable names (Codex, on pull request 454): a preview marks nothing, and the next commit does.
+  fs.rmSync(mark);
+  fs.renameSync(env.FETCHPROOF_CONFIG, path.join(home, '.agents', 'fetchproof.config.json'));
+  const own = { ...env, FETCHPROOF_CONFIG: '' };
+  for (const [command, args] of [['install.mjs', ['--dry-run']], ['install-hooks.mjs', ['--dry-run', '--git-only']], ['doctor.mjs', []]]) {
+    const read = run(command, args, { root: home, env: own });
+    assert.equal(fs.existsSync(mark), false, `${command} ${args.join(' ')} marked the machine:\n${read.all}`);
+  }
+  const judged = run('gate.mjs', ['--gate', 'commit'], { root: home, env: own });
+  assert.equal(fs.existsSync(mark), true, `a commit left a machine set to fail closed without its mark:\n${judged.all}`);
 });
 
 // The review from six points of view (2026-12-24), F-1 (ADR-0298): the edit gate's approval is set as its mode is, by a flag, and saved in

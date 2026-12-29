@@ -194,7 +194,7 @@ const MARK_TEXT = `This machine is set to fail closed: the commit gate blocks a 
 The commit hook reads that this file is there, and nothing of it. To end it, run install-hooks.mjs --fail-open.
 `;
 
-/** Puts the mark there, or takes it out. The operator's word, or a config that says fail-closed; nothing else takes one out. */
+/** Puts the mark there, or takes it out. */
 export function markFailClosed(closed, env = process.env) {
   const file = failClosedMark(env);
   if (!closed) { removeFile(file); return; }
@@ -204,13 +204,19 @@ export function markFailClosed(closed, env = process.env) {
 }
 
 /**
- * A config edited by hand to fail closed marks the machine at the next read of it, as each read keeps the last-good snapshot. The other
- * way it does not: a config that says fail-open leaves the mark, for `install-hooks.mjs --fail-open` and doctor's finding. A config that
- * FETCHPROOF_CONFIG names marks nothing here: the variable is one shell's, the mark the machine's. Best effort, as the snapshot.
+ * Marks a machine whose config says fail-closed, for one edited by hand: the commit gate asks at each commit it is run for, and an install
+ * once. The other way it does nothing: a config that says fail-open leaves the mark, for `install-hooks.mjs --fail-open` and doctor's
+ * finding. A config that FETCHPROOF_CONFIG names counts for an install alone (`anyConfig`): the variable is one shell's, the mark the
+ * machine's. The config is read again once the mark is there: a `--fail-open` that ran in between had taken out a mark that was not there
+ * yet, and the one put there since goes too.
  */
-function keepMark(settings, env) {
-  if (settings.failOpen || env.FETCHPROOF_CONFIG) return;
-  try { markFailClosed(true, env); } catch { /* doctor names a machine whose mark and config differ */ }
+export function keepMark(env = process.env, { anyConfig = false } = {}) {
+  if ((env.FETCHPROOF_CONFIG && !anyConfig) || markedFailClosed(env)) return;
+  const read = () => readMachineConfig(env, { refreshLastGood: false });
+  const { state, settings } = read();
+  if (settings.failOpen || state !== 'readable') return;
+  markFailClosed(true, env);
+  if (read().settings.failOpen) markFailClosed(false, env);
 }
 
 /**
@@ -470,10 +476,7 @@ export function readMachineConfig(env = process.env, { refreshLastGood = true } 
     const { raw, problem } = objectIn(text ?? '', file);
     if (problem) throw new Error(problem);
     const { settings, retired, illTyped, unknown } = shape(raw);
-    if (refreshLastGood) {
-      refreshSnapshot(file, text, versionBeforeRead);
-      keepMark(settings, env);
-    }
+    if (refreshLastGood) refreshSnapshot(file, text, versionBeforeRead);
     return { settings, state: 'readable', source: file, error: null, retiredKeys: retired, illTypedKeys: illTyped, unknownKeys: unknown };
   } catch (err) {
     // What is wrong with the file, in words that are true of it: JSON that parses is not

@@ -5,7 +5,7 @@ import '../lib/require-node.mjs';
 import { parseFlags, refuseUnknownFlags, checkFlagValues, readMachineFile, writeFailure, kitCommand, NAMED_RUN_REFUSALS } from '../lib/core.mjs';
 import { inProject } from '../lib/gate.mjs';
 import { installCommitGate, installEditGate, uninstall, settingsState, kitHomes, ON_FAILURE_SINCE } from '../lib/installer.mjs';
-import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, repoTopLevel, runtimePaths, shownHooksPath, markFailClosed, INSTALL_STATE_PATH } from '../lib/machine.mjs';
+import { saveConfig, loadConfig, machineRole, ROLES, EDIT_GATE_MODES, editApproval, kitHome, posture, repoTopLevel, runtimePaths, shownHooksPath, markFailClosed, keepMark, INSTALL_STATE_PATH } from '../lib/machine.mjs';
 import { printableLine } from '../lib/render.mjs';
 
 const { flags } = parseFlags(process.argv.slice(2));
@@ -39,7 +39,7 @@ boxes. A builder must not collect, and its collection CLIs refuse before any ada
 
 When it cannot start the gate, the commit hook asks one thing of the posture: whether the file
 fetchproof.fail-closed is beside the kit's folder. --fail-closed puts it there and --fail-open takes
-it out. A config you edit by hand to "failOpen": false puts it there too, at the kit's next read of it.
+it out. A config you edit by hand to "failOpen": false puts it there too, at the next commit.
 `);
   process.exit(0);
 }
@@ -93,7 +93,8 @@ try {
   if (refusal) throw refusal;
   if (Object.keys(patch).length) saveConfig(patch, process.env, { dryRun });
   // What the commit hook reads of the posture (ADR-0312): set by the flag, and by a config that says fail-closed without one.
-  if (!dryRun && (failOpen !== undefined || posture().exitCode === 1)) markFailClosed(failOpen === undefined ? true : !failOpen);
+  if (!dryRun && failOpen !== undefined) markFailClosed(!failOpen);
+  if (!dryRun && failOpen === undefined) keepMark(process.env, { anyConfig: true });
   if (role !== undefined) {
     process.stdout.write(`${would}${dryRun ? 'set ' : ''}role: ${role}${role === 'builder' ? ' - this machine will refuse to collect' : ' - this machine may collect'}\n`);
   }

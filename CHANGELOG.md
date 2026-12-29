@@ -9,7 +9,7 @@ Each release of Fetchproof, newest first. The version is `KIT_VERSION` in
   audit, 2026-11-04, FP-044, and Fable's review, 2026-12-24). The commit hook read the machine config itself, from the file
   `FETCHPROOF_CONFIG` or `FETCHPROOF_HOME` named. It looks for `fetchproof.fail-closed` beside the kit's folder now.
   `install-hooks.mjs --fail-closed` puts it there and `--fail-open` takes it out, and an update does it for a machine that is set to fail
-  closed. If you edit `failOpen` by hand: `false` is marked at the kit's next read, `true` needs `install-hooks.mjs --fail-open`, and
+  closed. If you edit `failOpen` by hand: `false` is marked at the next commit, `true` needs `install-hooks.mjs --fail-open`, and
   `doctor` warns, `posture-mark`, while the two differ. The hook is 250 lines shorter, and the tests of its own reader are gone.
 - **Tested: a collection killed at any of its writes** (the independent audit 2026-11-04, E3). A process is killed at each write of a page,
   and half-way through one, and the collection is run again. It ends with one row and one ledger entry for each page, and it pays again
