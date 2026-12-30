@@ -1,0 +1,15 @@
+exit=1
+      check                      detail
+----  -------------------------  -------------------------------------------------------------------------------------------------------------
+fail  discovery-contract/status  U-1 has status "OPEN" - must be CLOSED or KNOWN-UNKNOWN
+fail  discovery-contract/status  U-2 has status "OPEN" - must be CLOSED or KNOWN-UNKNOWN
+fail  discovery-contract/status  U-3 has status "OPEN" - must be CLOSED or KNOWN-UNKNOWN
+fail  discovery-contract/status  U-4 has status "OPEN" - must be CLOSED or KNOWN-UNKNOWN
+fail  provenance/ledger-missing  research/raw/.fetches.jsonl is absent - evidence must be fetched, not typed, and the ledger is what proves it
+
+verdict
+-------
+FAIL  5 blocking, 0 warning(s), 11 passing  [evidencePolicy=pluralist]
+
+Do not start building. Each failing line names what is unproven and where.
+Re-run after collecting: node <benchmark-workspace>/home/.agents/fetchproof/bin/preflight.mjs

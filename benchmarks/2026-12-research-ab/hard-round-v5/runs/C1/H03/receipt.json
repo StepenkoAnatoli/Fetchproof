@@ -1,0 +1,17 @@
+{
+  "task": "H03",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798582797,
+  "end_epoch": 1798582909,
+  "elapsed_s": 112,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 2,
+  "firecrawl_searches": 0,
+  "credits_before": 1859,
+  "credits_after": 1851,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Clean 2-credit run using direct official URLs with queries:[]."
+}

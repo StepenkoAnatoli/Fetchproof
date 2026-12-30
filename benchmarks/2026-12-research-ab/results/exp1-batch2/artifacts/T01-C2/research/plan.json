@@ -1,0 +1,12 @@
+{
+  "topic": "Compliance review of public Nominatim usage for mobile address feature (8000 daily users)",
+  "urls": [
+    {"url": "https://operations.osmfoundation.org/policies/nominatim/", "why": "U-1", "type": "P"},
+    {"url": "https://wiki.openstreetmap.org/wiki/Nominatim_usage_policy", "why": "U-2", "type": "P"},
+    {"url": "https://community.openstreetmap.org/t/understanding-and-complying-with-nominatim-usage-policy/129212", "why": "U-3", "type": "P"},
+    {"url": "https://wiki.openstreetmap.org/wiki/Open_Database_License", "why": "U-4", "type": "P"},
+    {"url": "https://nominatim.org/release-docs/develop/api/Overview/", "why": "U-5", "type": "P"},
+    {"url": "https://www.activepieces.com/blog/free-geocoding-api-limits-and-options-compared-2026", "why": "U-6", "type": "P"}
+  ],
+  "queries": []
+}

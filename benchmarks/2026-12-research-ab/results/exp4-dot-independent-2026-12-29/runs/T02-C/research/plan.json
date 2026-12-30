@@ -1,0 +1,39 @@
+{
+  "topic": "Estimate our February 2027 Cloudflare R2 Standard bill in USD using official pricing as published on December 29, 2026. Pay-as-you-go subscription began December 1, 2026. Usage: 210 GB-month storage, 1,000,001 Class A ops, 11,000,000 Class B ops, 500 GB internet egress. Show calculation.",
+  "notes": "Fill queries and urls BEFORE collecting - with a Firecrawl account, pages and searches both spend credits. q is the search query, why records which unknown in research/DISCOVERY.md it closes, prefer lists the official domains that carry the fact. depth sets the scrapes per run (probe 2, quick 4, normal 10, deep 25); maxScrapes can only lower that. maxSearches caps the searches of a run, and limit is the results asked for in each (1 to 100).",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 1,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "developers.cloudflare.com"
+  ],
+  "queries": [
+    {
+      "q": "site:developers.cloudflare.com R2 pricing rounds up nearest million requests billing units",
+      "why": "U-3",
+      "prefer": [
+        "developers.cloudflare.com"
+      ]
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://developers.cloudflare.com/r2/pricing/",
+      "why": "U-1 U-2 U-3 U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/",
+      "why": "U-1 U-2 U-3 U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://developers.cloudflare.com/billing/understand/billing-policy/",
+      "why": "U-3 U-4",
+      "type": "P"
+    }
+  ]
+}

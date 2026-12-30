@@ -1,0 +1,17 @@
+{
+  "task": "H08",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798583483,
+  "end_epoch": 1798583626,
+  "elapsed_s": 143,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 5,
+  "firecrawl_searches": 1,
+  "credits_before": 1758,
+  "credits_after": 1725,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "One search result (v1-33.docs.kubernetes.io) failed with an SSL/TLS error (counting 1 scrape against budget) and another fetched the huge 47K-line v1-36 concepts/_print page."
+}

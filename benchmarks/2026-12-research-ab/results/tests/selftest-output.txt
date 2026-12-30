@@ -1,0 +1,24 @@
+exit_code: 0
+
+Review masked answers, append cited passages to evidence and hide lookup and grades.
+T04-A 0 / 9 SKIPPED test
+T03-C 0 / 8 SKIPPED test
+T02-A 0 / 10 SKIPPED test
+T05-A 0 / 8 SKIPPED test
+T04-C 0 / 9 SKIPPED test
+T01-C 0 / 9 SKIPPED test
+T02-C 0 / 10 SKIPPED test
+T03-A 0 / 8 SKIPPED test
+T06-C 0 / 6 SKIPPED test
+T06-A 0 / 6 SKIPPED test
+T05-C 0 / 8 SKIPPED test
+T01-A 0 / 9 SKIPPED test
+A joint / correct / supported out of 50 0 0 0
+C joint / correct / supported out of 50 0 0 0
+assigned pairs 6 C-A pp 0.0
+verified subset pairs 0 C-A pp N/A
+human matches correctness/support/joint [0, 0, 0] out of 0 of 34 planned
+{"passed":14,"total":14}
+{"passed":2,"total":14}
+{"passed":0,"total":14}
+Offline self-tests passed

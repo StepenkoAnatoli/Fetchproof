@@ -1,0 +1,8 @@
+test_fractional (test_amounts.Tests.test_fractional) ... ok
+test_reject (test_amounts.Tests.test_reject) ... ok
+test_scale (test_amounts.Tests.test_scale) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.001s
+
+OK

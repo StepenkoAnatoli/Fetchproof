@@ -1,0 +1,30 @@
+{
+  "topic": "Google Cloud Pub/Sub pricing (Basic & BigQuery throughput, free tier, filtered messages, storage retention) and quotas (cross-project billing/quota, PublishRequest minimum size)",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "cloud.google.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://cloud.google.com/pubsub/pricing",
+      "type": "P",
+      "why": "U-1"
+    },
+    {
+      "url": "https://cloud.google.com/pubsub/quotas",
+      "type": "P",
+      "why": "U-3"
+    },
+    {
+      "url": "https://cloud.google.com/pubsub/docs/filtering",
+      "type": "P",
+      "why": "U-1"
+    }
+  ]
+}

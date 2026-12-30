@@ -1,0 +1,17 @@
+{
+  "task": "H04",
+  "arm": "A",
+  "replicate": 1,
+  "start_epoch": 1798582730,
+  "end_epoch": 1798582789,
+  "elapsed_s": 59,
+  "firecrawl_commands": [
+    "firecrawl scrape https://raw.githubusercontent.com/python/cpython/v3.13.0/Lib/queue.py",
+    "firecrawl scrape https://docs.python.org/3.13/library/queue.html --only-main-content"
+  ],
+  "credits_before": 1865,
+  "credits_after": 1859,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "Verified directly against CPython v3.13.0 Lib/queue.py source and Python 3.13 library/queue.html docs."
+}

@@ -1,0 +1,15 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+compound topic: searching each of its 3 parts, not the whole topic (ADR-0085)
+  searches   up to 3 on firecrawl-cli, at up to 2 Firecrawl credits each
+  search     found 8 for "We'll redistribute a modified Apache-2.0 library in source and binary form" (firecrawl-cli)
+  search     found 8 for "upstream ships a NOTICE file. What exactly must we do" (firecrawl-cli)
+  search     found 8 for "can we use the project's trademarks in marketing?" (firecrawl-cli)
+the map it replaced is kept as research/MAP.md.bak-2026-12-29
+
+wrote research/MAP.md: 9 rows (9 universal), 24 candidate pages.
+
+Next, and this part is yours: mark every row COVERED (cite the U-## rows that cover it),
+DISMISSED (reason required - dismissing is fine, omitting is not), or GAP, and add
+topic-specific subtopics where the checklist is not enough. Then write the build intent and
+the unknowns into research/DISCOVERY.md, each unknown tracing back to a subtopic, and the queries
+and pages that close them into research/plan.json - research.mjs collects from that plan.

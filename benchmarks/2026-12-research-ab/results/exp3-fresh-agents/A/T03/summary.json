@@ -1,0 +1,19 @@
+{
+  "task": "T03",
+  "arm": "A",
+  "started_utc": "2026-12-29T21:35:49.186Z",
+  "ended_utc": "2026-12-29T21:37:08.047Z",
+  "seconds": 79,
+  "searches": 0,
+  "fetches": 7,
+  "urls_consulted": [
+    "https://nodejs.org/docs/v22.12.0/api/fs.json",
+    "https://nodejs.org/docs/v22.14.0/api/fs.json",
+    "https://nodejs.org/docs/v22.17.0/api/fs.json",
+    "https://nodejs.org/docs/latest-v22.x/api/fs.json",
+    "https://nodejs.org/docs/v22.12.0/api/path.json",
+    "https://nodejs.org/docs/v22.14.0/api/path.json",
+    "https://nodejs.org/docs/v22.17.0/api/path.json"
+  ],
+  "notes": "Directly queried official versioned Node.js API JSON docs for v22.12.0, v22.14.0, v22.17.0 (fs.globSync, fs.readdirSync, path.matchesGlob)."
+}

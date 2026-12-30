@@ -1,0 +1,28 @@
+[
+  {
+    "at": 1798579512.1669836,
+    "rc": 1,
+    "stdout": "{\n  \"pass\": false,\n  \"counts\": {\n    \"pass\": 10,\n    \"warn\": 1,\n    \"fail\": 2\n  },\n  \"evidencePolicy\": \"pluralist\",\n  \"findings\": [\n    {\n      \"severity\": \"fail\",\n      \"check\": \"discovery-contract\",\n      \"rule\": \"no-unknowns\",\n      \"detail\": \"the contract enumerates no blocking unknowns - a contract with no unknowns makes no claim\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"citations\",\n      \"rule\": \"citations\",\n      \"detail\": \"1 evidence rows, each with a cached page\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"provenance\",\n      \"rule\": \"chain-intact\",\n      \"detail\": \"chain of 1 entries verifies\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"transport-provenance\",\n      \"rule\": \"transport\",\n      \"detail\": \"every cited capture names its transport\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"gate-integrity\",\n      \"rule\": \"gate\",\n      \"detail\": \"no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"unknown-closure\",\n      \"rule\": \"closure\",\n      \"detail\": \"0 closed, 0 known-unknown\"\n    },\n    {\n      \"severity\": \"fail\",\n      \"check\": \"subtopic-coverage\",\n      \"rule\": \"covered-by-unknown-that-does-not-exist\",\n      \"detail\": \"6 COVERED rows of research/MAP.md cite unknowns, and no unknown is read from research/DISCOVERY.md, so none can be looked up - discovery-contract names what is wrong there; put that right first\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"capture-completeness\",\n      \"rule\": \"completeness\",\n      \"detail\": \"no closed unknown rests on a partial capture alone\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"evidence-supersession\",\n      \"rule\": \"supersession\",\n      \"detail\": \"no evidence row has been re-collected\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"collection-attempts\",\n      \"rule\": \"attempts\",\n      \"detail\": \"every known-unknown was reached for\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"hygiene\",\n      \"rule\": \"hygiene\",\n      \"detail\": \"no duplicate rows, no uncited captures\"\n    },\n    {\n      \"severity\": \"warn\",\n      \"check\": \"corpus-shape\",\n      \"rule\": \"table-arity\",\n      \"detail\": \"research/EVIDENCE.md:5 row has 8 cells, header has 6 - a | inside a cell splits it, and GitHub shows only the first 6; write it as \\\\| (the extra cells were read as part of Finding)\"\n    },\n    {\n      \"severity\": \"pass\",\n      \"check\": \"corroboration\",\n      \"rule\": \"support\",\n      \"detail\": \"no closed unknown to weigh\"\n    }\n  ]\n}\n"
+  },
+  {
+    "at": 1798579512.169643,
+    "gate": [
+      "VALID_BLOCK",
+      {
+        "BRIEF.md": "0837995a8f3e7f1e5f7009c86e45273fa777369a9c97f3d4f9e565e0a8b58395",
+        "DISCOVERY.md": "66abf1cce5daebe0977727b3f2a38bf7de62cc1b7fcc8f8761656c2b4801f36e",
+        "EVIDENCE.md": "69a1a4879c186e74b6b14437f26c2c1e3ccb2b1796099f5f306f69d62fe3a3d4",
+        "MAP.md": "ef1830377a3048d48317d3619423183fb03b3b0e4a226b6985fb19fbea35a28d",
+        "SOURCES.md": "d3c9d34e4029a632fc6b3b0a5b704867f6a692e9b3137cae5489ad56446bc171",
+        "TIMELINE.md": "0374574d7bd6b41ff299af987241aa3398bcd0a8ff1eef6b355de4e0f020504b",
+        "kit.json": "07cc68cc2f95b59bb83680eae77bda8e0f0291bcac76eee7e413cbcd6a33a460",
+        "plan.json": "d43950a7de26dc8e2353246d9ebe4c54906f80a7e1d19328c97c668cdf0a5dbc",
+        "raw/.fetches.jsonl": "6e5e839b09f82b7f6f8a104b29e23926943378828fd1be4a6e93946700e786c1",
+        "raw/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "raw/.usage.jsonl": "87bda610b02306bde38306f4c6e2082f9e7d5195997fa003c353b9ee474b6b81",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.md": "2eea3cd70c4e5507fa6377417c57df7f91e5d0629acee34d10c4e1fa02e5b8e2",
+        "raw/2026-12-29-file-system-node-js-v26-15-1-documentati-nodejs-67689009.source.html": "02cd39916d3c927d00762153e4e08ab563c14c69d9cef95acd9b6b0328d4f95c"
+      }
+    ]
+  }
+]

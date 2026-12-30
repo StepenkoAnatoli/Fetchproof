@@ -1,0 +1,47 @@
+{
+  "topic": "Kubernetes PodDisruptionBudget v1beta1 to v1 migration, selector semantics, maxUnavailable rounding, unhealthyPodEvictionPolicy, and eviction scope",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 7,
+  "maxSearches": 4,
+  "prefer": [
+    "kubernetes.io"
+  ],
+  "queries": [
+    {
+      "q": "site:kubernetes.io PodDisruptionBudget policy/v1beta1 policy/v1 empty selector v1.25 deprecated",
+      "why": "U-1",
+      "prefer": [
+        "kubernetes.io"
+      ]
+    },
+    {
+      "q": "site:kubernetes.io PodDisruptionBudget maxUnavailable percentage rounding eviction",
+      "why": "U-2",
+      "prefer": [
+        "kubernetes.io"
+      ]
+    },
+    {
+      "q": "site:kubernetes.io unhealthyPodEvictionPolicy AlwaysAllow IfHealthyBudget PodDisruptionBudget",
+      "why": "U-3",
+      "prefer": [
+        "kubernetes.io"
+      ]
+    },
+    {
+      "q": "site:kubernetes.io PodDisruptionBudget involuntary disruptions Deployment rolling update",
+      "why": "U-4",
+      "prefer": [
+        "kubernetes.io"
+      ]
+    }
+  ],
+  "urls": [
+    "https://kubernetes.io/docs/tasks/run-application/configure-pdb/",
+    "https://kubernetes.io/docs/concepts/workloads/pods/disruptions/",
+    "https://kubernetes.io/docs/reference/using-api/deprecation-guide/"
+  ]
+}

@@ -1,0 +1,2 @@
+research/plan.json has 1 problem(s) - fix them, then run this again:
+  maxSearches must be a whole number from 1 to 50, not 0

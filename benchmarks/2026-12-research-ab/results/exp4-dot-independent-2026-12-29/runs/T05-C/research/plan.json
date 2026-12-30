@@ -1,0 +1,36 @@
+{
+  "topic": "Node dependency-free pagination.mjs exporting async fetchAll(firstUrl, fetchImpl), collects every item from paginated GitHub REST endpoint following documented pagination",
+  "notes": "Fill queries and urls BEFORE collecting - with a Firecrawl account, pages and searches both spend credits. q is the search query, why records which unknown in research/DISCOVERY.md it closes, prefer lists the official domains that carry the fact. depth sets the scrapes per run (probe 2, quick 4, normal 10, deep 25); maxScrapes can only lower that. maxSearches caps the searches of a run, and limit is the results asked for in each (1 to 100).",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.github.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.github.com/en/rest/using-the-rest-api/using-pagination-in-the-rest-api",
+      "why": "U-2 U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/en/rest/using-the-rest-api/getting-started-with-the-rest-api",
+      "why": "U-1",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+      "why": "U-3",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests",
+      "why": "U-2",
+      "type": "P"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "topic": "Stripe and Adyen API currency minor-unit encoding rules for charges, manual payouts, and Checkout payments",
+  "notes": "Collect official Stripe and Adyen currency minor-unit documentation.",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.stripe.com",
+    "docs.adyen.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.stripe.com/currencies",
+      "why": "Closes U-01, U-02"
+    },
+    {
+      "url": "https://docs.adyen.com/development-resources/currency-codes/",
+      "why": "Closes U-03"
+    }
+  ]
+}

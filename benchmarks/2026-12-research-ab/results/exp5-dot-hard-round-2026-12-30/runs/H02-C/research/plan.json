@@ -1,0 +1,47 @@
+{
+  "topic": "Azure Functions Flex Consumption scaling and billing",
+  "notes": "Fill queries and urls BEFORE collecting - with a Firecrawl account, pages and searches both spend credits. q is the search query, why records which unknown in research/DISCOVERY.md it closes, prefer lists the official domains that carry the fact. depth sets the scrapes per run (probe 2, quick 4, normal 10, deep 25); maxScrapes can only lower that. maxSearches caps the searches of a run, and limit is the results asked for in each (1 to 100).",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 1,
+  "maxScrapes": 6,
+  "maxSearches": 1,
+  "prefer": [
+    "learn.microsoft.com",
+    "azure.microsoft.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan",
+      "why": "U-1 U-2 U-3 U-4 U-5 U-6",
+      "type": "P"
+    },
+    {
+      "url": "https://azure.microsoft.com/en-us/pricing/details/functions",
+      "why": "U-5 U-6",
+      "type": "P"
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/functions-consumption-costs",
+      "why": "U-5 U-6",
+      "type": "P"
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/functions-scale",
+      "why": "U-2 U-3",
+      "type": "P"
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/event-driven-scaling",
+      "why": "U-1 U-2",
+      "type": "P"
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to",
+      "why": "U-2 U-3 U-4",
+      "type": "P"
+    }
+  ]
+}

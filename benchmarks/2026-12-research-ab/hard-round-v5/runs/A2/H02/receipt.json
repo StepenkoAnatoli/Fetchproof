@@ -1,0 +1,22 @@
+{
+  "task": "H02",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583909,
+  "end_epoch": 1798584008,
+  "elapsed_s": 99,
+  "firecrawl_commands": [
+    "firecrawl search \"site:learn.microsoft.com/en-us/azure/azure-functions \\\"Flex Consumption\\\" \\\"always-ready\\\" \\\"zone redundancy\\\" \\\"maximumInstanceCount\\\" OR \\\"maximum instance\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:learn.microsoft.com/en-us/azure/azure-functions \\\"Flex Consumption\\\" \\\"quota\\\" \\\"regional\\\" \\\"GB\\\" OR \\\"MB\\\" \\\"memory\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl search \"site:learn.microsoft.com/en-us/azure/azure-functions \\\"Flex Consumption\\\" \\\"free grant\\\" \\\"on-demand\\\" \\\"always ready\\\" \\\"GB-s\\\" \\\"1000\\\" OR \\\"1,000\\\" OR \\\"ms\\\"\" --limit 5 --sources web --no-domain-tools --json",
+    "firecrawl scrape \"https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan\" --only-main-content",
+    "firecrawl scrape \"https://learn.microsoft.com/en-us/azure/azure-functions/functions-zone-redundancy\" --only-main-content",
+    "firecrawl scrape \"https://learn.microsoft.com/en-us/azure/azure-functions/functions-consumption-costs\" --only-main-content",
+    "firecrawl scrape \"https://azure.microsoft.com/en-us/pricing/details/functions/\" --only-main-content"
+  ],
+  "credits_before": 1689,
+  "credits_after": 1674,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "3 firecrawl searches + 4 scrapes of official Microsoft Learn & Azure Functions Pricing docs."
+}

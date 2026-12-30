@@ -1,0 +1,11 @@
+exit=0
+      check                    detail
+----  -----------------------  -------------------------------------------------------------------------------------------------------------------------------------------------
+warn  corroboration/one-voice  U-2 cites 3 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice  U-3 cites 3 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice  U-4 cites 3 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice  U-5 cites 2 rows and all are android.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 4 warning(s), 13 passing  [evidencePolicy=pluralist]

@@ -1,0 +1,29 @@
+{
+  "topic": "Google Play Console active devices metric, timezone, and Cloud Storage monthly installs country CSV export",
+  "notes": "Search and collect official support.google.com/googleplay/android-developer docs for Play Console statistics definitions and Cloud Storage bulk reports.",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 8,
+  "maxSearches": 3,
+  "prefer": [
+    "support.google.com"
+  ],
+  "queries": [
+    {
+      "q": "site:support.google.com/googleplay/android-developer \"Installs on active devices\" \"30 days\" OR \"Installed audience\" OR \"Pacific Time\"",
+      "why": "Closes U-02 (exact Active devices definition, activity window, time zone, and user distinctions)"
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://support.google.com/googleplay/android-developer/answer/139628?hl=en",
+      "why": "Closes U-02"
+    },
+    {
+      "url": "https://support.google.com/googleplay/android-developer/answer/9859366?hl=en",
+      "why": "Closes U-02"
+    }
+  ]
+}

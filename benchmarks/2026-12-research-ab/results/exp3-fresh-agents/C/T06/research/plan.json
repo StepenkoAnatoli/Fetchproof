@@ -1,0 +1,31 @@
+{
+  "topic": "GitHub REST API primary vs secondary rate limits and /rate_limit endpoint",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 6,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.github.com",
+    "blog.github.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api?apiVersion=2026-03-10",
+      "why": "U-01, U-02, U-03, U-04",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/en/rest/rate-limit/rate-limit?apiVersion=2026-03-10",
+      "why": "U-02, U-03",
+      "type": "P"
+    },
+    {
+      "url": "https://blog.github.com/changelog/2023-10-18-rate-limits-for-rate_limit-rest-api-endpoint/",
+      "why": "U-03",
+      "type": "P"
+    }
+  ]
+}

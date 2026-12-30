@@ -1,0 +1,17 @@
+{
+  "task": "H04",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798582910,
+  "end_epoch": 1798583038,
+  "elapsed_s": 128,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 2,
+  "firecrawl_searches": 0,
+  "credits_before": 1851,
+  "credits_after": 1824,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Clean 2-credit run; 0 preflight warnings (independent corroboration across docs.python.org and raw.githubusercontent.com)."
+}

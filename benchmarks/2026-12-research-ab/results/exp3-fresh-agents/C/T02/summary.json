@@ -1,0 +1,13 @@
+{
+  "task": "T02",
+  "arm": "C",
+  "started_utc": "2026-12-29T21:35:53.728Z",
+  "ended_utc": "2026-12-29T21:38:32.388Z",
+  "seconds": 159,
+  "fetches": 4,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_credits_used": 12,
+  "friction": "1) First preflight failed because I hand-typed the wrong hash suffix for E-04's raw filename (preflight caught raw-missing and raw-dangling cleanly). 2) research.mjs printed a low topic-match warning (0.30) when collecting the official Cloudflare Billing Policy page because the page didn't contain 'R2' or '2027', even though it was directly linked from R2 pricing.",
+  "notes": "Preflight passed on attempt 2 (12 pass, 3 warn, 0 fail). All 3 unknowns closed with complete primary captures. BRIEF.md generated and authored."
+}

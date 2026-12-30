@@ -1,0 +1,17 @@
+{
+  "task": "H05",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798583039,
+  "end_epoch": 1798583161,
+  "elapsed_s": 122,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 2,
+  "firecrawl_searches": 0,
+  "credits_before": 1824,
+  "credits_after": 1811,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Clean 2-credit run; brief's Contradictions section prompted explicit documentation of Stripe's internal UGX doc discrepancy (Zero-decimal list vs Special cases 5->500)."
+}

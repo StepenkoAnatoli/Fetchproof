@@ -1,0 +1,35 @@
+{
+  "topic": "Cloudflare R2 pricing Standard vs Infrequent Access December 2026 schedule February 2027",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "developers.cloudflare.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://developers.cloudflare.com/r2/pricing/",
+      "why": "U-01, U-02, U-03",
+      "type": "P"
+    },
+    {
+      "url": "https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/",
+      "why": "U-01, U-02",
+      "type": "P"
+    },
+    {
+      "url": "https://developers.cloudflare.com/billing/understand/billing-policy/",
+      "why": "U-03",
+      "type": "P"
+    },
+    {
+      "url": "https://developers.cloudflare.com/r2/buckets/storage-classes/",
+      "why": "U-01, U-03",
+      "type": "P"
+    }
+  ]
+}

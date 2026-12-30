@@ -1,0 +1,17 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+compound topic: searching each of its 4 parts, not the whole topic (ADR-0085)
+  searches   up to 4 on firecrawl-cli, at up to 2 Firecrawl credits each
+  search     found 8 for "We use the public OpenStreetMap Nominatim service (nominatim.openstreetmap.org) in a mobile app for 8" (firecrawl-cli)
+  search     found 8 for "000 daily users. Clients use a stock HTTP library User-Agent" (firecrawl-cli)
+  search     found 8 for "no Referer" (firecrawl-cli)
+  search     found 8 for "want address autocomplete. Is this allowed under the usage policy? What exactly must change?" (firecrawl-cli)
+the map it replaced is kept as research/MAP.md.bak-2026-12-29
+
+wrote research/MAP.md: 9 rows (9 universal), 31 candidate pages.
+
+Next, and this part is yours: mark every row COVERED (cite the U-## rows that cover it),
+DISMISSED (reason required - dismissing is fine, omitting is not), or GAP, and add
+topic-specific subtopics where the checklist is not enough. Then write the build intent and
+the unknowns into research/DISCOVERY.md, each unknown tracing back to a subtopic, and the queries
+and pages that close them into research/plan.json - research.mjs collects from that plan.
+exit=0

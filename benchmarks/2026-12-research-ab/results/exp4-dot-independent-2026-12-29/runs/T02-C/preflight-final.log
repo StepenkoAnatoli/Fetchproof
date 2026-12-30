@@ -1,0 +1,10 @@
+      check                        detail
+----  ---------------------------  ----------------------------------------------------------------------------------------------------------------------------------------------------
+warn  corroboration/one-voice      U-1 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source  U-2 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice      U-3 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice      U-4 cites 3 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 4 warning(s), 12 passing  [evidencePolicy=pluralist]

@@ -1,0 +1,18 @@
+{
+  "task": "H04",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583719,
+  "end_epoch": 1798583790,
+  "elapsed_s": 71,
+  "firecrawl_commands": [
+    "firecrawl scrape \"https://raw.githubusercontent.com/python/cpython/v3.13.0/Lib/queue.py\"",
+    "firecrawl scrape \"https://docs.python.org/3.13/library/queue.html\" --only-main-content",
+    "firecrawl search \"site:github.com/python/cpython \\\"queue.py\\\" \\\"shutdown\\\" \\\"unfinished_tasks\\\" \\\"3.13\\\"\" --limit 5 --sources web --no-domain-tools --json"
+  ],
+  "credits_before": 1725,
+  "credits_after": 1698,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "1 firecrawl search + 2 scrapes (CPython v3.13.0 raw Lib/queue.py + docs.python.org/3.13/library/queue.html)."
+}

@@ -1,0 +1,16 @@
+# Independent Dot benchmark — 2026-12-29
+
+This is a separate, ungraded exploratory paired run requested by the repository owner. It does **not** replace or pool with the earlier controlled experiments or the `exp3-fresh-agents` results. Arm A used ordinary web search; Arm C used local Fetchproof and authenticated Firecrawl. Exact model/token usage is not available and the retrieval backends differ. The T04 question in this run covers Apache-2.0 only. Use [REPORT.md](REPORT.md) for the comparison, [SETUP.md](SETUP.md) for the pinned setup, [TASKS.md](TASKS.md) for the prompts, and `runs/Txx-A` / `runs/Txx-C` for the individual answers, receipts and original pagination implementations. All six C runs passed their historical gates, with warnings retained; this is not an accuracy grade.
+
+The public snapshot includes the authored research documents, gate and collection logs, and original six ledger files, including failed attempts. In accordance with the PR's stated third-party-content handling, **raw captured page bodies and HTML are not republished**. The original private artifact delivered to the owner is `Fetchproof-benchmark-2026-12-29.zip`, SHA-256 `ac090c2e101f18f8a74bf3bf9a78e8fc028309c7f807499b78730eb482af35f2`. The [original private artifact manifest](PRIVATE-ARTIFACT-SHA256SUMS.txt) and each intact ledger record the omitted captures and hashes; the local absolute paths and incidental trailing whitespace in public text/logs are normalized and generated scaffold names are prefixed. These public copies are for evidence inspection, not a self-contained pack on which a fresh preflight can pass without the private original raw files. No credentials, private grading materials, raw account data, installed dependencies, or Git internals are part of this snapshot. No API usage has been rerun or grades produced.
+
+## Run index
+
+| Task | A | C |
+|---|---|---|
+| T01 | [Answer](runs/T01-A/ANSWER.md) · [Receipt](runs/T01-A/RUN.md) | [Answer](runs/T01-C/ANSWER.md) · [Receipt](runs/T01-C/RUN.md) · [Brief](runs/T01-C/research/BRIEF.md) · [Ledger](runs/T01-C/research/raw/.fetches.jsonl) |
+| T02 | [Answer](runs/T02-A/ANSWER.md) · [Receipt](runs/T02-A/RUN.md) | [Answer](runs/T02-C/ANSWER.md) · [Receipt](runs/T02-C/RUN.md) · [Brief](runs/T02-C/research/BRIEF.md) · [Ledger](runs/T02-C/research/raw/.fetches.jsonl) |
+| T03 | [Answer](runs/T03-A/ANSWER.md) · [Receipt](runs/T03-A/RUN.md) | [Answer](runs/T03-C/ANSWER.md) · [Receipt](runs/T03-C/RUN.md) · [Brief](runs/T03-C/research/BRIEF.md) · [Ledger](runs/T03-C/research/raw/.fetches.jsonl) |
+| T04 | [Answer](runs/T04-A/ANSWER.md) · [Receipt](runs/T04-A/RUN.md) | [Answer](runs/T04-C/ANSWER.md) · [Receipt](runs/T04-C/RUN.md) · [Brief](runs/T04-C/research/BRIEF.md) · [Ledger](runs/T04-C/research/raw/.fetches.jsonl) |
+| T05 | [Answer](runs/T05-A/ANSWER.md) · [Receipt](runs/T05-A/RUN.md) | [Answer](runs/T05-C/ANSWER.md) · [Receipt](runs/T05-C/RUN.md) · [Brief](runs/T05-C/research/BRIEF.md) · [Ledger](runs/T05-C/research/raw/.fetches.jsonl) |
+| T06 | [Answer](runs/T06-A/ANSWER.md) · [Receipt](runs/T06-A/RUN.md) | [Answer](runs/T06-C/ANSWER.md) · [Receipt](runs/T06-C/RUN.md) · [Brief](runs/T06-C/research/BRIEF.md) · [Ledger](runs/T06-C/research/raw/.fetches.jsonl) |

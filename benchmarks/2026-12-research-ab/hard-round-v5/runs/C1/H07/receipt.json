@@ -1,0 +1,17 @@
+{
+  "task": "H07",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798583299,
+  "end_epoch": 1798583482,
+  "elapsed_s": 183,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 8,
+  "firecrawl_searches": 3,
+  "credits_before": 1788,
+  "credits_after": 1758,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Firecrawl --only-main-content omitted collapsed Google Help zippy/accordion sections in .md captures, requiring inspection of the kit's cached .source.html files in research/raw/ to read the exact Install-related statistics table; search also fetched one de-GB localized duplicate."
+}

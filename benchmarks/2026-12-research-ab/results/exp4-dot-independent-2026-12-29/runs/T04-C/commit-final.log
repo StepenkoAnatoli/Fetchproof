@@ -1,0 +1,27 @@
+[master 9c75832] Complete T04-C research and answer
+ Date: Tue Dec 29 23:51:19 2026 +0200
+ 24 files changed, 2778 insertions(+)
+ create mode 100644 .gitattributes
+ create mode 100644 .gitignore
+ create mode 100644 AGENTS.md
+ create mode 100644 ANSWER.md
+ create mode 100644 RUN.md
+ create mode 100644 START_HERE.md
+ create mode 100644 docs/ARCHITECTURE.md
+ create mode 100644 research/BRIEF.md
+ create mode 100644 research/DISCOVERY.md
+ create mode 100644 research/EVIDENCE.md
+ create mode 100644 research/MAP.md
+ create mode 100644 research/MAP.md.bak-2026-12-29
+ create mode 100644 research/SOURCES.md
+ create mode 100644 research/TIMELINE.md
+ create mode 100644 research/kit.json
+ create mode 100644 research/plan.json
+ create mode 100644 research/raw/.fetches.jsonl
+ create mode 100644 research/raw/.gitkeep
+ create mode 100644 research/raw/2026-12-29-apache-license-version-2-0-apache-softwa-apache-f2036f81.md
+ create mode 100644 research/raw/2026-12-29-apache-license-version-2-0-apache-softwa-apache-f2036f81.source.html
+ create mode 100644 research/raw/2026-12-29-apache-software-foundation-trademark-pol-apache-d2786342.md
+ create mode 100644 research/raw/2026-12-29-apache-software-foundation-trademark-pol-apache-d2786342.source.html
+ create mode 100644 research/raw/2026-12-29-assembling-license-and-notice-files-apac-apache-57cd5670.md
+ create mode 100644 research/raw/2026-12-29-assembling-license-and-notice-files-apac-apache-57cd5670.source.html

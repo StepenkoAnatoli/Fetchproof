@@ -1,0 +1,13 @@
+{
+  "task": "T03",
+  "arm": "C",
+  "started_utc": "2026-12-29T21:40:39.428Z",
+  "ended_utc": "2026-12-29T21:42:46.156Z",
+  "seconds": 127,
+  "fetches": 3,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_credits_used": 11,
+  "friction": "Auto-extracted Finding cells in EVIDENCE.md picked an unrelated line ('Version: v14.0.0, Changes: Exposed as require(fs/promises)') from the massive 410 KB fs.html pages, which is expected since research.mjs does not know which section matters; slicing the cached raw markdown in code worked cleanly.",
+  "notes": "Preflight passed on first attempt (12 pass, 4 warn, 0 fail). All 4 unknowns closed with complete primary captures of exact Node.js v22.12.0, v22.14.0, and v22.17.0 docs. BRIEF.md generated and authored."
+}

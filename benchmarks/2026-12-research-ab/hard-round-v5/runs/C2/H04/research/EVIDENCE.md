@@ -1,0 +1,9 @@
+# Evidence
+
+One row per fetched page. `Raw` points at the cached page text under `research/raw/`,
+which is what makes the claim checkable - a row without raw evidence fails preflight.
+
+| ID | Retrieved | Type | URL | Finding | Raw |
+|---|---|---|---|---|---|
+| E-01 | 2026-12-29 | P | https://docs.python.org/3.13/library/queue.html | Official Python 3.13 queue module docs: Queue.shutdown(immediate=False) makes future put() raise ShutDown; get() continues returning queued items until empty, then raises ShutDown; with immediate=True, the queue is drained and unfinished_tasks is reduced by the number of drained items, unblocking join() if unfinished_tasks reaches zero even when no work was done on those tasks [quote: Once the queue is empty, future calls to `get()` will raise `ShutDown`.] [quote: This unblocks the join even when no work has been done on the tasks, violating the usual invariant for joining a queue.] | research/raw/2026-12-29-queue-a-synchronized-queue-class-python--python-48567b2b.md |
+| E-02 | 2026-12-29 | P | https://raw.githubusercontent.com/python/cpython/v3.13.0/Lib/queue.py | Exact CPython v3.13.0 Lib/queue.py source: put() checks `if self.is_shutdown: raise ShutDown`; get() (called by get_nowait() via get(block=False)) checks `if self.is_shutdown and not self._qsize(): raise ShutDown` before `if not block:`; shutdown(immediate=False) sets `self.is_shutdown = True` without early-returning if already shut down, and when immediate=True loops `while self._qsize(): self._get(); if self.unfinished_tasks > 0: self.unfinished_tasks -= 1` then notifies `all_tasks_done`; task_done() decrements unfinished_tasks and raises `ValueError('task_done() called too many times')` if < 0; join() waits `while self.unfinished_tasks:` [quote: raise ValueError('task_done() called too many times')] [quote: if self.is_shutdown and not self._qsize():] | research/raw/2026-12-29-queue-py-githubusercontent-afd9c515.md |

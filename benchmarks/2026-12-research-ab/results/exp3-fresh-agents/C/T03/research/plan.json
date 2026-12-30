@@ -1,0 +1,30 @@
+{
+  "topic": "Node.js v22.12.0 v22.14.0 v22.17.0 fs.globSync stability exclude cwd URL withFileTypes",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "nodejs.org"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://nodejs.org/download/release/v22.12.0/docs/api/fs.html",
+      "why": "U-01, U-02, U-03, U-04",
+      "type": "P"
+    },
+    {
+      "url": "https://nodejs.org/download/release/v22.14.0/docs/api/fs.html",
+      "why": "U-01, U-02, U-03, U-04",
+      "type": "P"
+    },
+    {
+      "url": "https://nodejs.org/download/release/v22.17.0/docs/api/fs.html",
+      "why": "U-01, U-02, U-03, U-04",
+      "type": "P"
+    }
+  ]
+}

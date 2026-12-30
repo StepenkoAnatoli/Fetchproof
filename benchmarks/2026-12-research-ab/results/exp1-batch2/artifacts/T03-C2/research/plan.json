@@ -1,0 +1,26 @@
+{
+  "topic": "Node.js fs.globSync API compatibility across 22.12.0, 22.14.0, 22.17.0 for cwd file-URL, array exclude, withFileTypes",
+  "urls": [
+    {
+      "url": "https://nodejs.org/docs/latest-v22.x/api/fs.html",
+      "why": "U-1, U-3, U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/nodejs/node/main/doc/changelogs/CHANGELOG_V22.md",
+      "why": "U-2, U-5",
+      "type": "P"
+    },
+    {
+      "url": "https://nodejs.org/download/release/v22.12.0/docs/api/fs.html",
+      "why": "U-1, U-3, U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://nodejs.org/download/release/v22.14.0/docs/api/fs.html",
+      "why": "U-1, U-3, U-4",
+      "type": "P"
+    }
+  ],
+  "queries": []
+}

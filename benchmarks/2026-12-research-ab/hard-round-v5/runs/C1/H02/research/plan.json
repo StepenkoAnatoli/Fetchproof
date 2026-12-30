@@ -1,0 +1,28 @@
+{
+  "topic": "Azure Functions Flex Consumption scaling groups, regional quota, zone redundancy, free grants, and execution rounding",
+  "notes": "Collect official Microsoft Learn Azure Functions Flex Consumption docs.",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 8,
+  "maxSearches": 2,
+  "prefer": [
+    "learn.microsoft.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-plan",
+      "why": "Closes U-01, U-02, U-03, U-04, U-05"
+    },
+    {
+      "url": "https://learn.microsoft.com/en-us/azure/azure-functions/flex-consumption-how-to",
+      "why": "Closes U-01, U-03"
+    },
+    {
+      "url": "https://azure.microsoft.com/en-us/pricing/details/functions/",
+      "why": "Closes U-04 (Flex Consumption monthly free grants)"
+    }
+  ]
+}

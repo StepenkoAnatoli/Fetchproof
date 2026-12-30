@@ -1,0 +1,9 @@
+# Fetchproof benchmark setup
+Date: 2026-12-29 UTC.
+
+- Linux, Node v24.24.0, git 2.56.1, npm 11.21.3.
+- Fetchproof `c022e019e66544f37c7e5555a20e6582c7228adf` (clean clone of main; kit version 0.10.0).
+- Deployed the unmodified CLI using `node fetchproof/bin/install.mjs` and `node fetchproof/bin/install-hooks.mjs`. Isolated HOME and npm prefix prevent touching existing host settings. The repo's QUICKSTART is GitHub-collector oriented; used README's local workflow as requested.
+- `npm install -g firecrawl-cli@1.25.3` succeeded. Initially doctor confirmed the correct CLI version and matching deployed kit but exited 1 because Firecrawl authentication was missing (anonymous CLI and keyless search). After the credential was supplied, a first doctor run from the parent folder flagged the private credential file; it was immediately moved outside all project folders. The authenticated doctor then returned READY, explicitly showing firecrawl-cli for both collection and search and 1,972 credits. The working key is not included in any run or deliverable. No fallback requested.
+- Model: ChatGPT assistant accessed via Dot; exact serving model ID and per-run token counts not exposed. Independent same-default-model workers with no inherited context are used for baseline runs to reduce contamination, in separate folders. This is not proof of identical serving backend or fully blinded experiment.
+- Order fixed: A then C for T01–T03; C then A for T04–T06. C starts after authenticated READY and will not be substituted with keyless research. Independent C workers do not see any A run or grader. A for T04–T06 runs only after its corresponding C attempt is finished. C runs share the pinned deployment and Firecrawl balance; independent project folders, no shared evidence. Several run concurrently, so concurrency can affect elapsed time and account-level credit deltas. Baseline A researchers independently accessed public primary documents; no paid research calls.

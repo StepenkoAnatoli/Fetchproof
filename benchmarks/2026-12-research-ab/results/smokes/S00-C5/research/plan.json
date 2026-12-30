@@ -1,0 +1,16 @@
+{
+  "topic": "Node.js fs.readFileSync return type and UTF-8 encoding option",
+  "urls": [
+    {
+      "url": "https://nodejs.org/api/fs.html#fsreadfilesyncpath-options",
+      "why": "U-1",
+      "type": "P"
+    },
+    {
+      "url": "https://nodejs.org/learn/manipulating-files/reading-files-with-nodejs",
+      "why": "U-1",
+      "type": "P"
+    }
+  ],
+  "queries": []
+}

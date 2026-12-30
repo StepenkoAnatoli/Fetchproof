@@ -1,0 +1,26 @@
+{
+  "topic": "GitHub REST API rate-limit headers: primary vs secondary quotas, polling cost, display alternatives",
+  "urls": [
+    {
+      "url": "https://docs.github.com/rest/using-the-rest-api/rate-limits-for-the-rest-api",
+      "why": "U-1, U-2, U-3, U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/rest/rate-limit/rate-limit",
+      "why": "U-3",
+      "type": "P"
+    },
+    {
+      "url": "https://docs.github.com/rest/guides/best-practices-for-using-the-rest-api",
+      "why": "U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://hyperresearch.ai/guides/github-api-rate-limit",
+      "why": "U-1, U-2, U-4",
+      "type": "P"
+    }
+  ],
+  "queries": []
+}

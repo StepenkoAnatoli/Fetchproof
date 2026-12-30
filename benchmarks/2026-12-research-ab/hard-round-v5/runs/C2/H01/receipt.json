@@ -1,0 +1,17 @@
+{
+  "task": "H01",
+  "arm": "C",
+  "replicate": 2,
+  "start_epoch": 1798584684,
+  "end_epoch": 1798584810,
+  "elapsed_s": 126,
+  "preflight_attempts": 2,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 3,
+  "firecrawl_searches": 0,
+  "credits_before": 1614,
+  "credits_after": 1603,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "cloud.google.com/pubsub/quotas redirected to canonical docs.cloud.google.com/pubsub/quotas, which caused Fetchproof to mark the capture partial and emit a non-blocking capture-completeness/partial-only preflight warning even though the full page was captured."
+}

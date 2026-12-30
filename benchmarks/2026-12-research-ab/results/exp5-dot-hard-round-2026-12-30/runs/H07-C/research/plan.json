@@ -1,0 +1,39 @@
+{
+  "topic": "Google Play statistics installed devices country daily reports and public listing limits",
+  "notes": "Fill queries and urls BEFORE collecting - with a Firecrawl account, pages and searches both spend credits. q is the search query, why records which unknown in research/DISCOVERY.md it closes, prefer lists the official domains that carry the fact. depth sets the scrapes per run (probe 2, quick 4, normal 10, deep 25); maxScrapes can only lower that. maxSearches caps the searches of a run, and limit is the results asked for in each (1 to 100).",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "support.google.com"
+  ],
+  "queries": [
+    {
+      "q": "site:support.google.com/googleplay/android-developer download export monthly reports statistics installs country Current Device Installs Google Play Console",
+      "why": "U-2 U-3",
+      "prefer": [
+        "support.google.com"
+      ]
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://support.google.com/googleplay/android-developer/answer/139628?hl=en",
+      "why": "U-1 U-4",
+      "type": "P"
+    },
+    {
+      "url": "https://support.google.com/googleplay/android-developer/answer/6135870?hl=en",
+      "why": "U-2 U-3",
+      "type": "P"
+    },
+    {
+      "url": "https://support.google.com/googleplay/android-developer/answer/10770882?hl=en",
+      "why": "U-1 U-4",
+      "type": "P"
+    }
+  ]
+}

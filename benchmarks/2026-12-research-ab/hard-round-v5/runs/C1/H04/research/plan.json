@@ -1,0 +1,26 @@
+{
+  "topic": "CPython v3.13.0 queue.Queue shutdown, unfinished_tasks, task_done, and join semantics",
+  "notes": "Collect official Python 3.13 queue docs and exact CPython v3.13.0 Lib/queue.py source.",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.python.org",
+    "raw.githubusercontent.com",
+    "github.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.python.org/3.13/library/queue.html",
+      "why": "Closes U-01, U-02, U-03"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/python/cpython/v3.13.0/Lib/queue.py",
+      "why": "Closes U-01, U-02, U-03"
+    }
+  ]
+}

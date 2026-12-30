@@ -1,0 +1,31 @@
+{
+  "topic": "MIT BSD-3-Clause Apache-2.0 license text redistribution NOTICE modification trademark endorsement",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "www.apache.org",
+    "opensource.org"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://opensource.org/license/mit",
+      "why": "U-01",
+      "type": "P"
+    },
+    {
+      "url": "https://opensource.org/license/bsd-3-clause",
+      "why": "U-02",
+      "type": "P"
+    },
+    {
+      "url": "https://www.apache.org/licenses/LICENSE-2.0",
+      "why": "U-03, U-04",
+      "type": "P"
+    }
+  ]
+}

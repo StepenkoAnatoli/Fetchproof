@@ -1,0 +1,24 @@
+{
+  "topic": "Kubernetes v1.24 v1.25 v1.36 PodDisruptionBudget migration and eviction semantics",
+  "notes": "Fill queries and urls BEFORE collecting - with a Firecrawl account, pages and searches both spend credits. q is the search query, why records which unknown in research/DISCOVERY.md it closes, prefer lists the official domains that carry the fact. depth sets the scrapes per run (probe 2, quick 4, normal 10, deep 25); maxScrapes can only lower that. maxSearches caps the searches of a run, and limit is the results asked for in each (1 to 100).",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 8,
+  "perQuery": 3,
+  "maxScrapes": 2,
+  "maxSearches": 20,
+  "prefer": [],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://github.com/kubernetes/kubernetes/blob/v1.25.0/pkg/controller/disruption/disruption.go",
+      "why": "U-03",
+      "type": "P"
+    },
+    {
+      "url": "https://github.com/kubernetes/kubernetes/blob/v1.25.0/pkg/registry/core/pod/storage/eviction.go",
+      "why": "U-03",
+      "type": "P"
+    }
+  ]
+}

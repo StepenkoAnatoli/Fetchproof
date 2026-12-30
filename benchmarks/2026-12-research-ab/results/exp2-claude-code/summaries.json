@@ -1,0 +1,134 @@
+[
+  {
+    "id": "T06-A",
+    "mode": "Fresh isolated HOME, no Fetchproof",
+    "subtype": "success",
+    "num_turns": 3,
+    "duration_ms": 74675,
+    "openrouter_usd": 0.100896,
+    "claude_reported_usd": 0.16451175,
+    "usage": {
+      "input_tokens": 5,
+      "cache_creation_input_tokens": 24523,
+      "cache_read_input_tokens": 44485,
+      "output_tokens": 3946,
+      "output_tokens_details": {
+        "thinking_tokens": 1023
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 24523
+      },
+      "inference_geo": "global",
+      "iterations": [],
+      "speed": "standard",
+      "fallback_credit": null
+    },
+    "answer_md_written": true,
+    "verified_fetches": 0
+  },
+  {
+    "id": "T06-C",
+    "mode": "Global install (install.mjs + install-hooks.mjs), no project scaffold; Fetchproof not adopted (0 fetches)",
+    "subtype": "success",
+    "num_turns": 3,
+    "duration_ms": 70588,
+    "openrouter_usd": 0.122297,
+    "claude_reported_usd": 0.11623515000000001,
+    "usage": {
+      "input_tokens": 5,
+      "cache_creation_input_tokens": 12585,
+      "cache_read_input_tokens": 57338,
+      "output_tokens": 3455,
+      "output_tokens_details": {
+        "thinking_tokens": 926
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 12585
+      },
+      "inference_geo": "global",
+      "iterations": [],
+      "speed": "standard",
+      "fallback_credit": null
+    },
+    "answer_md_written": true,
+    "verified_fetches": 0
+  },
+  {
+    "id": "T01-A",
+    "mode": "Fresh isolated HOME, no Fetchproof",
+    "subtype": "success",
+    "num_turns": 3,
+    "duration_ms": 93724,
+    "openrouter_usd": 0.1197,
+    "claude_reported_usd": 0.13771004999999997,
+    "usage": {
+      "input_tokens": 5,
+      "cache_creation_input_tokens": 12989,
+      "cache_read_input_tokens": 56971,
+      "output_tokens": 4793,
+      "output_tokens_details": {
+        "thinking_tokens": 1232
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 12989
+      },
+      "inference_geo": "global",
+      "iterations": [],
+      "speed": "standard",
+      "fallback_credit": null
+    },
+    "answer_md_written": true,
+    "verified_fetches": 0
+  },
+  {
+    "id": "T01-C",
+    "mode": "Global install + new-project.mjs scaffold; edit-gate.mjs blocked ANSWER.md write; agent did not run collection/preflight (0 fetches)",
+    "subtype": "success",
+    "num_turns": 3,
+    "duration_ms": 139995,
+    "openrouter_usd": 0.158568,
+    "claude_reported_usd": 0.182175,
+    "usage": {
+      "input_tokens": 7,
+      "cache_creation_input_tokens": 17970,
+      "cache_read_input_tokens": 65155,
+      "output_tokens": 6348,
+      "output_tokens_details": {
+        "thinking_tokens": 2580
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 17970
+      },
+      "inference_geo": "global",
+      "iterations": [],
+      "speed": "standard",
+      "fallback_credit": null
+    },
+    "answer_md_written": false,
+    "verified_fetches": 0
+  }
+]

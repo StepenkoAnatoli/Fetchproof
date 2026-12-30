@@ -1,0 +1,20 @@
+{
+  "topic": "Azure Functions Flex Consumption scaling groups, regional memory quota, zone redundancy always-ready minimum, monthly free grants, and on-demand GB-s billing rounding",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 1,
+  "maxScrapes": 2,
+  "maxSearches": 1,
+  "prefer": [
+    "azure.microsoft.com"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://azure.microsoft.com/en-us/pricing/details/functions/",
+      "type": "P",
+      "why": "U-3"
+    }
+  ]
+}

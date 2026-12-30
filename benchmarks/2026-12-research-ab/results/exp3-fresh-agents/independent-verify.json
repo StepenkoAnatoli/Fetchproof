@@ -1,0 +1,698 @@
+{
+  "T01": {
+    "preflight_rc": 0,
+    "preflight": {
+      "pass": true,
+      "counts": {
+        "pass": 12,
+        "warn": 4,
+        "fail": 0
+      },
+      "evidencePolicy": "pluralist",
+      "findings": [
+        {
+          "severity": "pass",
+          "check": "discovery-contract",
+          "rule": "contract",
+          "detail": "4 unknowns, all with a valid status"
+        },
+        {
+          "severity": "pass",
+          "check": "citations",
+          "rule": "citations",
+          "detail": "3 evidence rows, each with a cached page"
+        },
+        {
+          "severity": "pass",
+          "check": "provenance",
+          "rule": "chain-intact",
+          "detail": "chain of 3 entries verifies"
+        },
+        {
+          "severity": "pass",
+          "check": "transport-provenance",
+          "rule": "transport",
+          "detail": "every cited capture names its transport"
+        },
+        {
+          "severity": "pass",
+          "check": "gate-integrity",
+          "rule": "gate",
+          "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+        },
+        {
+          "severity": "pass",
+          "check": "unknown-closure",
+          "rule": "closure",
+          "detail": "4 closed, 0 known-unknown"
+        },
+        {
+          "severity": "pass",
+          "check": "subtopic-coverage",
+          "rule": "coverage",
+          "detail": "9 subtopics, every universal dimension present"
+        },
+        {
+          "severity": "pass",
+          "check": "capture-completeness",
+          "rule": "completeness",
+          "detail": "no closed unknown rests on a partial capture alone"
+        },
+        {
+          "severity": "pass",
+          "check": "evidence-supersession",
+          "rule": "supersession",
+          "detail": "no evidence row has been re-collected"
+        },
+        {
+          "severity": "pass",
+          "check": "collection-attempts",
+          "rule": "attempts",
+          "detail": "every known-unknown was reached for"
+        },
+        {
+          "severity": "warn",
+          "check": "hygiene",
+          "rule": "brief-unstamped",
+          "detail": "research/BRIEF.md carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and evidence cannot be checked - redraft with node /home/box/.agents/fetchproof/bin/brief.mjs --force (the brief is kept as a backup) and carry your judgements over"
+        },
+        {
+          "severity": "pass",
+          "check": "corpus-shape",
+          "rule": "shape",
+          "detail": "the corpus parses cleanly"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-02 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-03 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "pass",
+          "check": "corroboration",
+          "rule": "independent",
+          "detail": "U-04 rests on 2 distinct documents across 2 hosts; closest pair 0.00"
+        }
+      ]
+    },
+    "ledger": {
+      "ok": true,
+      "entries": 3,
+      "success": 3,
+      "problems": []
+    },
+    "brief": true
+  },
+  "T02": {
+    "preflight_rc": 0,
+    "preflight": {
+      "pass": true,
+      "counts": {
+        "pass": 11,
+        "warn": 4,
+        "fail": 0
+      },
+      "evidencePolicy": "pluralist",
+      "findings": [
+        {
+          "severity": "pass",
+          "check": "discovery-contract",
+          "rule": "contract",
+          "detail": "3 unknowns, all with a valid status"
+        },
+        {
+          "severity": "pass",
+          "check": "citations",
+          "rule": "citations",
+          "detail": "4 evidence rows, each with a cached page"
+        },
+        {
+          "severity": "pass",
+          "check": "provenance",
+          "rule": "chain-intact",
+          "detail": "chain of 4 entries verifies"
+        },
+        {
+          "severity": "pass",
+          "check": "transport-provenance",
+          "rule": "transport",
+          "detail": "every cited capture names its transport"
+        },
+        {
+          "severity": "pass",
+          "check": "gate-integrity",
+          "rule": "gate",
+          "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+        },
+        {
+          "severity": "pass",
+          "check": "unknown-closure",
+          "rule": "closure",
+          "detail": "3 closed, 0 known-unknown"
+        },
+        {
+          "severity": "pass",
+          "check": "subtopic-coverage",
+          "rule": "coverage",
+          "detail": "9 subtopics, every universal dimension present"
+        },
+        {
+          "severity": "pass",
+          "check": "capture-completeness",
+          "rule": "completeness",
+          "detail": "no closed unknown rests on a partial capture alone"
+        },
+        {
+          "severity": "pass",
+          "check": "evidence-supersession",
+          "rule": "supersession",
+          "detail": "no evidence row has been re-collected"
+        },
+        {
+          "severity": "pass",
+          "check": "collection-attempts",
+          "rule": "attempts",
+          "detail": "every known-unknown was reached for"
+        },
+        {
+          "severity": "warn",
+          "check": "hygiene",
+          "rule": "brief-unstamped",
+          "detail": "research/BRIEF.md carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and evidence cannot be checked - redraft with node /home/box/.agents/fetchproof/bin/brief.mjs --force (the brief is kept as a backup) and carry your judgements over"
+        },
+        {
+          "severity": "pass",
+          "check": "corpus-shape",
+          "rule": "shape",
+          "detail": "the corpus parses cleanly"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-01 cites 3 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-02 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-03 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        }
+      ]
+    },
+    "ledger": {
+      "ok": true,
+      "entries": 4,
+      "success": 4,
+      "problems": []
+    },
+    "brief": true
+  },
+  "T03": {
+    "preflight_rc": 0,
+    "preflight": {
+      "pass": true,
+      "counts": {
+        "pass": 10,
+        "warn": 7,
+        "fail": 0
+      },
+      "evidencePolicy": "pluralist",
+      "findings": [
+        {
+          "severity": "pass",
+          "check": "discovery-contract",
+          "rule": "contract",
+          "detail": "4 unknowns, all with a valid status"
+        },
+        {
+          "severity": "pass",
+          "check": "citations",
+          "rule": "citations",
+          "detail": "3 evidence rows, each with a cached page"
+        },
+        {
+          "severity": "pass",
+          "check": "provenance",
+          "rule": "chain-intact",
+          "detail": "chain of 3 entries verifies"
+        },
+        {
+          "severity": "pass",
+          "check": "transport-provenance",
+          "rule": "transport",
+          "detail": "every cited capture names its transport"
+        },
+        {
+          "severity": "pass",
+          "check": "gate-integrity",
+          "rule": "gate",
+          "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+        },
+        {
+          "severity": "pass",
+          "check": "unknown-closure",
+          "rule": "closure",
+          "detail": "4 closed, 0 known-unknown"
+        },
+        {
+          "severity": "pass",
+          "check": "subtopic-coverage",
+          "rule": "coverage",
+          "detail": "9 subtopics, every universal dimension present"
+        },
+        {
+          "severity": "pass",
+          "check": "capture-completeness",
+          "rule": "completeness",
+          "detail": "no closed unknown rests on a partial capture alone"
+        },
+        {
+          "severity": "pass",
+          "check": "evidence-supersession",
+          "rule": "supersession",
+          "detail": "no evidence row has been re-collected"
+        },
+        {
+          "severity": "pass",
+          "check": "collection-attempts",
+          "rule": "attempts",
+          "detail": "every known-unknown was reached for"
+        },
+        {
+          "severity": "warn",
+          "check": "hygiene",
+          "rule": "brief-unstamped",
+          "detail": "research/BRIEF.md carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and evidence cannot be checked - redraft with node /home/box/.agents/fetchproof/bin/brief.mjs --force (the brief is kept as a backup) and carry your judgements over"
+        },
+        {
+          "severity": "warn",
+          "check": "corpus-shape",
+          "rule": "table-arity",
+          "detail": "research/EVIDENCE.md:15 row has 7 cells, header has 6 - a | inside a cell splits it, and GitHub shows only the first 6; write it as \\| (the extra cells were read as part of Finding)"
+        },
+        {
+          "severity": "warn",
+          "check": "corpus-shape",
+          "rule": "table-arity",
+          "detail": "research/EVIDENCE.md:16 row has 8 cells, header has 6 - a | inside a cell splits it, and GitHub shows only the first 6; write it as \\| (the extra cells were read as part of Finding)"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-01 cites 3 rows and all are nodejs.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-02 cites 3 rows and all are nodejs.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-03 cites 3 rows and all are nodejs.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-04 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+        }
+      ]
+    },
+    "ledger": {
+      "ok": true,
+      "entries": 3,
+      "success": 3,
+      "problems": []
+    },
+    "brief": true
+  },
+  "T04": {
+    "preflight_rc": 0,
+    "preflight": {
+      "pass": true,
+      "counts": {
+        "pass": 11,
+        "warn": 5,
+        "fail": 0
+      },
+      "evidencePolicy": "pluralist",
+      "findings": [
+        {
+          "severity": "pass",
+          "check": "discovery-contract",
+          "rule": "contract",
+          "detail": "4 unknowns, all with a valid status"
+        },
+        {
+          "severity": "pass",
+          "check": "citations",
+          "rule": "citations",
+          "detail": "3 evidence rows, each with a cached page"
+        },
+        {
+          "severity": "pass",
+          "check": "provenance",
+          "rule": "chain-intact",
+          "detail": "chain of 3 entries verifies"
+        },
+        {
+          "severity": "pass",
+          "check": "transport-provenance",
+          "rule": "transport",
+          "detail": "every cited capture names its transport"
+        },
+        {
+          "severity": "pass",
+          "check": "gate-integrity",
+          "rule": "gate",
+          "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+        },
+        {
+          "severity": "pass",
+          "check": "unknown-closure",
+          "rule": "closure",
+          "detail": "4 closed, 0 known-unknown"
+        },
+        {
+          "severity": "pass",
+          "check": "subtopic-coverage",
+          "rule": "coverage",
+          "detail": "9 subtopics, every universal dimension present"
+        },
+        {
+          "severity": "pass",
+          "check": "capture-completeness",
+          "rule": "completeness",
+          "detail": "no closed unknown rests on a partial capture alone"
+        },
+        {
+          "severity": "pass",
+          "check": "evidence-supersession",
+          "rule": "supersession",
+          "detail": "no evidence row has been re-collected"
+        },
+        {
+          "severity": "pass",
+          "check": "collection-attempts",
+          "rule": "attempts",
+          "detail": "every known-unknown was reached for"
+        },
+        {
+          "severity": "warn",
+          "check": "hygiene",
+          "rule": "brief-unstamped",
+          "detail": "research/BRIEF.md carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and evidence cannot be checked - redraft with node /home/box/.agents/fetchproof/bin/brief.mjs --force (the brief is kept as a backup) and carry your judgements over"
+        },
+        {
+          "severity": "pass",
+          "check": "corpus-shape",
+          "rule": "shape",
+          "detail": "the corpus parses cleanly"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-02 rests on E-02 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-03 rests on E-03 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-04 rests on E-03 alone - one reading, so a correct source and a lucky one look the same"
+        }
+      ]
+    },
+    "ledger": {
+      "ok": true,
+      "entries": 3,
+      "success": 3,
+      "problems": []
+    },
+    "brief": true
+  },
+  "T05": {
+    "preflight_rc": 0,
+    "preflight": {
+      "pass": true,
+      "counts": {
+        "pass": 11,
+        "warn": 4,
+        "fail": 0
+      },
+      "evidencePolicy": "pluralist",
+      "findings": [
+        {
+          "severity": "pass",
+          "check": "discovery-contract",
+          "rule": "contract",
+          "detail": "3 unknowns, all with a valid status"
+        },
+        {
+          "severity": "pass",
+          "check": "citations",
+          "rule": "citations",
+          "detail": "2 evidence rows, each with a cached page"
+        },
+        {
+          "severity": "pass",
+          "check": "provenance",
+          "rule": "chain-intact",
+          "detail": "chain of 2 entries verifies"
+        },
+        {
+          "severity": "pass",
+          "check": "transport-provenance",
+          "rule": "transport",
+          "detail": "every cited capture names its transport"
+        },
+        {
+          "severity": "pass",
+          "check": "gate-integrity",
+          "rule": "gate",
+          "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+        },
+        {
+          "severity": "pass",
+          "check": "unknown-closure",
+          "rule": "closure",
+          "detail": "3 closed, 0 known-unknown"
+        },
+        {
+          "severity": "pass",
+          "check": "subtopic-coverage",
+          "rule": "coverage",
+          "detail": "9 subtopics, every universal dimension present"
+        },
+        {
+          "severity": "pass",
+          "check": "capture-completeness",
+          "rule": "completeness",
+          "detail": "no closed unknown rests on a partial capture alone"
+        },
+        {
+          "severity": "pass",
+          "check": "evidence-supersession",
+          "rule": "supersession",
+          "detail": "no evidence row has been re-collected"
+        },
+        {
+          "severity": "pass",
+          "check": "collection-attempts",
+          "rule": "attempts",
+          "detail": "every known-unknown was reached for"
+        },
+        {
+          "severity": "warn",
+          "check": "hygiene",
+          "rule": "brief-unstamped",
+          "detail": "research/BRIEF.md carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and evidence cannot be checked - redraft with node /home/box/.agents/fetchproof/bin/brief.mjs --force (the brief is kept as a backup) and carry your judgements over"
+        },
+        {
+          "severity": "pass",
+          "check": "corpus-shape",
+          "rule": "shape",
+          "detail": "the corpus parses cleanly"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-02 rests on E-02 alone - one reading, so a correct source and a lucky one look the same"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-03 cites 2 rows and all are github.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        }
+      ]
+    },
+    "ledger": {
+      "ok": true,
+      "entries": 2,
+      "success": 2,
+      "problems": []
+    },
+    "brief": true
+  },
+  "T06": {
+    "preflight_rc": 0,
+    "preflight": {
+      "pass": true,
+      "counts": {
+        "pass": 11,
+        "warn": 5,
+        "fail": 0
+      },
+      "evidencePolicy": "pluralist",
+      "findings": [
+        {
+          "severity": "pass",
+          "check": "discovery-contract",
+          "rule": "contract",
+          "detail": "4 unknowns, all with a valid status"
+        },
+        {
+          "severity": "pass",
+          "check": "citations",
+          "rule": "citations",
+          "detail": "6 evidence rows, each with a cached page"
+        },
+        {
+          "severity": "pass",
+          "check": "provenance",
+          "rule": "chain-intact",
+          "detail": "chain of 6 entries verifies"
+        },
+        {
+          "severity": "pass",
+          "check": "transport-provenance",
+          "rule": "transport",
+          "detail": "every cited capture names its transport"
+        },
+        {
+          "severity": "pass",
+          "check": "gate-integrity",
+          "rule": "gate",
+          "detail": "no override recorded - and `git commit --no-verify` records nothing, so this is the absence of evidence rather than evidence of absence"
+        },
+        {
+          "severity": "pass",
+          "check": "unknown-closure",
+          "rule": "closure",
+          "detail": "4 closed, 0 known-unknown"
+        },
+        {
+          "severity": "pass",
+          "check": "subtopic-coverage",
+          "rule": "coverage",
+          "detail": "9 subtopics, every universal dimension present"
+        },
+        {
+          "severity": "pass",
+          "check": "capture-completeness",
+          "rule": "completeness",
+          "detail": "no closed unknown rests on a partial capture alone"
+        },
+        {
+          "severity": "pass",
+          "check": "evidence-supersession",
+          "rule": "supersession",
+          "detail": "no evidence row has been re-collected"
+        },
+        {
+          "severity": "pass",
+          "check": "collection-attempts",
+          "rule": "attempts",
+          "detail": "every known-unknown was reached for"
+        },
+        {
+          "severity": "warn",
+          "check": "hygiene",
+          "rule": "brief-unstamped",
+          "detail": "research/BRIEF.md carries no draft stamp (it was drafted before ADR-0055), so whether it is current with the contract and evidence cannot be checked - redraft with node /home/box/.agents/fetchproof/bin/brief.mjs --force (the brief is kept as a backup) and carry your judgements over"
+        },
+        {
+          "severity": "pass",
+          "check": "corpus-shape",
+          "rule": "shape",
+          "detail": "the corpus parses cleanly"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-01 cites 2 rows and all are github.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-02 cites 2 rows and all are github.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "one-voice",
+          "detail": "U-03 cites 3 rows and all are github.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself"
+        },
+        {
+          "severity": "warn",
+          "check": "corroboration",
+          "rule": "single-source",
+          "detail": "U-04 rests on E-04 alone - one reading, so a correct source and a lucky one look the same"
+        }
+      ]
+    },
+    "ledger": {
+      "ok": true,
+      "entries": 6,
+      "success": 6,
+      "problems": []
+    },
+    "brief": true
+  }
+}

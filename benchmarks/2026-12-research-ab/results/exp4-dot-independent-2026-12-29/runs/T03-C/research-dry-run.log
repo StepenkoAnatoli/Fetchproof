@@ -1,0 +1,13 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+fallback:  none - if credits run out the run stops and says what is left (--fallback to switch to browser or http-keyless instead)
+  skipped   https://nodejs.org/download/release/v22.12.0/docs/api/fs.html#fsglobsyncpattern-options - would collect (first capture)
+  skipped   https://nodejs.org/download/release/v22.17.0/docs/api/fs.html#fsglobsyncpattern-options - would collect (first capture)
+
+run
+---
+depth      quick (budget 2 scrapes)
+collected  0
+cached     0
+failed     0
+spent      0 (budget consumed: collected + failed)
+at most    2 page fetch(es) and 0 search(es) on firecrawl-cli - on Firecrawl at least 1 credit a page and 1 more for each page of a PDF, up to 2 credits a search (8 results asked for); a cached page costs nothing

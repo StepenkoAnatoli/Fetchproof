@@ -1,0 +1,11 @@
+scaffolded <benchmark-workspace>/runs/T04-C
+  wrote   13
+  kept    0
+  repaired 0
+
+Next, from <benchmark-workspace>/runs/T04-C:
+  1. node <benchmark-workspace>/home/.agents/fetchproof/bin/decompose.mjs   draft the map
+  2. write research/DISCOVERY.md's Build intent, and its unknowns FROM that map
+  3. write the queries and urls that close them into research/plan.json
+  4. node <benchmark-workspace>/home/.agents/fetchproof/bin/research.mjs   collect
+  5. node <benchmark-workspace>/home/.agents/fetchproof/bin/preflight.mjs   do not build until PASS

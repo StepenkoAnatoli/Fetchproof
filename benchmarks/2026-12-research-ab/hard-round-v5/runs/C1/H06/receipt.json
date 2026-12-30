@@ -1,0 +1,17 @@
+{
+  "task": "H06",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798583162,
+  "end_epoch": 1798583298,
+  "elapsed_s": 136,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 5,
+  "firecrawl_searches": 1,
+  "credits_before": 1811,
+  "credits_after": 1788,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Search returned 2 near-duplicate URLs (.md mirror and /alarms alias of /alarms/schedule) that spent 2 extra scrapes."
+}

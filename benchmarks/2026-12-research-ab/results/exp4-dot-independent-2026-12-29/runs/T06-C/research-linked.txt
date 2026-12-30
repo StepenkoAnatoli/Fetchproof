@@ -1,0 +1,12 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+fallback:  none - if credits run out the run stops and says what is left (--fallback to switch to browser or http-keyless instead)
+  cached    https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api - not fetched: the capture of 2026-12-29 is used
+  cached    https://docs.github.com/en/rest/rate-limit/rate-limit - not fetched: the capture of 2026-12-29 is used
+
+run
+---
+depth      quick (budget 2 scrapes)
+collected  0
+cached     2
+failed     0
+spent      0 (budget consumed: collected + failed)

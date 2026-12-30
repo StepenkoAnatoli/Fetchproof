@@ -1,0 +1,15 @@
+transport: firecrawl-cli - the CLI is installed and authenticated
+compound topic: searching each of its 2 parts, not the whole topic (ADR-0085)
+  searches   up to 2 on firecrawl-cli, at up to 2 Firecrawl credits each
+  search failed: 4200. Management wants the exact remaining secondary rate-limit points live. What can we actually show - Error: {"success":false,"error":"socket hang up","code":"ECONNRESET"}\x0a
+  search     found 8 for "Our GitHub REST dashboard shows x-ratelimit-remaining why?" (firecrawl-cli)
+searches   1 of 2 searches answered, 1 failed (reasons in research/MAP.md)
+the map it replaced is kept as research/MAP.md.bak-2026-12-29
+
+wrote research/MAP.md: 9 rows (9 universal), 8 candidate pages.
+
+Next, and this part is yours: mark every row COVERED (cite the U-## rows that cover it),
+DISMISSED (reason required - dismissing is fine, omitting is not), or GAP, and add
+topic-specific subtopics where the checklist is not enough. Then write the build intent and
+the unknowns into research/DISCOVERY.md, each unknown tracing back to a subtopic, and the queries
+and pages that close them into research/plan.json - research.mjs collects from that plan.

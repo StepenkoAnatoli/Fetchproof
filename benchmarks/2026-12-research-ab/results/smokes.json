@@ -1,0 +1,67 @@
+[
+  {
+    "id": "S00-C",
+    "operation": "OPERATION_FAILURE",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": false,
+    "usd": 0.15275100000000003,
+    "input": 42677,
+    "output": 1648,
+    "seconds": 67.86,
+    "overrun": false,
+    "verified_fetches": 1
+  },
+  {
+    "id": "S00-C2",
+    "operation": "OPERATION_FAILURE",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": false,
+    "usd": 0.317943,
+    "input": 94571,
+    "output": 2282,
+    "seconds": 85.37,
+    "overrun": false,
+    "verified_fetches": 1
+  },
+  {
+    "id": "S00-C3",
+    "operation": "VALID_PASS",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": true,
+    "usd": 0.30790799999999996,
+    "input": 88826,
+    "output": 2762,
+    "seconds": 84.71,
+    "overrun": false,
+    "verified_fetches": 1
+  },
+  {
+    "id": "S00-C4",
+    "operation": "VALID_BLOCK",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": false,
+    "usd": 0.384873,
+    "input": 111601,
+    "output": 3338,
+    "seconds": 99.0,
+    "overrun": false,
+    "verified_fetches": 1
+  },
+  {
+    "id": "S00-C5",
+    "operation": "VALID_BLOCK",
+    "termination": "budget_stop",
+    "submitted": false,
+    "brief": false,
+    "usd": 0.42949799999999994,
+    "input": 123456,
+    "output": 3942,
+    "seconds": 110.73,
+    "overrun": false,
+    "verified_fetches": 2
+  }
+]

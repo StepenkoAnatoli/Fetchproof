@@ -1,0 +1,15 @@
+      check                        detail
+----  ---------------------------  -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+fail  hygiene/table-split          research/MAP.md:26 row `D-10` stands after a blank line ended the table above it, so no check reads it - remove the blank line (or the row), because the table ends where the blank line is
+fail  hygiene/table-split          research/MAP.md:27 row `D-11` stands after a blank line ended the table above it, so no check reads it - remove the blank line (or the row), because the table ends where the blank line is
+warn  corroboration/one-voice      U-1 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source  U-2 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice      U-3 cites 2 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice      U-4 cites 3 rows and all are cloudflare.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+FAIL  2 blocking, 4 warning(s), 11 passing  [evidencePolicy=pluralist]
+
+Do not start building. Each failing line names what is unproven and where.
+Re-run after collecting: node <benchmark-workspace>/home/.agents/fetchproof/bin/preflight.mjs

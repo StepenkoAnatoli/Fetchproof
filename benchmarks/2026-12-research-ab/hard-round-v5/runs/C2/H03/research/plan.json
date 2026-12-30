@@ -1,0 +1,26 @@
+{
+  "topic": "CPython 3.13 sqlite3 autocommit PEP 249 transaction control, PRAGMA foreign_keys outside transaction, DEFERRABLE INITIALLY DEFERRED, and connection closing",
+  "depth": "quick",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 4,
+  "maxSearches": 1,
+  "prefer": [
+    "docs.python.org",
+    "www.sqlite.org"
+  ],
+  "queries": [],
+  "urls": [
+    {
+      "url": "https://docs.python.org/3.13/library/sqlite3.html",
+      "type": "P",
+      "why": "U-1"
+    },
+    {
+      "url": "https://www.sqlite.org/foreignkeys.html",
+      "type": "P",
+      "why": "U-2"
+    }
+  ]
+}

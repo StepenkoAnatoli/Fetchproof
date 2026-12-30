@@ -1,0 +1,17 @@
+{
+  "task": "H01",
+  "arm": "C",
+  "replicate": 1,
+  "start_epoch": 1798582478,
+  "end_epoch": 1798582630,
+  "elapsed_s": 152,
+  "preflight_attempts": 1,
+  "final_gate": "PASS",
+  "firecrawl_fetches": 6,
+  "firecrawl_searches": 2,
+  "credits_before": 1909,
+  "credits_after": 1880,
+  "completed": true,
+  "stop_reason": "completed",
+  "friction_notes": "Plain string URLs in plan.json urls[] warn that no unknown is named; Firecrawl search returned 3 non-English localized mirrors (pt-br, id, zh-cn) that consumed 3 scrapes; cloud.google.com/pubsub/quotas redirected to docs.cloud.google.com/pubsub/quotas and was marked partial until canonical URL was cited."
+}

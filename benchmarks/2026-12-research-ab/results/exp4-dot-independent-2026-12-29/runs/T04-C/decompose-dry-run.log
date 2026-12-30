@@ -1,0 +1,12 @@
+compound topic: searching each of its 3 parts, not the whole topic (ADR-0085)
+  would search "We'll redistribute a modified Apache-2.0 library in source and binary form" on firecrawl-cli, keeping up to 8 result(s)
+  would search "upstream ships a NOTICE file. What exactly must we do" on firecrawl-cli, keeping up to 8 result(s)
+  would search "can we use the project's trademarks in marketing?" on firecrawl-cli, keeping up to 8 result(s)
+
+wrote research/MAP.md: 9 rows (9 universal), 0 candidate pages.
+
+Next, and this part is yours: mark every row COVERED (cite the U-## rows that cover it),
+DISMISSED (reason required - dismissing is fine, omitting is not), or GAP, and add
+topic-specific subtopics where the checklist is not enough. Then write the build intent and
+the unknowns into research/DISCOVERY.md, each unknown tracing back to a subtopic, and the queries
+and pages that close them into research/plan.json - research.mjs collects from that plan.

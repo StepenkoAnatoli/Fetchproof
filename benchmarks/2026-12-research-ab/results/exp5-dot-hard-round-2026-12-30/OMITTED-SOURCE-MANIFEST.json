@@ -1,0 +1,682 @@
+[
+  {
+    "file": "runs/H01-A/pricing.json",
+    "sha256": "6482ade7bdb347073a13a69adae0ffc874043e25f2778503009f6e8f8907aca2",
+    "bytes": 799291
+  },
+  {
+    "file": "runs/H01-A/quotas.json",
+    "sha256": "f4462653f88b817fc6ab429f4208c9fc71522a758dfeb7bc0cadd373ddb1a0b1",
+    "bytes": 195183
+  },
+  {
+    "file": "runs/H01-A/search1.json",
+    "sha256": "ec37d091c5943e497008100757a4e5fa4730a312b06ccf164f3d4c70006364a3",
+    "bytes": 41906
+  },
+  {
+    "file": "runs/H01-A/search2.json",
+    "sha256": "81aecbb16bff84c77ec7f20ed2c96d2f8091823447f4291d2819ccc262f295fe",
+    "bytes": 16889
+  },
+  {
+    "file": "runs/H01-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H01-C/research/raw/.usage.jsonl",
+    "sha256": "6e0b43bd9787dc1e2e2301211854bd062575e36019253975729e7e370120ca30",
+    "bytes": 515
+  },
+  {
+    "file": "runs/H01-C/research/raw/2026-12-29-filter-messages-from-a-subscription-pub--google-c7c327c9.md",
+    "sha256": "99262d9322d2046be719ca5976f6fc3d3bbbc592e8b7ca6de76aff63aa69d027",
+    "bytes": 26906
+  },
+  {
+    "file": "runs/H01-C/research/raw/2026-12-29-filter-messages-from-a-subscription-pub--google-c7c327c9.source.html",
+    "sha256": "a5b4c94a7944cf708121a86e0dd3e2a5670ea5790e00d2dc01f0e4cb27926952",
+    "bytes": 325647
+  },
+  {
+    "file": "runs/H01-C/research/raw/2026-12-29-pub-sub-pricing-google-cloud-google-675054bc.md",
+    "sha256": "3dd593d3c0b5754c4fe4b6687dd6e74bfdaf677b8333a71572df933b3ac4d3fb",
+    "bytes": 23670
+  },
+  {
+    "file": "runs/H01-C/research/raw/2026-12-29-pub-sub-pricing-google-cloud-google-675054bc.source.html",
+    "sha256": "2d8c643340827973d890e3a78a45a150e61577e98021708f27ed7d97b9300e06",
+    "bytes": 737738
+  },
+  {
+    "file": "runs/H01-C/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-b2b6639b.md",
+    "sha256": "b587d5fac5a70bc128653101900c683d04adf36cafc8cdf311dc837a4ab203b1",
+    "bytes": 17275
+  },
+  {
+    "file": "runs/H01-C/research/raw/2026-12-29-pub-sub-quotas-and-limits-google-cloud-d-google-b2b6639b.source.html",
+    "sha256": "7b5ac090c3eb80c0a7b87fb6f2d2d4c6f1bc3a9320080cee8dd2d66ae7c85ea2",
+    "bytes": 166377
+  },
+  {
+    "file": "runs/H02-A/plan.json",
+    "sha256": "958665f02a40ee43f35feb617075730b4d729335dc161f8629ed3f8cefce5ace",
+    "bytes": 22
+  },
+  {
+    "file": "runs/H02-A/plan2.json",
+    "sha256": "8f87dab8aed3514f973240cf133f3a51302ebff3443949b60f552c368d21de70",
+    "bytes": 248202
+  },
+  {
+    "file": "runs/H02-A/pricing.json",
+    "sha256": "6292197c40c4ff2940fdc6df40f204e6a9959cc985558415721773d762b6e6ab",
+    "bytes": 720333
+  },
+  {
+    "file": "runs/H02-A/search1.json",
+    "sha256": "a2f588983a781af98facb86cbbcb378dcbd93fe7c7f9be64bfded2ae5cb9802d",
+    "bytes": 35490
+  },
+  {
+    "file": "runs/H02-A/search2.json",
+    "sha256": "feeca838dcaeba53982e69c438c6f085f82170bd583de12e6913fe2827070ad1",
+    "bytes": 31251
+  },
+  {
+    "file": "runs/H02-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H02-C/research/raw/.usage.jsonl",
+    "sha256": "a2715f3263cf7a346cdb0748b5533a6ee918bca2a54bafbebb73276a14110415",
+    "bytes": 516
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-fdb6b1fc.md",
+    "sha256": "2aa67f133b9fa070450362f546859e4456e7c28d1b2d082fadc8c24d358064a5",
+    "bytes": 39465
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-azure-functions-flex-consumption-plan-ho-microsoft-fdb6b1fc.source.html",
+    "sha256": "4890390172d9d6a246b6947f6770842031bb6888c6c366efd1a7fe72d1371b26",
+    "bytes": 192562
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-azure-functions-scale-and-hosting-micros-microsoft-723a8f2b.md",
+    "sha256": "e351c6197c7ecf31244252f32408dc5f7f413c2ad27e9518576654854dde0895",
+    "bytes": 40123
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-azure-functions-scale-and-hosting-micros-microsoft-723a8f2b.source.html",
+    "sha256": "b77bad823214d8e48485f3b75fff73a14d87adfb43050601e742a6652b4fe953",
+    "bytes": 195798
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-create-and-manage-function-apps-in-a-fle-microsoft-d7cd5451.md",
+    "sha256": "3dfb86e7e9caefcc4e46938f61759a6575851dd21ab5eaf6e16731e44d7a0fb8",
+    "bytes": 100823
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-create-and-manage-function-apps-in-a-fle-microsoft-d7cd5451.source.html",
+    "sha256": "46c5bf2b959bb5a26b894df4c6ac66515d6eb67fc6f119db385eacb775b34442",
+    "bytes": 355782
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-estimating-consumption-based-costs-in-az-microsoft-0e2eb5fb.md",
+    "sha256": "05bfda886f137caa90a156a46160cd6adecfb3dd065c81cf7d38e715309936e8",
+    "bytes": 46296
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-estimating-consumption-based-costs-in-az-microsoft-0e2eb5fb.source.html",
+    "sha256": "14824ecf5ff7d23bd93b86c59e921af01b50f9a0e771b9af27be65e2cd691d55",
+    "bytes": 213668
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-pricing-functions-microsoft-azure-microsoft-1579b187.md",
+    "sha256": "4ec648308aa50573cd309cbd525028c53769357863680fcef08cf0e659ab4121",
+    "bytes": 16688
+  },
+  {
+    "file": "runs/H02-C/research/raw/2026-12-29-pricing-functions-microsoft-azure-microsoft-1579b187.source.html",
+    "sha256": "da7feb3bfef755b0bb6215e0ef137c44d5756e6c3f6254a89c7a949aaaa71e9e",
+    "bytes": 668597
+  },
+  {
+    "file": "runs/H03-A/python-docs.json",
+    "sha256": "4abe5bbf44bb08be36a7797ae6e31f0faa97dca37f5c67193434d6c7e65d2367",
+    "bytes": 487434
+  },
+  {
+    "file": "runs/H03-A/search-python.json",
+    "sha256": "1f052593d66c090992b32fc485a5dd629b28fea23a9db079e81837176926bdde",
+    "bytes": 3997
+  },
+  {
+    "file": "runs/H03-A/search-sqlite.json",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H03-A/sqlite-fk.json",
+    "sha256": "34832573be95e30393a12e8a5152ec53d30201944264fd384fd027fc14354342",
+    "bytes": 93943
+  },
+  {
+    "file": "runs/H03-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H03-C/research/raw/.usage.jsonl",
+    "sha256": "ddeccb9b0bfcaef2bf385a4203df2804e2bac4ff78e34632bf1ff7199e5a5c78",
+    "bytes": 515
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-pragma-statements-supported-by-sqlite-sqlite-f8124ebf.md",
+    "sha256": "b96d0618fd054370a5068921a617d3722d3e1180e0587b943f39dae7fb042309",
+    "bytes": 110802
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-pragma-statements-supported-by-sqlite-sqlite-f8124ebf.source.html",
+    "sha256": "94df316ffa33e114799f66759e9a87b86352baea0a3be9563570ab9a7a4d4690",
+    "bytes": 153677
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.md",
+    "sha256": "a4238052d1e267bf49ab3027c61398c4fe87cc4e96a59b949215bee353832791",
+    "bytes": 40306
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-sqlite-foreign-key-support-sqlite-321f3b71.source.html",
+    "sha256": "5c1ab2cfb9b1bc23ed47d75fa518b9ff466c7e46d90027a3d46fb331165f8da5",
+    "bytes": 50151
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.md",
+    "sha256": "f4d00687866f7ab42629875906422b7d8c2b100619550db18f44d7e5ec542af3",
+    "bytes": 109867
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-sqlite3-db-api-2-0-interface-for-sqlite--python-fbd35389.source.html",
+    "sha256": "fe7377da018812f0914ae4dc55a5c1af51751b59966d838ef42db954d0ecaa39",
+    "bytes": 351350
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-transaction-sqlite-0f32b54f.md",
+    "sha256": "a2580185a1f73c07a96c87ff00c8c2e52de880828de21d22df982c7b726eb28d",
+    "bytes": 10073
+  },
+  {
+    "file": "runs/H03-C/research/raw/2026-12-29-transaction-sqlite-0f32b54f.source.html",
+    "sha256": "b6187c001483494926584fb09d330a089b581b63d412b6ccba54e8488aa1fd87",
+    "bytes": 28582
+  },
+  {
+    "file": "runs/H04-A/docs-release-rst.json",
+    "sha256": "147e43a6db5f3ec2da25c4620dfe82c8b1ffe1acd92baabe9af9e37e65c62312",
+    "bytes": 988144
+  },
+  {
+    "file": "runs/H04-A/docs-release.json",
+    "sha256": "958665f02a40ee43f35feb617075730b4d729335dc161f8629ed3f8cefce5ace",
+    "bytes": 22
+  },
+  {
+    "file": "runs/H04-A/docs.json",
+    "sha256": "941192ab030ee556a879e129af78634c3f698f5c7a4fac285a4a45ae8f42bca5",
+    "bytes": 86195
+  },
+  {
+    "file": "runs/H04-A/source.json",
+    "sha256": "1616ac03371eb5dd952192f22cff9b6d1bbd1d955915dff55aad8d0c5e111ff1",
+    "bytes": 896452
+  },
+  {
+    "file": "runs/H04-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H04-C/research/raw/.usage.jsonl",
+    "sha256": "fe93d20c0c738123cf998b50eb26e088f21346ae94cabe6bab05c9c1293fcae5",
+    "bytes": 282
+  },
+  {
+    "file": "runs/H05-A/adyen-page.json",
+    "sha256": "7803bff21144b0f1d58a6653f885924d2188612f2fd7c015eba223b37a3117f5",
+    "bytes": 349088
+  },
+  {
+    "file": "runs/H05-A/adyen-page.raw.txt",
+    "sha256": "bd6f9a8bf78bee8cef5850bf5e3d9fae5c4c62ada5dde86b6aa0eda365031d7d",
+    "bytes": 349136
+  },
+  {
+    "file": "runs/H05-A/adyen-search.json",
+    "sha256": "b792fc1bfbe5c46666bbd27a4405cfd035552210f7d4a201fb0ca104d72ae5a4",
+    "bytes": 22185
+  },
+  {
+    "file": "runs/H05-A/stripe-page.json",
+    "sha256": "d51d222c30debbb68be6b463a47e9423f179e8a857d0c8a8695fbcb08e8c068d",
+    "bytes": 2896719
+  },
+  {
+    "file": "runs/H05-A/stripe-page.raw.txt",
+    "sha256": "92d98032933533af5d24dbfef2a7787b3c3f965925d19200003597d911325246",
+    "bytes": 2896767
+  },
+  {
+    "file": "runs/H05-A/stripe-search.json",
+    "sha256": "cc5c8c2ddd1c48be24c454bf260a86baac82b371d7269c298f9cecf8cf7dd97a",
+    "bytes": 24346
+  },
+  {
+    "file": "runs/H05-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H05-C/research/raw/.usage.jsonl",
+    "sha256": "20c72a97595f5e3158aed1a48381f9f3f978597f41d04b543bfe05054ffaa27d",
+    "bytes": 515
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-advanced-flow-integration-guide-adyen-do-adyen-2f22ad17.md",
+    "sha256": "d3bcf44f4dbf8e4fda619afc21ed0a6fc4dde74c1a8b156276da263821fa8971",
+    "bytes": 43861
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-advanced-flow-integration-guide-adyen-do-adyen-2f22ad17.source.html",
+    "sha256": "88cac4a6b3cc535ca0865a81e4957a45a28aa8b5b73c21651e9423ace7c10ab4",
+    "bytes": 647129
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-currency-codes-and-minor-units-adyen-doc-adyen-db3f264c.md",
+    "sha256": "642790396863d56b747d4016a35010463d30f7c41ec96180340159543ae34e32",
+    "bytes": 7849
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-currency-codes-and-minor-units-adyen-doc-adyen-db3f264c.source.html",
+    "sha256": "35d435c020984f6e02c81e5c3fca3cded996915d2b97e03888197b04e5c311c1",
+    "bytes": 328421
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-receive-payouts-from-stripe-stripe-docum-stripe-80635951.md",
+    "sha256": "c810bd106d415b2f10ae1706d9b489aa4d0e98423e8d4116ef132cc383426759",
+    "bytes": 25362
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-receive-payouts-from-stripe-stripe-docum-stripe-80635951.source.html",
+    "sha256": "5dd9d08a19802065e08373191991b01809feb8b939d7bc0d4e431724d68a197c",
+    "bytes": 3407228
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-122e8c28.md",
+    "sha256": "305d4746524f48d830123006b431169d07b0a7d3a26679f35fb04bad7092584c",
+    "bytes": 14495
+  },
+  {
+    "file": "runs/H05-C/research/raw/2026-12-29-supported-currencies-stripe-documentatio-stripe-122e8c28.source.html",
+    "sha256": "4cf5e039a1e45ca627c915883f2d10843aa05bd2e74cf2738f3c9cb96ccc76b4",
+    "bytes": 2817179
+  },
+  {
+    "file": "runs/H06-A/scrape-1.json",
+    "sha256": "d0e7a23e98bb3763e651a205fe7130c143345c8014b6e5a837a5e15dfc052754",
+    "bytes": 321789
+  },
+  {
+    "file": "runs/H06-A/scrape-2.json",
+    "sha256": "d380fdaa799c0a8d9f6978469301fa0a22e96bf18e21abce23f878575c0abf5c",
+    "bytes": 436643
+  },
+  {
+    "file": "runs/H06-A/scrape-3.json",
+    "sha256": "f44c76224d2d84e3996dd9517711e8cd643dff9ce0d6ad192457ed165068212b",
+    "bytes": 2673002
+  },
+  {
+    "file": "runs/H06-A/scrape-4.json",
+    "sha256": "87b366063e69f5d2ea3ae905994adc6863ce0591c684aa265f12792165bc9e9f",
+    "bytes": 1901315
+  },
+  {
+    "file": "runs/H06-A/scrape-5.json",
+    "sha256": "dbf6261b4c50b869c328ff29e127e78f0169d1028713dbe0655a47a1b86feff0",
+    "bytes": 447627
+  },
+  {
+    "file": "runs/H06-A/scrape-6.json",
+    "sha256": "adc6c8614938976a440a844ad51357e6324127e12b3da58458cb6bc5cec364a7",
+    "bytes": 412215
+  },
+  {
+    "file": "runs/H06-A/search-1.json",
+    "sha256": "1dc7cea7ed8e0e050d3dabfc03bfb54fd25324c9612f75fa023b960b05722cad",
+    "bytes": 31935
+  },
+  {
+    "file": "runs/H06-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H06-C/research/raw/.usage.jsonl",
+    "sha256": "7904276df4fd9b3cbbb818aa3c5ec41531d3ee9a72110a68bd7e66f811639959",
+    "bytes": 750
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-alarmmanager-api-reference-android-devel-android-7bb310d8.md",
+    "sha256": "90c73a52cd451c106addf326927e1158f023c5e4957ed0dd627e04193bf8d876",
+    "bytes": 61087
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-alarmmanager-api-reference-android-devel-android-7bb310d8.source.html",
+    "sha256": "4690a9be1bc03af5236b62ca146025c240ab14e85249a1e442abcef879a7f853",
+    "bytes": 2479675
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-define-work-requests-background-work-and-android-5388d341.md",
+    "sha256": "7aba8c8f9807dcd23acee28e9160398b0eac575126d9d03a458719c4d455a6ec",
+    "bytes": 23170
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-define-work-requests-background-work-and-android-5388d341.source.html",
+    "sha256": "01fbef4c1abbc9266da110df0362c19fa008e867aba8023472ab5c2315c643d9",
+    "bytes": 364368
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-notification-runtime-permission-jetpack--android-eff32c0d.md",
+    "sha256": "a3a6c39c020043b16436b0eb4ab1307f2f16ad25ed24bd244e4adeee0af976ec",
+    "bytes": 17300
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-notification-runtime-permission-jetpack--android-eff32c0d.source.html",
+    "sha256": "d3a9c50c66d4ff351551a8a71261fd331bac53c21456663f1725b286a0f951e7",
+    "bytes": 400186
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-permissions-and-apis-that-access-sensiti-google-e4a697cb.md",
+    "sha256": "0f16ced753ffc4e7cb4cd8f0dfb468ae1df9e809a96e255a0e55e3e9650aed03",
+    "bytes": 61731
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-permissions-and-apis-that-access-sensiti-google-e4a697cb.source.html",
+    "sha256": "bcf39bad23f42aab439811a31bc352d4d31683029cdf8ba0e71bfb39904eb18e",
+    "bytes": 1779052
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-schedule-alarms-background-work-android--android-1318cacc.md",
+    "sha256": "028728ba1964670a654b1b1310d735d6b0845e31716f7cc14041a8471f394a66",
+    "bytes": 33062
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-schedule-alarms-background-work-android--android-1318cacc.source.html",
+    "sha256": "4d2b81256fdc2357b410ea12b53f8c3f82727dadabb4ba4abad0e6e6aa54aab7",
+    "bytes": 375047
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-schedule-exact-alarms-are-denied-by-defa-android-c18f9c3b.md",
+    "sha256": "a304c97f6d647e93ddf221d2736736720f7619fb5b5130cafba4efe159ba7b07",
+    "bytes": 11755
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-schedule-exact-alarms-are-denied-by-defa-android-c18f9c3b.source.html",
+    "sha256": "2ab1d609b4cf45d8fa3f9453856cd7b4c0dbfd3782affd0aad3f110ae6a4158f",
+    "bytes": 287201
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-task-scheduling-background-work-android--android-e8de4ba0.md",
+    "sha256": "b0ad48fc081111ceae2fd0aa6b6ec8f2cf5d05976d20f996cf715e92bf793e80",
+    "bytes": 10606
+  },
+  {
+    "file": "runs/H06-C/research/raw/2026-12-29-task-scheduling-background-work-android--android-e8de4ba0.source.html",
+    "sha256": "48a1986c91ef4c8e2bb321ee46457360787af5f9fd9d99acb6e18c227935e2ae",
+    "bytes": 304831
+  },
+  {
+    "file": "runs/H07-A/androidstats.json",
+    "sha256": "b098330ca0059e2cd0474c9497ce9d91b20d2709fca83562c80a9a7464465b50",
+    "bytes": 1757874
+  },
+  {
+    "file": "runs/H07-A/country.json",
+    "sha256": "f636417bec2c8b74f37c263a0c308e8002c389aa8b61cb324f1855686c2f0aea",
+    "bytes": 153334
+  },
+  {
+    "file": "runs/H07-A/desktopstats.json",
+    "sha256": "01ea2ce281780b5588a5c3694f2ca7040961b6cd872d836414c397992b92e855",
+    "bytes": 1809321
+  },
+  {
+    "file": "runs/H07-A/reports.json",
+    "sha256": "aaa82e56affe2a7713bef3fedb88e782b15483356b6a36e28af86eb6eb6456f6",
+    "bytes": 1910787
+  },
+  {
+    "file": "runs/H07-A/search1.json",
+    "sha256": "01327094570ebb8cbaaff6efe1fb23220afc6eb10d7ec93433e5e1dcd266a72e",
+    "bytes": 28839
+  },
+  {
+    "file": "runs/H07-A/search2.json",
+    "sha256": "eac766b2be995cd25539b74f0f8956870e2b563308591629b06d6378d681b774",
+    "bytes": 11156
+  },
+  {
+    "file": "runs/H07-A/search3.json",
+    "sha256": "683583f5cff21730cdd8be51dea75c5eb617a977370ef7775899cf8e1d4e512b",
+    "bytes": 13009
+  },
+  {
+    "file": "runs/H07-A/stats.json",
+    "sha256": "958665f02a40ee43f35feb617075730b4d729335dc161f8629ed3f8cefce5ace",
+    "bytes": 22
+  },
+  {
+    "file": "runs/H07-A/stats2.json",
+    "sha256": "958665f02a40ee43f35feb617075730b4d729335dc161f8629ed3f8cefce5ace",
+    "bytes": 22
+  },
+  {
+    "file": "runs/H07-A/troubleshoot.json",
+    "sha256": "2730b0097e9526da322b15526606399c8964c2a2f65421c7e0a83fd52463c1e3",
+    "bytes": 1788175
+  },
+  {
+    "file": "runs/H07-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H07-C/research/raw/.usage.jsonl",
+    "sha256": "490abb046fd643054a591b8447fd89e95bac88ab29958dd666a5f5faf823b10c",
+    "bytes": 1253
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-9878eda7.md",
+    "sha256": "04710b266bf0e24f42d9897ddb0daa9bf580e6331aa7ea23900ec2c762e4b9ef",
+    "bytes": 45829
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-9878eda7.source.html",
+    "sha256": "367f1efba580ca9c97f7b0a1645323d0a7689f0081052504d27b15d185c44da9",
+    "bytes": 1800186
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-a60094ec.md",
+    "sha256": "7c9ee4246180a5f5eeacaa75d61f653c2e2ed1dcace6102b3c25554aa5184c4f",
+    "bytes": 45825
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-download-and-export-monthly-reports-play-google-a60094ec.source.html",
+    "sha256": "d551317b0e71c99f2eebd106399133dc6ed2efbf2fe8be33d349c2de99c49e67",
+    "bytes": 1800188
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-evaluate-your-promotional-content-perfor-google-66ec0651.md",
+    "sha256": "c2ef08a7166c9f1ef9a48b59cd7d7823d0c07559c4ceea4f457e53dd8e763947",
+    "bytes": 13696
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-evaluate-your-promotional-content-perfor-google-66ec0651.source.html",
+    "sha256": "0c48dc59f2ba6ab3b9510a3a74011bb8cdf84f7c86167a63603bf627929185a1",
+    "bytes": 1718003
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-troubleshoot-app-statistics-problems-pla-google-004c8b30.md",
+    "sha256": "564486d46c622df635cd6fe290d76e305531ff6ddca82389c30a298d5ee450ed",
+    "bytes": 3411
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-troubleshoot-app-statistics-problems-pla-google-004c8b30.source.html",
+    "sha256": "d45ac7acca4b91e77684da019fe92ed216f06c16054ba1c01be839e093cef341",
+    "bytes": 1725321
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-view-and-understand-your-app-s-quality-a-google-37957c8a.md",
+    "sha256": "110c6d8a6a3181ef03edb493a47ef2e94bd7cc0df0fbae1a61641b096d0d5957",
+    "bytes": 15166
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-view-and-understand-your-app-s-quality-a-google-37957c8a.source.html",
+    "sha256": "d9df400667be444a1d9b0cc96d03fcd1c33f050a39924d23a6fef8abc0d3857e",
+    "bytes": 1709870
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-e0803144.md",
+    "sha256": "246b2fef299daa3d4d6feea1799f39524f9df9ec02f8c70cf1c3f63ae95d633c",
+    "bytes": 10159
+  },
+  {
+    "file": "runs/H07-C/research/raw/2026-12-29-view-app-statistics-computer-play-consol-google-e0803144.source.html",
+    "sha256": "1880495073460de612feccf943c2aa96de78dd6c92d24e9ab6b24fea59277bd6",
+    "bytes": 1739320
+  },
+  {
+    "file": "runs/H08-A/disruptions36.json",
+    "sha256": "8004518ae86051011ad22482d3c8ba7ef60d15e8728d927edcc0a9ba32be083b",
+    "bytes": 613068
+  },
+  {
+    "file": "runs/H08-A/migration36.json",
+    "sha256": "67c1c513d07aa153811f01205c8dc8bb1477b7a14c9c714bc65be3b83d756fc8",
+    "bytes": 628272
+  },
+  {
+    "file": "runs/H08-A/pdb36.json",
+    "sha256": "53053ca8f6e974b12b3fa978383f5314ddffa188ee37d4c74c67612388201b7a",
+    "bytes": 621437
+  },
+  {
+    "file": "runs/H08-A/search1.json",
+    "sha256": "7270c0a076637e9e715d8e9155132430c40d43677ecb676ab3f8fe20eb4579f5",
+    "bytes": 29137
+  },
+  {
+    "file": "runs/H08-C/research/raw/.gitkeep",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "file": "runs/H08-C/research/raw/.usage.jsonl",
+    "sha256": "2b9de34a029d0de9e97aa997c24ea3390af3dbdfa9e40bf1dc97cf120b885bd1",
+    "bytes": 984
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-deprecated-api-migration-guide-kubernete-kubernetes-0fc64549.md",
+    "sha256": "26b2bbd29b0475ffd3ae49f73150b2bca5933fef4155ebfac91cb9d0e139bd12",
+    "bytes": 22042
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-deprecated-api-migration-guide-kubernete-kubernetes-0fc64549.source.html",
+    "sha256": "defbb98007ef9ede9a1fedd3bd3b4c3bcff0f10f5f5eb612118adbd66624fcc7",
+    "bytes": 596925
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-disruptions-kubernetes-kubernetes-8b79e62d.md",
+    "sha256": "196842ab4b4cfab47fc94729ac6721859afe8ce376b4169f9c060c0ed8b12630",
+    "bytes": 18084
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-disruptions-kubernetes-kubernetes-8b79e62d.source.html",
+    "sha256": "0e955251c4a5d952c444113500f7e87daed6ac31d6853be660712deb13f7cab3",
+    "bytes": 572933
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-kubernetes-pkg-controller-disruption-dis-github-979d6d71.md",
+    "sha256": "3ae35049d70b765609966c93b0140642476fee6b329b8d480abb44d3b30258f7",
+    "bytes": 35109
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-kubernetes-pkg-controller-disruption-dis-github-979d6d71.source.html",
+    "sha256": "b3cc382af823ce84f6bbf0158e200910d360fc5eeee7caa469665ffaf8d98018",
+    "bytes": 1069418
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-kubernetes-pkg-registry-core-pod-storage-github-41c62ee0.md",
+    "sha256": "2aa6910a1df1b0ebe65e4df7a949c64af50921c2051d467f6dc62d8a932da956",
+    "bytes": 16822
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-kubernetes-pkg-registry-core-pod-storage-github-41c62ee0.source.html",
+    "sha256": "4c853422f010126585d30f6a8fe327975fa9f1fc2676cca29eb92cccc90a2357",
+    "bytes": 716026
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-kubernetes-staging-src-k8s-io-api-policy-github-c5b0d380.md",
+    "sha256": "ea0962abf9e6d95cd699203a4a893bd6e1a403de14d0b19105a905eb6759425a",
+    "bytes": 8808
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-kubernetes-staging-src-k8s-io-api-policy-github-c5b0d380.source.html",
+    "sha256": "900c8ce4734cfe945f768e82e21e24035371e5af433513f271b448736b8aaf51",
+    "bytes": 519954
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-9650374b.md",
+    "sha256": "496441e4b936200da9e9c093cae39825a2c7589c7dcc12ec42daa4c12b016ec7",
+    "bytes": 15845
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-specifying-a-disruption-budget-for-your--kubernetes-9650374b.source.html",
+    "sha256": "dcfbceb481d4afde1e5557d6ec17da5be1bd2afd5b48d574e79e52faaf0fd3f4",
+    "bytes": 579388
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-website-content-en-docs-reference-using--github-5d5ada97.md",
+    "sha256": "51cd25dde70d519f85a161186fd6a33cb74b4b798bc40b718ea65e0b475ed377",
+    "bytes": 26764
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-website-content-en-docs-reference-using--github-5d5ada97.source.html",
+    "sha256": "a7a214cebf3378ee143230bfdce25c0571fb35c6428a133673f5f232d9df5135",
+    "bytes": 659244
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-website-content-en-docs-tasks-run-applic-github-a55e09a2.md",
+    "sha256": "6091972001cb8e3644fc07f1cbedceca4072563001bae30fa4b6d52c4264a334",
+    "bytes": 13084
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-website-content-en-docs-tasks-run-applic-github-a55e09a2.source.html",
+    "sha256": "6996c6c0750e74c2f9086abf00ddb7c20756b5d245de187f668decfb78e02d55",
+    "bytes": 541613
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-website-content-en-docs-tasks-run-applic-github-ce896f90.md",
+    "sha256": "97bacd068381b2cfd8880772375f24f7307c1fb015fda7c1ddf784fd41beecf0",
+    "bytes": 13084
+  },
+  {
+    "file": "runs/H08-C/research/raw/2026-12-29-website-content-en-docs-tasks-run-applic-github-ce896f90.source.html",
+    "sha256": "9a35d4f2866212d460581384b98dec5c5423dd979579d4031d25192d9f243149",
+    "bytes": 541652
+  }
+]

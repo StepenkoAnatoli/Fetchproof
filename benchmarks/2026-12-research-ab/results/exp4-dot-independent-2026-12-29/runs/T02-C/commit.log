@@ -1,0 +1,24 @@
+[master (root-commit) 280ef9f] research: February R2 pricing estimate
+ 22 files changed, 2466 insertions(+)
+ create mode 100644 .gitattributes
+ create mode 100644 .gitignore
+ create mode 100644 AGENTS.md
+ create mode 100644 START_HERE.md
+ create mode 100644 docs/ARCHITECTURE.md
+ create mode 100644 research/BRIEF.md
+ create mode 100644 research/DISCOVERY.md
+ create mode 100644 research/EVIDENCE.md
+ create mode 100644 research/MAP.md
+ create mode 100644 research/MAP.md.bak-2026-12-29
+ create mode 100644 research/SOURCES.md
+ create mode 100644 research/TIMELINE.md
+ create mode 100644 research/kit.json
+ create mode 100644 research/plan.json
+ create mode 100644 research/raw/.fetches.jsonl
+ create mode 100644 research/raw/.gitkeep
+ create mode 100644 research/raw/2026-12-29-billing-policy-cloudflare-billing-docs-cloudflare-e26972aa.md
+ create mode 100644 research/raw/2026-12-29-billing-policy-cloudflare-billing-docs-cloudflare-e26972aa.source.html
+ create mode 100644 research/raw/2026-12-29-pricing-cloudflare-r2-docs-cloudflare-422d832b.md
+ create mode 100644 research/raw/2026-12-29-pricing-cloudflare-r2-docs-cloudflare-422d832b.source.html
+ create mode 100644 research/raw/2026-12-29-updates-to-r2-pricing-in-2027-changelog-cloudflare-7968dcae.md
+ create mode 100644 research/raw/2026-12-29-updates-to-r2-pricing-in-2027-changelog-cloudflare-7968dcae.source.html

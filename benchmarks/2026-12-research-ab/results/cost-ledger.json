@@ -1,0 +1,31 @@
+{
+  "date_utc": "2026-12-29",
+  "round1_and_2": {
+    "hard_cap_usd": 15,
+    "openrouter_bench_key_usd": 14.790662,
+    "openrouter_prior_key_S00C_usd": 0.152751,
+    "openrouter_total_usd": 14.943413
+  },
+  "round3_bloat_fix_rerun": {
+    "hard_cap_usd": 6,
+    "S00_C4_usd": 0.384873,
+    "S00_C5_usd": 0.429498,
+    "rerun_total_usd": 0.814371,
+    "rerun_remaining_cap_usd": 5.185629,
+    "stopped_reason": "Smoke S00-C4 and second smoke S00-C5 both hit VALID_BLOCK + budget_stop; halted paid Batch 3 runs per protocol to preserve remaining workspace budget.",
+    "firecrawl_credits_used": 25,
+    "workspace_remaining_usd": 5.583935
+  },
+  "grand_total_openrouter_usd": 15.78551,
+  "firecrawl_credits_before": 2315,
+  "firecrawl_credits_after": 1972,
+  "firecrawl_credits_used": 343,
+  "exp3_fresh_agents": {
+    "agent_model": "box-assistant-own-model (separate from Batch 2 Sonnet 4.6)",
+    "grading_model": "google/gemini-3.1-flash-lite",
+    "grading_openrouter_usd": 0.027726,
+    "firecrawl_credits_used": 69,
+    "firecrawl_credits_remaining": 1972,
+    "workspace_remaining_usd": 5.556209
+  }
+}

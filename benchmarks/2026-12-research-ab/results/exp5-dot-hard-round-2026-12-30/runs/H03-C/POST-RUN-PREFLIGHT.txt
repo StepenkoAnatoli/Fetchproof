@@ -1,0 +1,11 @@
+exit=0
+      check                        detail
+----  ---------------------------  -------------------------------------------------------------------------------------------------------------------------------------------------
+warn  corroboration/single-source  U-01 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice      U-02 cites 2 rows and all are sqlite.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice      U-03 cites 2 rows and all are sqlite.org - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source  U-04 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+
+verdict
+-------
+PASS  0 blocking, 4 warning(s), 13 passing  [evidencePolicy=pluralist]

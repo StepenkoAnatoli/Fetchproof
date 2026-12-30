@@ -1,0 +1,318 @@
+<!DOCTYPE html><html lang="el" dir="ltr" class="h-100"><head data-locale="el" data-preferred-editor="id" data-preferred-languages="[&quot;el-GR&quot;,&quot;el&quot;,&quot;en-US&quot;,&quot;en&quot;]"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><style rel="stylesheet" type="text/css">@charset "utf-8";
+
+.turbo-progress-bar { position: fixed; display: block; top: 0px; left: 0px; height: 3px; background: rgb(0, 118, 255); z-index: 2147483647; transition: width 300ms ease-out, opacity 150ms ease-in 150ms; transform: translate3d(0px, 0px, 0px); }</style>
+  
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-57x57-0af2b52ac2b1a8cb0aba42f17aa901bfdedb9174bd978f838e3b3e1dd8602f52.png" sizes="57x57">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-60x60-cff74c9066d8e7fd08b29407712edbae5613cc9a4c03ee0398a89502a6a41d1f.png" sizes="60x60">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-72x72-63c6fdf3ddf65feebac1c0441bf6a378d1e4bde7107f598ae86733c402895eae.png" sizes="72x72">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-76x76-1740d6e7a59521693c496dd8fbe1caf3d5ad302017cb0f5073b6914b4f5b7544.png" sizes="76x76">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-114x114-20ba9df1a8f9b341040d661b7942b7b10288b9b4c4ce0663e10018958dc7f4a8.png" sizes="114x114">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-120x120-c304991e604d1be82639709b96fb87f7b6b6688cc0d04d5f6141604259299648.png" sizes="120x120">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-144x144-fbf20bdf9d2f7c1fe8eb85d7869a9bda285be88c93a39438150f5eb5955758ce.png" sizes="144x144">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-152x152-af45dc979e972cab863517b2cb33a3dcf3e04e02a2eb2734c6f93edc21fa395d.png" sizes="152x152">
+<link rel="apple-touch-icon" type="image/png" href="https://www.openstreetmap.org/assets/apple-touch-icon-180x180-ea6361d7ae5b3f08c6290652ad703fa239364cc09c84873044f3299845f24652.png" sizes="180x180">
+<link rel="icon" type="image/png" href="https://www.openstreetmap.org/assets/favicon-32x32-99b88fcadeef736889823c8a886b89d8cada9d4423a49a27de29bacc0a6bebd1.png" sizes="32x32">
+<link rel="icon" type="image/png" href="https://www.openstreetmap.org/assets/favicon-194x194-79d3fb0152c735866e64b1d7535d504483cd13c2fad0131a6142bd9629d30de2.png" sizes="194x194">
+<link rel="icon" type="image/png" href="https://www.openstreetmap.org/assets/favicon-96x96-6ffbc38962fddb870f9577b76430a0ee4db5fb4eca485f850cd45436d7f3eb87.png" sizes="96x96">
+<link rel="icon" type="image/png" href="https://www.openstreetmap.org/assets/android-chrome-192x192-f970b9be3965dfda6ea9481b305c39b2ec794e296f802235e30d4671f0f896e1.png" sizes="192x192">
+<link rel="icon" type="image/png" href="https://www.openstreetmap.org/assets/favicon-16x16-474476c1b2381628a81361a9e2bf04b936d21f77c59e84b48c6c69ea376fb6cf.png" sizes="16x16">
+<link rel="mask-icon" href="https://www.openstreetmap.org/assets/tab-icon-07d8c4247610d2f043ac298b3905536230b9615b08e23e69026c8d55790da13b.svg" color="#7ebc6f">
+<link rel="manifest" href="https://www.openstreetmap.org/assets/manifest-97cb57bafa7f7f002cc5fe5532b856c4246eef5cbbd21c78b4c6bc2ffa46747a.json">
+<meta name="msapplication-config" content="/assets/browserconfig-c59184dc0264731151cbf50ae58f7fa8ae5153138013f125203e1193800f862f.xml">
+<meta name="msapplication-TileColor" content="#00a300">
+<meta name="msapplication-TileImage" content="/assets/mstile-144x144-02723f6f7cb2c18e6f8041c93f80982decb52b24a7e447477bc2ce3136d75806.png">
+<meta name="theme-color" content="#ffffff">
+<meta name="turbo-refresh-method" content="morph">
+<meta name="turbo-refresh-scroll" content="preserve">
+<link href="https://www.openstreetmap.org/copyright" rel="canonical">
+<link rel="search" type="application/opensearchdescription+xml" title="Αναζήτηση OpenStreetMap" href="https://www.openstreetmap.org/assets/osm-42b7b3fbcee2193e455a773db6cd3d34a2f48ca94547fed54901dd9d8307b02b.xml">
+<meta name="description" content="Το OpenStreetMap είναι ένας χάρτης του κόσμου, που δημιουργήθηκε από ανθρώπους σαν κι εσάς και είναι δωρεάν για χρήση υπό άδεια ελεύθερης χρήσης.">
+<meta property="og:site_name" content="OpenStreetMap">
+<meta property="og:title" content="Πνευματικά δικαιώματα και άδεια χρήσης">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://www.openstreetmap.org/copyright">
+<meta property="og:description" content="Το OpenStreetMap είναι ένας χάρτης του κόσμου, που δημιουργήθηκε από ανθρώπους σαν κι εσάς και είναι δωρεάν για χρήση υπό άδεια ελεύθερης χρήσης.">
+<meta property="og:image" content="https://www.openstreetmap.org/assets/osm_logo_256-ed028f90468224a272961c380ecee0cfb73b8048b34f4b4b204b7f0d1097875d.png">
+<meta property="og:image:alt" content="Λογότυπο OpenStreetMap">
+
+  <script src="https://www.openstreetmap.org/assets/turbo-c17cce38062be94687ab3e688cf14213be635ee2b55e63d9d5778659fab0c27b.js" type="module"></script>
+  <script src="https://www.openstreetmap.org/assets/application-11cbb47348e5dd41fda934daa0b68e0acfdbf3082f5b995243eac9b8758bb86d.js"></script>
+  <script src="https://www.openstreetmap.org/assets/i18n/el-2e4659553d238d396a4872b833bd0727af8dad0e96340825510dd865510b35a2.js"></script>
+    <link rel="stylesheet" href="https://www.openstreetmap.org/assets/screen-auto-ltr-f2b567aa35d0cb1b755faccc7062ce720cd8e1d418a378b8428ca72fddf76466.css" media="screen">
+  <link rel="stylesheet" href="https://www.openstreetmap.org/assets/print-ltr-97dee1ca487394c852f28c2906a930316ab6d2cacf7f73e47c1c31fad8919051.css" media="print">
+  <link rel="stylesheet" href="https://www.openstreetmap.org/assets/leaflet-all-d3e8505f47e0f0615d3daf2619f2267c086cbe9e17e276f393ee686dca54e0d3.css" media="screen, print">
+  <link rel="stylesheet" href="https://www.openstreetmap.org/assets/maplibre-gl-all-20d18df1d89490f1022cce8a156e2ff3958396ddad7f015c94b31f4da45543e6.css" media="screen, print">
+  
+  
+  <meta name="csrf-param" content="authenticity_token">
+<meta name="csrf-token" content="0S8xlipQuMtMpwZ7dlSfz2fjVSNZ-V9dEVa4v-F0LAZIUDXqiOQFS5Tw9o57MQt9ZUw1Tw8KGpCuXKmlkfR_3g">
+  <meta name="csp-nonce" content="Ne6pz0XJOgAJ6MsNehkpupaMPCOZ5lk4">
+  <title>Πνευματικά δικαιώματα και άδεια χρήσης | OpenStreetMap</title>
+</head>
+  <body class="site site-copyright">
+    
+<header class="navbar navbar-expand-md bg-body flex-column flex-md-row align-items-stretch p-0 position-relative flex-nowrap z-3">
+  <h1 class="d-flex m-0 align-items-center fw-semibold">
+    <a class="icon-link gap-1 me-auto text-body-emphasis text-decoration-none geolink" href="https://www.openstreetmap.org/">
+      <img alt="Λογότυπο OpenStreetMap" width="30" height="35" class="object-fit-contain" src="https://www.openstreetmap.org/assets/osm_logo-cc7d94392992162133be3baa21a37eb84f19f9b91178f704005378fbeecabb4e.svg">
+      OpenStreetMap
+</a>    
+<button type="button" class="btn btn-outline-secondary align-self-stretch px-2 py-1 border-secondary border-opacity-10 d-md-none" title="Επιλογή γλώσσας" data-bs-toggle="modal" data-bs-target="#select_language_dialog"><i class="bi bi-translate align-top fs-5 lh-1"></i></button>
+
+    <button class="navbar-toggler p-0 border-0 collapsed" type="button" data-bs-toggle="collapse" data-bs-target="#header-nav" aria-controls="header-nav" aria-expanded="false" aria-label="Αρχική">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+  </h1>
+  <section id="header-nav" class="flex-grow-1 collapse d-md-block">
+    
+    <nav class="navbar-nav gap-2 flex-grow-1" aria-label="Κύρια πλοήγηση">
+      <div id="edit_tab" class="btn-group" title="Κάντε μεγέθυνση για να επεξεργαστείτε τον χάρτη">
+        <a class="btn btn-outline-primary geolink editlink" id="editanchor" data-editor="id" href="https://www.openstreetmap.org/edit">Επεξεργασία</a>
+        <button class="btn btn-outline-primary dropdown-toggle dropdown-toggle-split flex-grow-0" type="button" data-bs-toggle="dropdown"></button>
+        <ul class="dropdown-menu position-absolute">
+            <li>
+              <a data-editor="id" class="geolink editlink dropdown-item" href="https://www.openstreetmap.org/edit?editor=id">Επεξεργασία με iD (επεξεργαστής εντός περιηγητή)</a>
+            </li>
+            <li>
+              <a data-editor="remote" class="geolink editlink dropdown-item" href="https://www.openstreetmap.org/edit?editor=remote">Επεξεργασία με Απομακρυσμένος έλεγχος (JOSM, Potlatch, Merkaartor)</a>
+            </li>
+        </ul>
+      </div>
+      <ul id="secondary-nav-menu" class="nav flex-grow-1 ms-md-2 align-items-center justify-content-center justify-content-md-start" data-turbo-permanent="">
+          
+          
+          
+          
+          
+          
+          
+          
+          
+        <li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary geolink" href="https://www.openstreetmap.org/history">Ιστορικό</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary geolink" href="https://www.openstreetmap.org/export">Εξαγωγή</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary" href="https://www.openstreetmap.org/traces">Ίχνη GPS</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary" href="https://www.openstreetmap.org/diary">Ημερολόγια χρηστών</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary" href="https://www.openstreetmap.org/communities">Κοινότητες</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 active text-secondary-emphasis" href="https://www.openstreetmap.org/copyright">Πνευματικά δικαιώματα</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary" href="https://www.openstreetmap.org/help">Βοήθεια</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary" target="new" href="https://supporting.openstreetmap.org/donate/">Δωρεά</a>
+          </li><li class="nav-item">
+            <a class="nav-link px-1 py-2 py-md-1 text-secondary" href="https://www.openstreetmap.org/about">Σχετικά</a>
+          </li><li id="compact-secondary-nav" class="dropdown nav-item ms-auto collapse" style="display: none;">
+          <button class="dropdown-toggle nav-link btn btn-outline-secondary px-1 py-2 py-md-1 border-0 bg-body text-secondary" type="button" data-bs-toggle="dropdown">Περισσότερα</button>
+          <ul class="dropdown-menu">
+          </ul>
+        </li>
+      </ul>
+
+      
+<button type="button" class="btn btn-outline-secondary align-self-stretch px-2 py-1 d-none d-md-block" title="Επιλογή γλώσσας" data-bs-toggle="modal" data-bs-target="#select_language_dialog"><i class="bi bi-translate align-top fs-5 lh-1"></i></button>
+
+          <div class="d-flex btn-group login-menu">
+            <a class="geolink btn btn-outline-secondary" href="https://www.openstreetmap.org/login?referer=%2Fcopyright">Σύνδεση</a>
+            <a class="btn btn-outline-secondary" href="https://www.openstreetmap.org/user/new">Εγγραφή</a>
+          </div>
+    </nav>
+  </section>
+</header>
+
+<div class="modal fade" id="select_language_dialog" tabindex="-1" aria-labelledby="select_language_dialog_label" role="dialog" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h1 class="modal-title fs-5" id="select_language_dialog_label">Επιλογή γλώσσας</h1>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Κλείσιμο"></button>
+      </div>
+      <div class="modal-body px-1">
+        <turbo-frame id="select_language_list" data-src="/panes/languages">
+          <div class="text-center py-3">
+<div class="spinner-border" role="status">
+  <span class="visually-hidden">Φόρτωση...</span>
+</div>
+</div>
+        </turbo-frame>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="osm_alert_modal" tabindex="-1" aria-labelledby="osm_alert_title" role="alertdialog" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h1 class="modal-title fs-5" id="osm_alert_title"></h1>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Κλείσιμο"></button>
+      </div>
+      <div class="modal-body" id="osm_alert_message">
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-bs-dismiss="modal">Κλείσιμο</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+    
+<div id="content" class="">
+    
+
+      <div class="content-heading bg-body-secondary border-bottom border-secondary-subtle">
+        <div class="content-inner position-relative m-auto ">
+              <!-- Maybe note that this page has been translated -->
+      <h1>Σχετικά με αυτήν τη μετάφραση</h1>
+      <p>
+        Σε περίπτωση διένεξης μεταξύ αυτής της μεταφρασμένης σελίδας και <a href="https://www.openstreetmap.org/copyright/en">της πρωτότυπης αγγλικής</a>, η αγγλική σελίδα θα προτιμηθεί
+      </p>
+      <hr>
+
+    <h1 lang="el" dir="ltr">
+      Πνευματικά δικαιώματα και άδεια χρήσης
+</h1>
+        </div>
+      </div>
+    <div class="content-body">
+      <div class="content-inner position-relative m-auto">
+        
+  <div lang="el" dir="ltr">
+    <p class="lead">
+      Το OpenStreetMap παρέχει ανοιχτά δεδομένα χάρτη για χιλιάδες ιστότοπους, εφαρμογές για κινητά και συσκευές.
+Το OpenStreetMap έχει δημιουργηθεί από μια κοινότητα ανθρώπων σαν εσάς που συνεισφέρουν και διατηρούν δεδομένα χαρτογράφησης σχετικά με δρόμους, μονοπάτια, καφετέριες, σιδηροδρομικούς σταθμούς και πολλά άλλα, σε όλο τον κόσμο.
+    </p>
+    <p class="lead">
+      <a href="https://wiki.openstreetmap.org/wiki/About_OpenStreetMap">Μάθετε περισσότερα για το OpenStreetMap</a> και <a href="https://www.openstreetmap.org/user/new">ξεκινήστε τη χαρτογράφηση</a>!
+Μπορείτε να διαβάσετε περισσότερα στο <a href="https://blog.openstreetmap.org/">Ιστολόγιο OpenStreetMap</a> και να εγγραφείτε στο <a href="https://weeklyosm.eu/">weeklyOSM</a>.
+Βρείτε άλλους χαρτογράφους στην τοπική σας <a href="https://www.openstreetmap.org/communities">Κοινότητα OSM</a>.
+Υποστηρίξτε το εγχείρημα συμμετέχοντας στο <a href="https://osmfoundation.org/">Ίδρυμα OSM</a> και <a href="https://supporting.openstreetmap.org/donate/">κάνοντας μια δωρεά</a>.
+    </p>
+    <h3>Αδειοδότηση OpenStreetMap</h3>
+    <p>
+      Το OpenStreetMap είναι <em>ανοιχτά</em> δεδομένα, αδειοδοτημένα υπό την άδεια <a href="https://opendatacommons.org/licenses/odbl/">Open Data Commons Άδεια Ανοικτής Βάσης Δεδομένων</a> (ODbL) από το <a href="https://osmfoundation.org/">Ίδρυμα OpenStreetMap</a> (OSMF). Συνοπτικά:
+    </p>
+    <p>
+      Είστε ελεύθεροι να αντιγράψετε, να διανείμετε, να μεταδώσετε και να προσαρμόσετε τα δεδομένα μας,
+αρκεί να δώσετε τα εύσημα στο OpenStreetMap και τους
+συνεισφέροντες του. Εάν τροποποιήσετε ή βασιστείτε στα δεδομένα μας, μπορείτε να διανείμετε το αποτέλεσμα μόνο με την ίδια άδεια. Ο <a href="https://opendatacommons.org/licenses/odbl/1-0/">πλήρης νομικός κώδικας στο Open Data Commons</a> εξηγεί τα δικαιώματα και τις υποχρεώσεις σας.
+    </p>
+    <p>
+      Η τεκμηρίωση μας αδειοδοτείται υπό την <a href="https://creativecommons.org/licenses/by-sa/2.0/">άδεια Creative Commons Αναφορά Δημιουργού-Παρόμοια Διανομή 2.0</a> (CC BY-SA 2.0).
+    </p>
+    <p>
+      Διαβάστε περισσότερα σχετικά με τη χρήση των δεδομένων μας στη <a href="https://osmfoundation.org/Licence">σελίδα Άδειας Χρήσης OSMF</a>.
+    </p>
+
+    <h3>Πως να κάνετε αναφορά δημιουργού προς το OpenStreetMap</h3>
+    <p>
+      Όπου χρησιμοποιείτε δεδομένα του OpenStreetMap, υποχρεούστε να κάνετε τα ακόλουθα δύο πράγματα:
+    </p>
+    <ul>
+      <li>Δώστε τα εύσημα στο OpenStreetMap εμφανίζοντας τη σημείωση μας για αναφορά δημιουργού.</li>
+      <li>Κάντε σαφές ότι τα δεδομένα είναι διαθέσιμα υπό την Άδεια Ανοιχτής Βάσης Δεδομένων.</li>
+    </ul>
+    <p>
+      Για την σημείωση αναφοράς δημιουργού, έχουμε διαφορετικές <a href="https://osmfoundation.org/wiki/Licence/Attribution_Guidelines">απαιτήσεις σχετικά με τον τρόπο που πρέπει να εμφανίζεται</a>, ανάλογα με τον τρόπο που χρησιμοποιείτε τα δεδομένα μας. Για παράδειγμα, ισχύουν διαφορετικοί κανόνες σχετικά με τον τρόπο εμφάνισης της ειδοποίησης αναφοράς ανάλογα με το αν έχετε δημιουργήσει έναν χάρτη με δυνατότητα περιήγησης, έναν εκτυπωμένο χάρτη ή μια στατική εικόνα. Περισσότερες λεπτομέρειες μπορείτε να βρείτε στην ενότητα <a href="https://osmfoundation.org/wiki/Licence/Attribution_Guidelines">οδηγίες αναφοράς</a> των <a href="https://osmfoundation.org/wiki/Licence">απαιτήσεων αδειοδότησης</a>.
+    </p>
+    <p>
+      Γενικά μιλώντας, για να κάνετε σαφές ότι τα δεδομένα είναι διαθέσιμα υπό την Άδεια Ανοιχτής Βάσης Δεδομένων, μπορείτε να δημιουργήσετε έναν σύνδεσμο προς <a href="https://www.openstreetmap.org/copyright">αυτήν τη σελίδα πνευματικών δικαιωμάτων</a>. Εάν διανέμετε το OSM σε μορφή δεδομένων, παρακαλούμε να ονοματίσετε και να βάλετε σύνδεσμο απευθείας προς την άδεια ή τις άδειες. Σε μέσα όπου οι σύνδεσμοι δεν είναι δυνατοί (π.χ. έντυπα έργα), παρακαλούμε να συμπεριλάβετε την πλήρη διεύθυνση URL στη σελίδα, π.χ. https://www.openstreetmap.org/copyright.
+    </p>
+    <p>
+      Σε αυτό το παράδειγμα, η αναφορά δημιουργού εμφανίζεται στη γωνία του χάρτη:
+    </p>
+    <p><img alt="Παράδειγμα του πως αναφέρεται το OpenStreetMap σε μια ιστοσελίδα" class="img-fluid" title="Παράδειγμα αναφοράς δημιουργού" src="https://www.openstreetmap.org/assets/attribution_example-596eda9fe262e5ebfc3b410483c4a73dd38847e2db14967741ae45ffa3b8bddf.png"></p>
+
+    <h3>Παραβιάσεις πνευματικών δικαιωμάτων</h3>
+    <p>
+      Υπενθυμίζουμε στους συνεισφέροντες του OSM να μην προσθέτουν δεδομένα από πηγές με πνευματικά δικαιώματα (π.χ. Google Maps η έντυπους χάρτες) χωρίς την προηγούμενη άδεια από τους ιδιοκτήτες των δικαιωμάτων.
+    </p>
+    <p>
+      Εάν πιστεύετε ότι υλικό με πνευματικά δικαιώματα έχει προστεθεί ακατάλληλα
+στη βάση δεδομένων του OpenStreetMap ή σε αυτόν τον ιστότοπο,
+παρακαλούμε ανατρέξτε στη <a href="https://osmfoundation.org/wiki/Takedown_procedure">διαδικασία αφαίρεσης</a> ή συμπληρώστε απευθείας την
+<a href="https://dmca.openstreetmap.org/">ηλεκτρονική φόρμα</a>.
+    </p>
+
+    <h3 id="trademarks">Εμπορικά σήματα</h3>
+    <p>
+      Το OpenStreetMap, το λογότυπο με τον μεγεθυντικό φακό και το State of the Map είναι σήματα κατατεθέντα του Ιδρύματος OpenStreetMap. Αν έχετε ερωτήσεις σχετικά με την χρήση σας αυτών των σημάτων, παρακαλούμε δείτε την <a href="https://osmfoundation.org/wiki/Trademark_Policy">Πολιτική Εμπορικών Σημάτων</a>.
+    </p>
+
+    <h3>Πρόσθετες υπηρεσίες</h3>
+    <p>
+      Παρόλο που το OpenStreetMap είναι ανοιχτά δεδομένα, δεν μπορούμε να παρέχουμε API του χάρτη ή πλακίδια χάρτη για τρίτα μέρη χωρίς χρέωση. Δείτε την <a href="https://operations.osmfoundation.org/policies/api/">Πολιτική Χρήσης API</a>, την <a href="https://operations.osmfoundation.org/policies/tiles/">Πολιτική Χρήσης Πλακιδίων</a> και την <a href="https://operations.osmfoundation.org/policies/nominatim/">Πολιτική Χρήσης Nominatim</a>.
+    </p>
+
+    <h3>Οι συνεισφέροντες μας</h3>
+    <p>Οι συνεισφέροντες μας είναι χιλιάδες άτομα. Επίσης έχουμε συμπεριλάβει δεδομένα ανοικτής άδειας από εθνικές υπηρεσίες χαρτογράφησης και άλλες πηγές, μεταξύ αυτών:</p>
+    <ul id="contributors">
+      <li>
+        <strong>Αυστρία</strong>: Περιέχει δεδομένα από τη <a href="https://data.wien.gv.at/">Πόλη της Βιέννης</a> (υπό <a href="https://creativecommons.org/licenses/by/3.0/at/deed.de">CC BY</a>), το <a href="https://www.vorarlberg.at/vorarlberg/bauen_wohnen/bauen/vermessung_geoinformation/weitereinformationen/services/wmsdienste.htm">Κρατίδιο του Vorarlberg</a>
+και το Κρατίδιο του Τυρόλου (υπό <a href="https://www.tirol.gv.at/data/nutzungsbedingungen/">CC BY AT με τροποποιήσεις</a>).
+      </li>
+      <li>
+        <strong>Αυστραλία</strong>: Ενσωματώνει ή ανεπτυγμένα χρησιμοποιώντας τα Διοικητικά Όρια © <a href="https://geoscape.com.au/legal/data-copyright-and-disclaimer/">Geoscape Australia</a>
+αδειοδοτημένα από την Κοινοπολιτεία της Αυστραλίας υπό την <a href="https://creativecommons.org/licenses/by/4.0/">άδεια Creative Commons Αναφορά Δημιουργού 4.0 Διεθνές (CC BY 4.0)</a>.
+      </li>
+      <li>
+        <strong>Καναδάς</strong>: Περιέχει δεδομένα από 
+GeoBase®, GeoGratis (© Υπουργείο Φυσικών Πόρων Καναδά), CanVec (© Υπουργείο Φυσικών Πόρων Καναδά), και StatCan (Τομέας Γεωγραφίας, Στατιστική Υπηρεσία του Καναδά).
+      </li>
+      <li>
+        <strong>Τσεχία</strong>: Περιέχει δεδομένα από την Κρατική Διοίκηση Τοπογραφίας και Κτηματολογίου αδειοδοτημένα υπό την <a href="https://creativecommons.org/licenses/by/4.0/">άδεια Creative Commons Αναφορά Δημιουργού 4.0 Διεθνές (CC BY 4.0)</a>
+      </li>
+      <li>
+        <strong>Φινλανδία</strong>: Περιέχει δεδομένα από την Εθνική Τοπογραφική Υπηρεσία της Φινλανδικής Τοπογραφικής Βάσης Δεδομένων και άλλα σύνολα δεδομένων, υπό την <a href="https://www.maanmittauslaitos.fi/en/opendata-licence-version1">Άδεια NLSFI</a>.
+      </li>
+      <li>
+        <strong>Γαλλία</strong>: Περιέχει δεδομένα που προέρχονται από
+Direction Générale des Impôts.
+      </li>
+      <li>
+        <strong>Κροατία</strong>: Περιέχει δεδομένα από την <a href="https://dgu.gov.hr/">Κρατική Γεωδαιτική Διοίκηση της Κροατίας</a> και την <a href="https://data.gov.hr/">Εθνική Πύλη Ανοικτών Δεδομένων</a>
+(δημόσιες πληροφορίες της Κροατίας).
+      </li>
+      <li>
+        <strong>Κάτω Χώρες</strong>: Περιέχει δεδομένα © AND, 2007
+      </li>
+      <li>
+        <strong>Νέα Ζηλανδία</strong>: Περιέχει δεδομένα που προέρχονται από την <a href="https://data.linz.govt.nz/">Υπηρεσία Δεδομένων LINZ</a>
+και με άδεια για επαναχρησιμοποίηση υπό <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+      </li>
+      <li>
+        <strong>Σερβία</strong>: Περιέχει δεδομένα από τη <a href="https://geosrbija.rs/">Σερβική Γεωδαιτική Αρχή</a> και την <a href="https://data.gov.rs/sr/">Εθνική Πύλη Ανοικτών Δεδομένων</a>
+(δημόσιες πληροφορίες της Σερβίας), 2018.
+      </li>
+      <li>
+        <strong>Σλοβενία</strong>: Περιέχει δεδομένα από την <a href="https://www.gov.si/en/state-authorities/bodies-within-ministries/surveying-and-mapping-authority/">Αρχή Χωρομέτρησης και Χαρτογράφησης</a> και το <a href="https://www.gov.si/en/state-authorities/ministries/ministry-of-agriculture-forestry-and-food/">Υπουργείο Γεωργίας, Δασών και Τροφίμων</a>
+(δημόσιες πληροφορίες της Σλοβενίας).
+      </li>
+      <li>
+        <strong>Ισπανία</strong>: Περιέχει δεδομένα που προέρχονται από το Εθνικό Γεωγραφικό Ινστιτούτο της Ισπανίας (<a href="https://www.ign.es/">IGN</a>) και το Εθνικό Χαρτογραφικό Σύστημα (<a href="https://www.scne.es/">SCNE</a>) με άδεια για επαναχρησιμοποίηση υπό <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.
+      </li>
+      <li>
+        <strong>Νότια Αφρική</strong>: Περιέχει δεδομένα που προέρχονται από την <a href="https://ngi.dlrrd.gov.za/">Προϊσταμένη Διεύθυνση: Εθνικές Γεω-Χωρικές Πληροφορίες</a>, με την επιφύλαξη κρατικών πνευματικών δικαιωμάτων.
+      </li>
+      <li>
+        <strong>Ηνωμένο Βασίλειο</strong>: Περιέχει δεδομένα Χαρτογραφικής Υπηρεσίας © Crown πνευματικά δικαιώματα και δικαιώματα βάσης δεδομένων
+2010-2023.
+      </li>
+    </ul>
+    <p>
+      Για περισσότερες λεπτομέρειες για αυτές, και άλλες πηγές που έχουν χρησιμοποιηθεί για να βοηθήσουν στην βελτίωση του OpenStreetMap, παρακαλούμε δείτε την <a href="https://wiki.openstreetmap.org/wiki/Contributors">Σελίδα συνεισφερόντων</a> στο OpenStreetMap Wiki.
+    </p>
+    <p>Η συμπερίληψη δεδομένων στο OpenStreetMap δεν συνεπάγεται ότι ο αρχικός πάροχος δεδομένων εγκρίνει το OpenStreetMap, παρέχει οποιαδήποτε εγγύηση ή αποδέχεται οποιαδήποτε ευθύνη.</p>
+</div>
+      </div>
+    </div>
+</div>
+
+    <noscript><p><img class="matomo" alt="" src="https://matomo.openstreetmap.org/matomo.php?idsite=1" /></p></noscript>
+</body></html>

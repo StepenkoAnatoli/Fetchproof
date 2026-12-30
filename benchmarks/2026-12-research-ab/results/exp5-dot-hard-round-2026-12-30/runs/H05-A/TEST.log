@@ -1,0 +1,9 @@
+test_exact_fraction_comparisons (test_amounts.AmountTests.test_exact_fraction_comparisons) ... ok
+test_invalid_or_outside_scope (test_amounts.AmountTests.test_invalid_or_outside_scope) ... ok
+test_major_unit_for_every_supported_combination (test_amounts.AmountTests.test_major_unit_for_every_supported_combination) ... ok
+test_nonrepresentable (test_amounts.AmountTests.test_nonrepresentable) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.002s
+
+OK

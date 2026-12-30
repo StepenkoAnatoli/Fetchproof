@@ -1,0 +1,14 @@
+exit=0
+      check                              detail
+----  ---------------------------------  ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+warn  capture-completeness/partial-only  U-5 rests solely on partial captures (omitted: Firecrawl reports the page ended at https://azure.microsoft.com/en-us/pricing/details/functions/, so the capture may be that page, not the one asked for; Firecrawl reports the page ended at the URL asked for with another query, so the capture may be that page, not the one asked for)
+warn  corroboration/one-voice            U-1 cites 3 rows and all are microsoft.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice            U-2 cites 2 rows and all are microsoft.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/single-source        U-3 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/single-source        U-4 rests on E-01 alone - one reading, so a correct source and a lucky one look the same
+warn  corroboration/one-voice            U-5 cites 2 rows and all are microsoft.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+warn  corroboration/one-voice            U-6 cites 2 rows and all are microsoft.com - a second reading of one source, which catches a misreading and not a source that is wrong about itself
+
+verdict
+-------
+PASS  0 blocking, 7 warning(s), 11 passing  [evidencePolicy=pluralist]

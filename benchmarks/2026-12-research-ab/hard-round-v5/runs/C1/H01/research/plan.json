@@ -1,0 +1,27 @@
+{
+  "topic": "Google Cloud Pub/Sub pricing, retention storage, cross-project billing, and quota accounting",
+  "notes": "Collect official Google Cloud Pub/Sub pricing and quotas documentation.",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 6,
+  "maxSearches": 3,
+  "prefer": [
+    "cloud.google.com"
+  ],
+  "queries": [
+    {
+      "q": "site:cloud.google.com/pubsub/pricing filtered messages BigQuery subscription retention storage",
+      "why": "Closes U-01, U-02, U-03"
+    },
+    {
+      "q": "site:cloud.google.com/pubsub/quotas PublishRequest cross-project quota billing service account",
+      "why": "Closes U-04, U-05"
+    }
+  ],
+  "urls": [
+    "https://cloud.google.com/pubsub/pricing",
+    "https://cloud.google.com/pubsub/quotas"
+  ]
+}

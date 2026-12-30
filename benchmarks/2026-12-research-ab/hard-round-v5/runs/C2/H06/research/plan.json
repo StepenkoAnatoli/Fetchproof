@@ -1,0 +1,45 @@
+{
+  "topic": "Android 14 targetSdk 34 SCHEDULE_EXACT_ALARM denied by default, backup restore vs OS upgrade, revocation/grant lifecycle, WorkManager, and OnAlarmListener",
+  "depth": "normal",
+  "refreshDays": 30,
+  "limit": 5,
+  "perQuery": 2,
+  "maxScrapes": 6,
+  "maxSearches": 2,
+  "prefer": [
+    "developer.android.com"
+  ],
+  "queries": [
+    {
+      "q": "site:developer.android.com \"SCHEDULE_EXACT_ALARM\" \"Android 14\" backup restore upgrade",
+      "why": "U-1",
+      "prefer": [
+        "developer.android.com"
+      ]
+    },
+    {
+      "q": "site:developer.android.com \"OnAlarmListener\" \"SCHEDULE_EXACT_ALARM\" process",
+      "why": "U-4",
+      "prefer": [
+        "developer.android.com"
+      ]
+    }
+  ],
+  "urls": [
+    {
+      "url": "https://developer.android.com/about/versions/14/changes/schedule-exact-alarms",
+      "type": "P",
+      "why": "U-1"
+    },
+    {
+      "url": "https://developer.android.com/develop/background-work/services/alarms/schedule",
+      "type": "P",
+      "why": "U-2"
+    },
+    {
+      "url": "https://developer.android.com/reference/android/app/AlarmManager.OnAlarmListener",
+      "type": "P",
+      "why": "U-4"
+    }
+  ]
+}

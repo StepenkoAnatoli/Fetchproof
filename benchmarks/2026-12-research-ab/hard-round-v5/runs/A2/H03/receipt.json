@@ -1,0 +1,17 @@
+{
+  "task": "H03",
+  "arm": "A",
+  "replicate": 2,
+  "start_epoch": 1798583797,
+  "end_epoch": 1798583902,
+  "elapsed_s": 105,
+  "firecrawl_commands": [
+    "firecrawl scrape \"https://docs.python.org/3.13/library/sqlite3.html\" --only-main-content",
+    "firecrawl scrape \"https://www.sqlite.org/foreignkeys.html\" --only-main-content"
+  ],
+  "credits_before": 1698,
+  "credits_after": 1694,
+  "completed": true,
+  "stop_reason": "completed",
+  "notes": "2 firecrawl scrapes (docs.python.org/3.13/library/sqlite3.html + sqlite.org/foreignkeys.html); wrote importer.py + test_importer.py; 6/6 tests pass with -W error::ResourceWarning on python3.13."
+}

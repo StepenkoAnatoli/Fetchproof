@@ -1,0 +1,6 @@
+No. In **Node.js v22.12.0**, `fs.globSync` exists (added in v22.0.0) but is **Stability 1 – Experimental**. [Node.js v22.12.0 filesystem documentation, fs.globSync](https://nodejs.org/download/release/v22.12.0/docs/api/fs.html#fsglobsyncpattern-options), E-01.
+
+- Its `options.exclude` is documented as a **function**, not an array of glob patterns. The function filters files/directories: return `true` to exclude, `false` to include. The default is `undefined`. [Same version, fs.globSync options](https://nodejs.org/download/release/v22.12.0/docs/api/fs.html#fsglobsyncpattern-options), E-01.
+- A string array *is* supported for the **first, inclusion-pattern argument**; it is not a supported form for `exclude` in this version. [Same version, fs.globSync signature and options](https://nodejs.org/download/release/v22.12.0/docs/api/fs.html#fsglobsyncpattern-options), E-01.
+
+Use an exclude predicate if you must stay on v22.12.0. This is documentation evidence, not an executed runtime test. Later-version array support/stability change dates are unverified here: the [v22.17.0 fs.globSync documentation](https://nodejs.org/download/release/v22.17.0/docs/api/fs.html#fsglobsyncpattern-options) failed collection twice.
