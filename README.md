@@ -1,3 +1,8 @@
+
+This project is over. fetchproof couldn't get the results so next project(Killswitch) will take the best and stop as well as suggest when we should abandon or correct the project into the right direction.
+
+
+
 ![Fetchproof workflow: frame the unknowns, collect primary sources, review claims, run the gate, and hand an authored brief to a builder.](docs/assets/research-overview.svg)
 
 # Fetchproof
