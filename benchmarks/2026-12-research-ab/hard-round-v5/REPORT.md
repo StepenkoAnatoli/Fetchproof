@@ -147,3 +147,13 @@ To rerun the hidden tests, copy a submitted module into an offline disposable sa
 env -i PATH=/usr/bin:/bin python3.13 hidden_tests.py H03 /sandbox/importer.py
 env -i PATH=/usr/bin:/bin python3.13 hidden_tests.py H05 /sandbox/amounts.py
 ```
+
+## Owner decision (2026-12-30)
+
+Drop the full Fetchproof workflow. Archive the kit and salvage only a small provenance checker.
+
+- **Why:** Across all rounds there is no demonstrated meaningful accuracy improvement. A +3.75pp gain does not justify about 44% more total time, and no material errors were prevented.
+- **Time ratio:** The primary figure is the median over the 16 matched task/replicate pairs (1.40x). The prereg did not say how to aggregate replicates, so the per-task averaged median (1.59x) is reported as a sensitivity check. The formal DROP threshold is borderline, but the practical recommendation is unchanged.
+- **Salvage:** A dependency-free checker that records source URLs, retrieval timestamps and SHA-256 hashes, and verifies that referenced captures exist and remain unchanged. It does not claim to verify factual correctness.
+- **Keep bar for the checker:** Test it on 10 real paired research tasks. Keep it only if it catches at least one consequential real integrity error, refuses planted corruption, causes no false blocks, and adds no more than 25% end-to-end overhead.
+- **Future:** Audit trails and reproducible research are legitimate use cases. Weaker models already struggled with the workflow, and high-stakes research still needs factual verification beyond hashes. No further spend on testing the full kit.
